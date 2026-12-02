@@ -12,7 +12,6 @@ export const MAX_AGENT_ATTEMPTS = 2;
 /** Per-route Agent anchor budget per session: a route stops providing anchors
  * after this many plans (R4); the cap prevents low-yield routes from
  * consuming the whole Agent phase. */
-export const MAX_AGENT_ANCHORS_PER_ROUTE = 5;
 
 /**
  * One-time migration from the pre-v0.4.0 in-project state directory: copy
@@ -83,9 +82,6 @@ export function representativeRouteTasks(
     .slice(0, bounded);
 }
 
-export function preferredAgentRoute(_task: StoredTask): string | undefined {
-  return undefined;
-}
 
 export function agentTaskPriority(task: StoredTask): number {
   return task.attempts > 0 ? 100_000 : 0;
@@ -280,16 +276,6 @@ export class StateStore {
       CREATE INDEX IF NOT EXISTS idx_tasks_session_status_key_path ON tasks(session_id, status, key_path);
       CREATE INDEX IF NOT EXISTS idx_evidence_session_key ON evidence(session_id, key_path);
       CREATE INDEX IF NOT EXISTS idx_events_session_id ON events(session_id, id);
-      CREATE TABLE IF NOT EXISTS agent_route_stats (
-        session_id TEXT NOT NULL,
-        route TEXT NOT NULL,
-        last_new_captured INTEGER NOT NULL DEFAULT 0,
-        consecutive_low INTEGER NOT NULL DEFAULT 0,
-        plans INTEGER NOT NULL DEFAULT 0,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (session_id, route),
-        FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-      );
 
       INSERT OR IGNORE INTO session_locale_keys(session_id,key_path,chinese,english,relative_file,json_path)
       SELECT t.session_id,t.key_path,k.chinese,k.english,k.relative_file,k.json_path
@@ -583,110 +569,19 @@ export class StateStore {
     return row ? this.hydrateTask(row) : undefined;
   }
 
-  recordRouteCapture(sessionId: string, route: string, newCaptured: number): void {
-    const row = this.db.prepare(
-      "SELECT last_new_captured,consecutive_low FROM agent_route_stats WHERE session_id=? AND route=?",
-    ).get(sessionId, route) as { last_new_captured: number; consecutive_low: number } | undefined;
-    const low = newCaptured <= 1;
-    const consecutiveLow = low ? (row?.consecutive_low ?? 0) + 1 : 0;
-    this.db.prepare(
-      "INSERT INTO agent_route_stats(session_id,route,last_new_captured,consecutive_low,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(session_id,route) DO UPDATE SET last_new_captured=excluded.last_new_captured, consecutive_low=excluded.consecutive_low, updated_at=excluded.updated_at",
-    ).run(sessionId, route, newCaptured, consecutiveLow, new Date().toISOString());
-  }
-
-  routePlanCounts(sessionId: string): Map<string, number> {
-    const rows = this.db.prepare(
-      "SELECT route,plans FROM agent_route_stats WHERE session_id=? AND plans>0",
-    ).all(sessionId) as Array<{ route: string; plans: number }>;
-    return new Map(rows.map((row) => [row.route, Number(row.plans)]));
-  }
-
-  /**
-   * Count one submitted Agent plan against the route anchor budget
-   * (MAX_AGENT_ANCHORS_PER_ROUTE plans per session).
-   */
-  recordRoutePlan(sessionId: string, route: string): void {
-    this.db.prepare(
-      "INSERT INTO agent_route_stats(session_id,route,last_new_captured,consecutive_low,plans,updated_at) VALUES(?,?,0,0,1,?) ON CONFLICT(session_id,route) DO UPDATE SET plans=plans+1, updated_at=excluded.updated_at",
-    ).run(sessionId, route, new Date().toISOString());
-  }
-
-  saturatedRoutes(sessionId: string, threshold = 2): string[] {
-    const rows = this.db.prepare(
-      "SELECT route FROM agent_route_stats WHERE session_id=? AND consecutive_low>=?",
-    ).all(sessionId, threshold) as Array<{ route: string }>;
-    return rows.map((row) => row.route);
-  }
-
-  /**
-   * Next Agent anchor with saturation and budget hardening (R4):
-   * - Saturated routes (consecutive low-yield runs) are hard-excluded; when
-   *   every candidate route is saturated the queue reports no anchor instead
-   *   of grinding the same low-yield route, so consecutive_low can never
-   *   grow unbounded from repeated anchoring.
-   * - Each route gets at most MAX_AGENT_ANCHORS_PER_ROUTE plans per session;
-   *   over-budget routes stop providing anchors. The budget relaxes only
-   *   when every remaining non-saturated route is over budget, so a healthy
-   *   route is never left idling.
-   */
-  nextAgentTask(sessionId: string, excludedRoutes: string[] = [], maxAnchorsPerRoute = MAX_AGENT_ANCHORS_PER_ROUTE, excludeTaskIds: ReadonlySet<string> = new Set()): StoredTask | undefined {
-    const excluded = new Set(excludedRoutes);
-    // excludedTaskIds lets a caller (run auto-drive) enforce one-shot picks.
-    // The listing is cursor-paginated: a hard 2_000-row cap silently hid the
-    // tail of very large agent queues from anchor selection.
-    const tasks = this.listAllTasks(sessionId, ["needs_agent"])
-      .filter((task) => !excludeTaskIds.has(task.id));
-    const routeCounts = new Map<string, number>();
-    const routeActionScores = new Map<string, number>();
-    for (const task of tasks) {
-      const route = preferredAgentRoute(task);
-      if (!route) continue;
-      routeCounts.set(route, (routeCounts.get(route) ?? 0) + 1);
-      routeActionScores.set(route, (routeActionScores.get(route) ?? 0) + agentActionScore(task));
-    }
-    const candidateRoutes = [...routeCounts.keys()];
-    const saturated = new Set(this.saturatedRoutes(sessionId));
-    // Verification A: only saturated routes remain -> no anchor. The Agent
-    // phase ends cleanly instead of spinning on low-yield repeats.
-    if (candidateRoutes.length > 0 && candidateRoutes.every((route) => saturated.has(route))) {
-      return undefined;
-    }
-    const routeBudget = this.routePlanCounts(sessionId);
-    const unsaturated = candidateRoutes.filter((route) => !saturated.has(route));
-    const unsaturatedUnderBudget = unsaturated.filter(
-      (route) => (routeBudget.get(route) ?? 0) < maxAnchorsPerRoute,
-    );
-    const relaxBudget = unsaturated.length > 0 && unsaturatedUnderBudget.length === 0;
-    const allowRoute = (route: string | undefined): boolean => {
-      if (!route) return true;
-      if (saturated.has(route)) return false;
-      const plans = routeBudget.get(route) ?? 0;
-      return plans < maxAnchorsPerRoute || relaxBudget;
-    };
-    return tasks
-      .map((task, index) => {
-        const route = preferredAgentRoute(task);
-        const routeFanout = route ? routeCounts.get(route) ?? 1 : 0;
-        const routeActionScore = route ? routeActionScores.get(route) ?? 0 : 0;
-        const priority =
-          (route && excluded.has(route) ? -1_000_000 : 0) +
-          routeFanout * 10_000 +
-          Math.min(routeActionScore, 60_000) +
-          agentTaskPriority(task);
-        return { task, index, priority, route };
-      })
-      .filter((item) => allowRoute(item.route))
-      // Stable picker: on priority ties, least-attempted first, then least
-      // recently touched. A just-failed task therefore sinks below un-picked
-      // ones instead of being re-chosen forever (stuck auto-drive / agent).
-      .map((item) => ({ ...item, attempts: item.task?.attempts ?? 0, updated: item.task?.updatedAt ?? "" }))
-      .sort(
-        (left, right) =>
-          right.priority - left.priority ||
-          left.attempts - right.attempts ||
-          (left.updated < right.updated ? -1 : left.updated > right.updated ? 1 : 0) ||
-          left.index - right.index,
-      )[0]?.task;
+  nextAgentTask(
+    sessionId: string,
+    _excludedRoutes: string[] = [],
+    _maxAnchorsPerRoute?: number,
+    excludeTaskIds: ReadonlySet<string> = new Set(),
+  ): StoredTask | undefined {
+    return this.listAllTasks(sessionId, ["needs_agent"])
+      .filter(task => !excludeTaskIds.has(task.id))
+      .sort((left, right) =>
+        right.attempts - left.attempts ||
+        (left.updatedAt ?? "").localeCompare(right.updatedAt ?? "") ||
+        left.keyPath.localeCompare(right.keyPath),
+      )[0];
   }
 
   agentRouteBatch(sessionId: string, anchor: StoredTask, limit = 12): AgentRouteBatch {
@@ -744,9 +639,7 @@ export class StateStore {
     const task = this.task(taskId);
     if (task) {
       this.addEvent(task.sessionId, "agent.plan_submitted", { taskId, keyPath: task.keyPath, stage: "agent", origin: "agent" });
-      // R4: count the plan against the route anchor budget.
-      const route = preferredAgentRoute(task);
-      if (route) this.recordRoutePlan(task.sessionId, route);
+
     }
   }
 
