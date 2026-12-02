@@ -1025,14 +1025,8 @@ export class LocalService {
       return { taskId, evidenceId, evidence, additionalEvidence };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      const dynamicOnly = task.occurrences.length > 0 && task.occurrences.every(
-        (occurrence) => typeof occurrence === "object" && occurrence !== null &&
-          "dynamic" in occurrence && (occurrence as { dynamic?: unknown }).dynamic === true,
-      );
-      const next = dynamicOnly || task.attempts >= 1 ? "needs_manual" : "needs_agent";
-      const failure = dynamicOnly
-        ? `动态 Key 已完成唯一一次自动尝试，转人工确认：${describeFailure(error)}`
-        : describeFailure(error);
+      const next = task.attempts >= 1 ? "needs_manual" : "needs_agent";
+      const failure = describeFailure(error);
       store.markTask(taskId, next, failure, ["running"]);
       // Failed plans are the strongest saturation signal: count partial
       // checkpoint captures so a consistently low-yield route is skipped

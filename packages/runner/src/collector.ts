@@ -59,7 +59,6 @@ export interface BrowserCollectorOptions {
 
 export interface RuntimeTargetSnapshot {
   key: string;
-  occurrenceId?: string;
   binding?: string;
   evidenceGrade?: RuntimeEvidenceGrade;
   evidenceProof?: string;
@@ -159,8 +158,7 @@ export interface RuntimeInspection {
   pendingDescriptors: number;
   snapshots: Array<{
     key?: string;
-    occurrenceId?: string;
-    kind?: string;
+      kind?: string;
     evidenceGrade?: RuntimeEvidenceGrade;
     evidenceProof?: string;
     connected?: boolean;
@@ -192,18 +190,16 @@ type RuntimeWindow = Window & {
     getVisibleOccurrences?: (key?: string) => RuntimeTargetSnapshot[];
     getSnapshot?: () => Array<{
       key?: string;
-      occurrenceId?: string;
-      kind?: string;
+          kind?: string;
       evidenceGrade?: RuntimeEvidenceGrade;
       evidenceProof?: string;
       text?: string;
       visible?: boolean;
       rect?: { x: number; y: number; width: number; height: number };
     }>;
-    focus?: (target: string | { key?: string; occurrenceId?: string }) => {
+    focus?: (target: string) => {
       key?: string;
-      occurrenceId?: string;
-      kind?: string;
+          kind?: string;
       evidenceGrade?: RuntimeEvidenceGrade;
       evidenceProof?: string;
       text?: string;
@@ -218,8 +214,7 @@ type RuntimeWindow = Window & {
       options?: { timeoutMs?: number; requireVisible?: boolean },
     ) => Promise<{
       key?: string;
-      occurrenceId?: string;
-      kind?: string;
+          kind?: string;
       evidenceGrade?: RuntimeEvidenceGrade;
       evidenceProof?: string;
       text?: string;
@@ -1405,7 +1400,6 @@ export class BrowserCollector {
       const collector = runtimeWindow.__COLLECT_I18N__ ?? runtimeWindow.__I18N_COLLECTOR__;
       const snapshots = collector?.getSnapshot?.().slice(0, maximum).map((item) => ({
         key: item.key,
-        occurrenceId: item.occurrenceId,
         kind: item.kind,
         evidenceGrade: item.evidenceGrade,
         evidenceProof: item.evidenceProof,
@@ -1443,7 +1437,7 @@ export class BrowserCollector {
           Boolean(snapshot.rect && snapshot.rect.width > 0 && snapshot.rect.height > 0),
         )
         .map((snapshot) =>
-          `${snapshot.occurrenceId ?? ""}:${snapshot.key}:${snapshot.evidenceGrade ?? ""}:${snapshot.visible ? 1 : 0}`,
+         `${snapshot.key}:${snapshot.visible ? 1 : 0}`,
         )
         .sort()
         .join("|");
@@ -1490,8 +1484,7 @@ export class BrowserCollector {
           grade === "A" ? 3 : grade === "B" ? 2 : 1;
         const normalizeRuntimeTarget = (candidate: {
           key?: string;
-          occurrenceId?: string;
-          kind?: string;
+                  kind?: string;
           evidenceGrade?: RuntimeEvidenceGrade;
           evidenceProof?: string;
           text?: string;
@@ -1503,7 +1496,6 @@ export class BrowserCollector {
           }
           return {
             key: candidate.key ?? targetKey,
-            occurrenceId: candidate.occurrenceId,
             binding: candidate.kind,
             evidenceGrade: candidate.evidenceGrade,
             evidenceProof: candidate.evidenceProof,
@@ -1538,7 +1530,6 @@ export class BrowserCollector {
         if (!intersectsViewport(rect)) return undefined;
         return {
           key: targetKey,
-          occurrenceId: element.dataset.i18nOccurrence ?? element.dataset.i18nOcc,
           binding: "native_dom",
           evidenceGrade: "A" as const,
           evidenceProof: "compiler-native-sink",
@@ -1623,8 +1614,7 @@ export class BrowserCollector {
         grade === "A" ? 3 : grade === "B" ? 2 : 1;
       const normalizeRuntimeTarget = (candidate: {
         key?: string;
-        occurrenceId?: string;
-        kind?: string;
+              kind?: string;
         evidenceGrade?: RuntimeEvidenceGrade;
         evidenceProof?: string;
         text?: string;
@@ -1634,7 +1624,6 @@ export class BrowserCollector {
         if (gradeRank(candidate.evidenceGrade) < gradeRank(minGrade)) return undefined;
         return {
           key: candidate.key ?? fallbackKey,
-          occurrenceId: candidate.occurrenceId,
           binding: candidate.kind,
           evidenceGrade: candidate.evidenceGrade,
           evidenceProof: candidate.evidenceProof,
@@ -1672,7 +1661,6 @@ export class BrowserCollector {
         if (!intersectsViewport(rect)) continue;
         collected.push({
           key: targetKey,
-          occurrenceId: element.dataset.i18nOccurrence ?? element.dataset.i18nOcc,
           binding: "native_dom",
           evidenceGrade: "A" as const,
           evidenceProof: "compiler-native-sink",
