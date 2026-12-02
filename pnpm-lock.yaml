@@ -235,6 +235,9 @@ importers:
 
   packages/runner:
     dependencies:
+      '@collect-i18n/marker':
+        specifier: workspace:*
+        version: link:../marker
       '@collect-i18n/core':
         specifier: workspace:*
         version: link:../core
