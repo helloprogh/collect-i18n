@@ -191,6 +191,7 @@ type RuntimeWindow = Window & {
     focus?: (key: string) => RuntimeTargetSnapshot | undefined;
     waitForKey?: (key: string, timeoutMs?: number) => Promise<RuntimeTargetSnapshot>;
     rescan?: (root?: ParentNode) => void;
+    markCaptured?: (key: string) => void;
   };
 };
 const RUNTIME_MARKER_CHAR_RANGE = "\u2060-\u2063";
@@ -1392,6 +1393,12 @@ export class BrowserCollector {
       latest = await this.inspectRuntime(limit);
     }
     return latest;
+  }
+
+  async markCaptured(key: string, page: Page = this.activePage): Promise<void> {
+    await page.evaluate((targetKey) => {
+      (window as RuntimeWindow).__COLLECT_I18N__?.markCaptured?.(targetKey);
+    }, key);
   }
 
   async waitForKey(
