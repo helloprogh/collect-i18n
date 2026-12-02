@@ -193,19 +193,6 @@ type RuntimeWindow = Window & {
     rescan?: (root?: ParentNode) => void;
   };
 };
-const SAFE_CAUSAL_PROBE_STEPS = new Set([
-  "goto",
-  "hover",
-  "wait",
-  "waitForKey",
-  "waitForText",
-  "reload",
-]);
-
-export function isCausalProbeSafe(plan?: ParsedTriggerPlan): boolean {
-  return !plan || plan.steps.every((step) => SAFE_CAUSAL_PROBE_STEPS.has(step.type));
-}
-
 const RUNTIME_MARKER_CHAR_RANGE = "\u2060-\u2063";
 
 export function stripInlineMarkers(value: string): string {
@@ -1093,7 +1080,7 @@ export class BrowserCollector {
     while (Date.now() - startedAt < readinessTimeout) {
       const ready = await bounded(page.evaluate(() => {
         const view = window as RuntimeWindow;
-        return document.readyState !== "loading" && Boolean(view.__COLLECT_I18N__ ?? view.__I18N_COLLECTOR__);
+        return document.readyState !== "loading" && Boolean(view.__COLLECT_I18N__);
       }), 2_000, "Page became unresponsive during collector readiness check").catch(() => false);
       if (ready) {
         // Route components are frequently lazy-loaded (component: () =>
@@ -1309,7 +1296,7 @@ export class BrowserCollector {
     const sample = await bounded(
       this.activePage.evaluate(async ({ selectorsList, selectorsJoined, points, marker }) => {
         const runtimeWindow = window as RuntimeWindow;
-        const collector = runtimeWindow.__COLLECT_I18N__ ?? runtimeWindow.__I18N_COLLECTOR__;
+        const collector = runtimeWindow.__COLLECT_I18N__;
         collector?.setTarget?.(null);
         const markerElement = document.createElement("div");
         markerElement.id = marker.id;
@@ -1410,7 +1397,6 @@ export class BrowserCollector {
   async waitForKey(
     key: string,
     timeoutMs = 60_000,
-    _minimumGrade?: unknown,
     page: Page = this.activePage,
   ): Promise<RuntimeTargetSnapshot> {
     const startedAt = Date.now();
@@ -1459,7 +1445,6 @@ export class BrowserCollector {
 
   async captureVisibleTargets(
     keys: readonly string[],
-    _minimumGrade?: unknown,
     page: Page = this.activePage,
   ): Promise<RuntimeTargetSnapshot[]> {
     this.assertSameOrigin(page);
@@ -1624,84 +1609,6 @@ export class BrowserCollector {
       document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     }).catch(() => undefined);
-  }
-
-  /** Entries of the runtime evidence mirror (key -> rendered text). */
-  async mirrorEntries(): Promise<Array<{ key: string; text: string }>> {
-    return this.activePage.evaluate(() => {
-      const mirror = document.getElementById("__collect_i18n_evidence_mirror");
-      if (!mirror) return [];
-      return [...mirror.querySelectorAll<HTMLElement>("[data-collect-i18n-mirror-key]")]
-        .map((entry) => ({
-          key: entry.getAttribute("data-collect-i18n-mirror-key") ?? "",
-          text: entry.textContent ?? "",
-        }))
-        .filter((entry) => entry.key && entry.text);
-    });
-  }
-
-  /**
-   * Screenshot one mirror entry as B-grade evidence. The strip is brought
-   * on-screen only for the capture and restored afterwards, so regular
-   * widget evidence never shows it.
-   */
-  async captureMirrorEvidence(key: string): Promise<CollectedEvidence | undefined> {
-    this.assertSameOrigin();
-    const page = this.activePage;
-    const locate = await page.evaluate((k) => {
-      const mirror = document.getElementById("__collect_i18n_evidence_mirror");
-      if (!mirror) return undefined;
-      const entry = mirror.querySelector('[data-collect-i18n-mirror-key="' + CSS.escape(k) + '"]');
-      if (!entry) return undefined;
-      mirror.style.left = "12px";
-      mirror.style.top = "12px";
-      mirror.style.maxWidth = "720px";
-      mirror.style.whiteSpace = "normal";
-      mirror.style.boxShadow = "0 0 0 2px #ddd";
-      return { text: entry.textContent ?? "" };
-    }, key);
-    if (!locate) return undefined;
-    let screenshot: Buffer | undefined;
-    try {
-      const handle = await page.evaluateHandle((k) => {
-        const mirror = document.getElementById("__collect_i18n_evidence_mirror");
-        if (!mirror) return null;
-        return mirror.querySelector('[data-collect-i18n-mirror-key="' + CSS.escape(k) + '"]');
-      }, key);
-      const entry = handle.asElement();
-      if (entry) screenshot = await entry.screenshot({ timeout: 15_000 });
-      await handle.dispose().catch(() => undefined);
-    } finally {
-      await page.evaluate(() => {
-        const mirror = document.getElementById("__collect_i18n_evidence_mirror");
-        if (mirror) {
-          mirror.style.left = "-99999px";
-          mirror.style.top = "0";
-          mirror.style.maxWidth = "";
-          mirror.style.whiteSpace = "nowrap";
-          mirror.style.boxShadow = "";
-        }
-      }).catch(() => undefined);
-    }
-    if (!screenshot) return undefined;
-    const screenshotSha256 = createHash("sha256").update(screenshot).digest("hex");
-    const screenshotPath = resolve(this.options.artifactDir, `${safeFilePart(key)}-${screenshotSha256}.png`);
-    await writeFile(screenshotPath, screenshot);
-    const rawUrl = page.url();
-    const hashIndex = rawUrl.indexOf("#");
-    const route = hashIndex >= 0 ? rawUrl.slice(hashIndex + 1) : new URL(rawUrl).pathname;
-    return {
-      key,
-      text: locate.text,
-      route,
-      rect: { x: 0, y: 0, width: 0, height: 0 },
-      evidenceGrade: "B",
-      evidenceProof: "runtime-mirror",
-      screenshotPath,
-      screenshotSha256,
-      capturedAt: new Date().toISOString(),
-      source: "agent",
-    };
   }
 
   async scrollForCapture(step: number, totalSteps: number): Promise<void> {
