@@ -791,15 +791,12 @@ export class LocalService {
   }
 
   private inspectionMountedKeys(inspection: {
-    snapshots: Array<{ key?: string; evidenceGrade?: string; connected?: unknown; rect?: { width: number; height: number } | null }>;
+    snapshots: Array<{ key?: string; connected?: unknown; rect?: { width: number; height: number } | null }>;
   }): Set<string> {
-    const gradeRank = (grade: string | undefined): number =>
-      grade === "A" ? 3 : grade === "B" ? 2 : 1;
     return new Set(
       inspection.snapshots
         .filter((snapshot) =>
           snapshot.key &&
-          gradeRank(snapshot.evidenceGrade) >= 2 &&
           snapshot.connected !== false &&
           Boolean(snapshot.rect && snapshot.rect.width > 0 && snapshot.rect.height > 0),
         )
