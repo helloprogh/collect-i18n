@@ -712,7 +712,7 @@ export class LocalService {
     if (candidates.some((task) => !handledKeys.has(task.keyPath))) {
       newlyCaptured += await this.captureInteractionSweptVisible(sessionId, collector, group, handledKeys);
     }
-    // R9: runtime evidence mirror — every translation value that flowed
+    // Key-based capture is limited to actual DOM markers; values outside the DOM are not collected.
     // through t() is recorded offscreen by the instrumentation, so canvas
     // formatters, transient toasts and imperative dialogs yield evidence
     // even though their final widget never stayed in the DOM.
