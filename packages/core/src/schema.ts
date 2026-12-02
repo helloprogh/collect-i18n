@@ -241,34 +241,6 @@ export const MockRuleSchema = z
 export type MockRule = z.infer<typeof MockRuleSchema>
 export type MockRuleInput = z.input<typeof MockRuleSchema>
 
-export const OccurrenceKindSchema = z.enum([
-  'native_dom',
-  'text_range',
-  'component_prop',
-  'imperative_service',
-])
-
-export const OccurrenceSchema = z
-  .object({
-    id: z.string().min(1),
-    keyPath: z.string().min(1),
-    kind: OccurrenceKindSchema,
-    location: SourceLocationSchema,
-    expression: z.string().min(1),
-    component: z.string().min(1).optional(),
-    property: z.string().min(1).optional(),
-    service: z.string().min(1).optional(),
-    serviceMethod: z.string().min(1).optional(),
-    teleported: z.boolean().default(false),
-    dynamic: z.boolean().default(false),
-    confidence: z.number().min(0).max(1),
-    routeHints: z.array(RouteHintSchema).default([]),
-    actionHints: z.array(ActionHintSchema).default([]),
-  })
-  .strict()
-
-export type Occurrence = z.infer<typeof OccurrenceSchema>
-
 export const BoundingBoxSchema = z
   .object({
     x: z.number(),
@@ -449,7 +421,6 @@ export const AgentTaskSchema = z
     sessionId: z.string().min(1),
     key: LocaleKeySchema,
     status: TaskStatusSchema,
-    occurrences: z.array(OccurrenceSchema),
     routeHints: z.array(RouteHintSchema).default([]),
     actionHints: z.array(ActionHintSchema).default([]),
     attempts: z.number().int().nonnegative().default(0),

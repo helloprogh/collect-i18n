@@ -44,37 +44,3 @@ export function createStableId(prefix: string, value: unknown): string {
   const normalizedPrefix = prefix.replace(/[^a-z0-9_-]/gi, '-').toLowerCase()
   return `${normalizedPrefix}_${stableHash(value)}`
 }
-
-export interface OccurrenceIdentityInput {
-  key?: string
-  file: string
-  line: number
-  column: number
-  kind: string
-  property?: string
-  service?: string
-}
-
-/** Canonical identity shared by static analysis and Vue instrumentation. */
-export function createOccurrenceId(input: OccurrenceIdentityInput): string {
-  const kindAliases: Record<string, string> = {
-    native: 'native_dom',
-    native_dom: 'native_dom',
-    text: 'text_range',
-    text_range: 'text_range',
-    virtual: 'text_range',
-    'component-prop': 'component_prop',
-    component_prop: 'component_prop',
-    'imperative-service': 'imperative_service',
-    imperative_service: 'imperative_service',
-  }
-  return createStableId('occ', {
-    keyPath: input.key,
-    file: input.file.replaceAll('\\', '/').replace(/^\.\//, ''),
-    line: input.line,
-    column: input.column,
-    kind: kindAliases[input.kind] ?? input.kind,
-    property: input.property,
-    service: input.service,
-  })
-}
