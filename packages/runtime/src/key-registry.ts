@@ -8,8 +8,9 @@ function visibleTarget(binding: KeyBinding): KeyTargetSnapshot | undefined {
   if (element.closest('[hidden],[inert],[aria-hidden="true"]')) return undefined;
   const rect = element.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return undefined;
-  return { key: binding.key, element, source: binding.source, attribute: binding.attribute,
-    rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }, text: binding.text, route: element.ownerDocument.defaultView?.location.href ?? '', evidenceGrade: 'A', evidenceProof: 'key-marker', visible: true };
+  return { key: binding.key, source: binding.source, attribute: binding.attribute,
+    rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+    text: binding.text, route: element.ownerDocument.defaultView?.location.href ?? '', visible: true };
 }
 
 export class KeyRegistry implements KeyRegistryApi {
