@@ -21,6 +21,11 @@ export const ProjectConfigSchema = z
         roots: z.array(z.string().min(1)).default(['src']),
       })
       .default({ source: 'zh-cn', target: 'en-us', roots: ['src'] }),
+    i18n: z.object({
+      module: z.string().min(1).default('src/i18n/index.ts'),
+      exportName: z.string().regex(/^[A-Za-z_$][\\w$]*$/u).default('i18n'),
+      composer: z.enum(['global']).default('global'),
+    }).default({ module: 'src/i18n/index.ts', exportName: 'i18n', composer: 'global' }),
     app: z
       .object({
         baseUrl: z.string().url().default('http://127.0.0.1:5173'),
