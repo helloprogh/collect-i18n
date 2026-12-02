@@ -4,10 +4,10 @@ import { encodeKeyMarker } from '@collect-i18n/marker';
 import { KeyRegistry } from './key-registry.js';
 import { installKeyCollectorRuntime, scanKeyMarkers } from './key-scanner.js';
 
-describe('KeyRegistry', () => {
+function makeVisible(element: Element): void {\n  Object.defineProperty(element, 'getBoundingClientRect', { value: () => ({ x: 10, y: 10, width: 80, height: 24, top: 10, right: 90, bottom: 34, left: 10, toJSON: () => ({}) }) });\n}\n\ndescribe('KeyRegistry', () => {
   it('uses the key as identity and deduplicates repeated positions', () => {
     const dom = new JSDOM('<button>保存</button>');
-    const element = dom.window.document.querySelector('button')!;
+    const element = dom.window.document.querySelector('button')!;\n    makeVisible(element);
     const registry = new KeyRegistry();
     const marker = { key: 'common.save', version: 1, start: 0, end: 1 };
     registry.register({ key: marker.key, element, source: 'text', marker, text: '保存' });
@@ -22,7 +22,7 @@ describe('KeyRegistry', () => {
 
   it('does not merge different keys with identical rendered text', () => {
     const dom = new JSDOM('<button>保存</button><button>保存</button>');
-    const buttons = dom.window.document.querySelectorAll('button');
+    const buttons = dom.window.document.querySelectorAll('button');\n    buttons.forEach(makeVisible);
     const registry = new KeyRegistry();
     for (const [index, key] of ['common.save', 'editor.save'].entries()) {
       registry.register({
@@ -51,7 +51,7 @@ describe('DOM marker scanner', () => {
   it('observes dynamic DOM insertions and removes detached bindings', async () => {
     const dom = new JSDOM('<main></main>', { pretendToBeVisual: true });
     const runtime = installKeyCollectorRuntime(dom.window.document);
-    const button = dom.window.document.createElement('button');
+    const button = dom.window.document.createElement('button');\n    makeVisible(button);
     button.textContent = '保存' + encodeKeyMarker('common.save');
     dom.window.document.querySelector('main')!.append(button);
     await new Promise(resolve => dom.window.setTimeout(resolve, 0));
