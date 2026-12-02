@@ -751,8 +751,7 @@ agent.command("next")
     const deadlineAt = typeof session.deadline_at === "string" ? session.deadline_at : undefined;
     const remainingSeconds = deadlineAt ? Math.max(0, Math.floor((Date.parse(deadlineAt) - Date.now()) / 1_000)) : undefined;
     const deadlineReached = remainingSeconds === 0;
-    const saturatedRoutes = store.saturatedRoutes(options.session);
-    const task = deadlineReached ? undefined : store.nextAgentTask(options.session, saturatedRoutes);
+    const task = deadlineReached ? undefined : store.nextAgentTask(options.session);
     const routeBatch = task ? store.agentRouteBatch(options.session, task) : undefined;
     const status = store.status(options.session); store.close();
     output(command, "agent.next", {
@@ -760,7 +759,6 @@ agent.command("next")
       reason: deadlineReached ? "deadline_reached" : !task ? "queue_empty" : undefined,
       deadlineAt,
       remainingSeconds,
-      saturatedRoutes,
       task,
       routeBatch,
       status,
