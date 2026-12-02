@@ -161,7 +161,7 @@ collect-i18n stop --session <session-id>
 collect-i18n agent next --session <session-id>
 ```
 
-返回下一个 `needs_agent` 任务以及当前状态。`done: true` 表示队列为空。任务只包含受限事实：Key Path、中文、语言文件、路由线索、尝试次数、保存的计划和最后错误；源码调用位置不是任务身份。
+返回下一个 `needs_agent` 任务以及当前状态。`done: true` 表示队列为空。任务只包含受限事实：Key Path、中文、语言文件、源码 occurrence、路由/动作提示、尝试次数、保存的计划和最后错误。
 
 ### `agent submit`
 
@@ -191,9 +191,9 @@ collect-i18n finalize --session <session-id>
 
 只能在 `pending` 与 `running` 都归零后执行。会话创建时会预分类可证明的死键和非可视词条；命令收拢仍为 `needs_agent` 的任务并复核同样的判定：
 
-- 不再根据静态源码引用情况将 Key 判定为死键；
-- 没有在当前页面找到 Marker 的 Key 保留待处理，交给 Agent 或人工抵达真实页面状态；
-- 纯非可视属性仍不作为截图完成证据；
+- 没有任何源码 occurrence 且项目不存在未解析动态调用的词条记为 `skipped`，原因是 `no_source_occurrence`；
+- 项目存在未解析动态调用时，无 occurrence 词条进入 `needs_manual`，原因是 `unresolved_dynamic_source`；
+- occurrence 全部是 `aria-*` 或原生元素 `title` 的非可视词条记为 `skipped`，原因是 `non_visual_source_only`；
 - 其余词条进入 `needs_manual`，原因是 `assisted_manual_fallback`。
 
 返回 `settled` 数量、三类 Key Path 清单和最新 `status`。另返回 `deadKeys`（可删除死键清单，每项含 `keyPath` 与所在 locale 文件 `file`——无任何源码引用，可直接从语言包删除）。该命令不创建截图，不把任务状态写入 Excel，也不会改变已经进入人工队列的任务。
@@ -221,7 +221,7 @@ collect-i18n export --session <session-id> --output <absolute-xlsx-path>
 
 导出一个可见工作表和严格四列：`中文`、`英文`、`截图`、`Key Path`。英文列逐行复制中文原文，不读取当前 `en-us` 作为初值。命令返回输出路径、行数和嵌入图片数，并附 `stats` 汇总：`total` / `captured` / `deprecated` / `deadKey` / `nonVisual` / `dynamic`（动态拼接键）/ `manual`（其余人工兜底），便于按原因批量评审或分组外包。
 
-所有 Key 均保留在工作簿中。只有真实 DOM Marker 对应的截图证据可以填充截图列；没有有效截图的 Key 保持空白，不根据源码缺少引用或文本相似度标记为死键、废弃或非可视。
+finalize 判定为废弃的词条（无源码引用且无未决动态渲染，`no_source_occurrence`）在导出中集中排在列表末尾，其截图列填写「词条废弃」；非可视词条（全部 occurrence 为 `aria-*` 或原生元素 `title`，`non_visual_source_only`）保持原有排序，截图列填写「非可视」；死键（`needs_manual` 且无任何源码 occurrence，被未解析动态调用保护挡在 skipped 之外的键）排在正常词条之后、废弃词条之前，截图列填写「死键」；其余无截图词条保持原有排序与空截图列。
 
 ### `import`
 
