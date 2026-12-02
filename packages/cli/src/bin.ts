@@ -32,9 +32,6 @@ async function analyze(config: ProjectConfig) {
   return analyzeProject({
     projectRoot: config.projectRoot,
     roots: config.locales.roots,
-    include: config.source.include,
-    exclude: config.source.exclude,
-    translationCallees: config.source.translationCallees,
   });
 }
 
@@ -346,12 +343,7 @@ program.command("init")
       projectRoot,
       configFile,
       localeKeys: analysis.catalog.keys.length,
-      occurrences: analysis.source.occurrences.length,
-      routeHints: analysis.source.routeHints.length,
-      actionHints: analysis.source.actionHints.length,
-      unusedKeys: analysis.unusedKeys.length,
-      unknownKeys: analysis.unknownKeys,
-      diagnostics: analysis.catalog.diagnostics.concat(analysis.source.diagnostics),
+      diagnostics: analysis.diagnostics,
     });
   });
 
@@ -364,7 +356,7 @@ program.command("scan")
     const store = await StateStore.open(projectRoot);
     const projectId = store.syncProject(projectRoot, config, analysis);
     store.close();
-    output(command, "scan", { projectId, keys: analysis.catalog.keys.length, occurrences: analysis.source.occurrences.length, routes: analysis.source.routeHints.length, actions: analysis.source.actionHints.length, diagnostics: [...analysis.catalog.diagnostics, ...analysis.source.diagnostics] });
+    output(command, "scan", { projectId, keys: analysis.catalog.keys.length, diagnostics: analysis.diagnostics });
   });
 
 program.command("start")
