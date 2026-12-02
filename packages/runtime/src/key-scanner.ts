@@ -47,11 +47,8 @@ export interface KeyCollectorRuntime {
   registry: KeyRegistryApi;
   targets(key?: string): ReturnType<KeyRegistryApi['getAllVisibleTargets']>;
   getSnapshot(): ReturnType<KeyRegistryApi['getAllVisibleTargets']>;
-  getVisibleOccurrences(key?: string): ReturnType<KeyRegistryApi['getAllVisibleTargets']>;
-  focus(key: string): ReturnType<KeyRegistryApi['getVisibleTargets']>[number] | undefined;
-  waitForKey(key: string, timeoutMs?: number): Promise<ReturnType<KeyRegistryApi['getVisibleTargets']>[number]>;
-  setTarget(target: { key: string } | null): void;
   rescan(root?: ParentNode): void;
+  markCaptured(key: string): void;
   destroy(): void;
 }
 
@@ -73,7 +70,7 @@ export function installKeyCollectorRuntime(documentRef: Document = document): Ke
           }
         }
         for (const added of record.addedNodes) if (added.nodeType === 1 || added.nodeType === 3) roots.add(added);
-        if (record.target instanceof Element) { registry.removeElement(record.target); roots.add(record.target); }
+        if (record.target.nodeType === 1) { registry.removeElement(record.target as Element); roots.add(record.target); }
       } else if (record.type === 'characterData' && record.target.nodeType === 3) {
         const owner = (record.target as Text).parentElement;
         if (owner) { registry.removeElement(owner); roots.add(owner); }
@@ -96,22 +93,8 @@ export function installKeyCollectorRuntime(documentRef: Document = document): Ke
     registry,
     targets,
     getSnapshot: () => registry.getAllVisibleTargets(),
-    getVisibleOccurrences: targets,
-    focus: key => registry.getVisibleTargets(key)[0],
-    setTarget: () => undefined,
     rescan: (root = documentRef) => scan(root),
-    waitForKey: (key, timeoutMs = 15_000) => new Promise((resolve, reject) => {
-      const current = registry.getVisibleTargets(key)[0];
-      if (current) { resolve(current); return; }
-      const started = Date.now();
-      const poll = (): void => {
-        const found = registry.getVisibleTargets(key)[0];
-        if (found) resolve(found);
-        else if (Date.now() - started >= timeoutMs) reject(new Error('key_not_visible:' + key));
-        else setTimeout(poll, 100);
-      };
-      poll();
-    }),
+    markCaptured: key => registry.markCaptured(key),
     destroy: () => { observer.disconnect(); registry.destroy(); },
   };
 }
