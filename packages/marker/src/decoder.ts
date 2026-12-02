@@ -37,6 +37,7 @@ function decodePayload(payload: string, start: number, end: number): DecodedMark
   } catch { return undefined; }
 }
 
+
 /** Extract only complete, checksummed markers; preserve every other code point. */
 export function extractKeyMarkers(value: string): MarkerExtraction {
   const markers: DecodedMarker[] = [];
@@ -45,12 +46,31 @@ export function extractKeyMarkers(value: string): MarkerExtraction {
   while (cursor < value.length) {
     const start = value.indexOf(MARKER_START, cursor);
     if (start < 0) break;
-    const end = value.indexOf(MARKER_END, start + MARKER_START.length);
-    if (end < 0) break;
     const payloadStart = start + MARKER_START.length;
-    const markerEnd = end + MARKER_END.length;
-    const marker = decodePayload(value.slice(payloadStart, end), start, markerEnd);
-    if (!marker) { cursor = start + MARKER_START.length; continue; }
+    const headerEnd = payloadStart + 12;
+    if (headerEnd > value.length) break;
+    const header = decodeSymbols(value.slice(payloadStart, headerEnd));
+    if (!header || header[0] !== MARKER_VERSION) {
+      cursor = payloadStart;
+      continue;
+    }
+    const length = (header[1]! << 8) | header[2]!;
+    if (length === 0 || length > 4096) {
+      cursor = payloadStart;
+      continue;
+    }
+    const payloadLength = (3 + length + 4) * 4;
+    const endStart = payloadStart + payloadLength;
+    const markerEnd = endStart + MARKER_END.length;
+    if (markerEnd > value.length || value.slice(endStart, markerEnd) !== MARKER_END) {
+      cursor = payloadStart;
+      continue;
+    }
+    const marker = decodePayload(value.slice(payloadStart, endStart), start, markerEnd);
+    if (!marker) {
+      cursor = payloadStart;
+      continue;
+    }
     cleanText += value.slice(cursor, start);
     markers.push(marker);
     cursor = markerEnd;
