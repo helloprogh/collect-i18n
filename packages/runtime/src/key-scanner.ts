@@ -2,7 +2,7 @@ import { extractKeyMarkers, MARKER_ATTRIBUTE_NAMES } from '@collect-i18n/marker'
 import { KeyRegistry } from './key-registry.js';
 import type { KeyRegistryApi } from './key-types.js';
 
-const TEXT_NODE =  NodeFilter.SHOW_TEXT;
+const TEXT_NODE = 4; // NodeFilter.SHOW_TEXT; avoid browser globals during module evaluation.
 const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA']);
 const ATTRIBUTE_NAMES = new Set<string>(MARKER_ATTRIBUTE_NAMES);
 
@@ -30,19 +30,18 @@ function scanElement(registry: KeyRegistryApi, element: Element): void {
   }
 }
 
-export function scanKeyMarkers(root: ParentNode, registry: KeyRegistryApi): void {
-  if (root instanceof Element) scanElement(registry, root);
-  else if (root instanceof Document || root instanceof DocumentFragment) {
-    for (const child of root.childNodes) {
-      if (child.nodeType === 1) scanElement(registry, child as Element);
-      else if (child.nodeType === 3) addText(registry, child as Text);
-    }
+function scanNode(registry: KeyRegistryApi, node: Node): void {
+  if (node.nodeType === 3) { addText(registry, node as Text); return; }
+  if (node.nodeType !== 1 && node.nodeType !== 9 && node.nodeType !== 11) return;
+  if (node instanceof Element) {
+    scanElement(registry, node);
+    return;
   }
-  const document = root instanceof Document ? root : root.ownerDocument;
-  if (!document) return;
-  const walker = document.createTreeWalker(root, TEXT_NODE);
-  let current: Node | null;
-  while ((current = walker.nextNode())) addText(registry, current as Text);
+  for (const child of node.childNodes) scanNode(registry, child);
+}
+
+export function scanKeyMarkers(root: ParentNode, registry: KeyRegistryApi): void {
+  scanNode(registry, root as Node);
 }
 
 export interface KeyCollectorRuntime {
@@ -61,12 +60,17 @@ export function installKeyCollectorRuntime(documentRef: Document = document): Ke
     for (const record of records) {
       if (record.type === 'childList') {
         for (const removed of record.removedNodes) {
-          if (removed instanceof Element) registry.removeElement(removed);
+          if (removed instanceof Element) {
+            registry.removeElement(removed);
+            for (const descendant of removed.querySelectorAll('*')) registry.removeElement(descendant);
+          }
         }
         for (const added of record.addedNodes) if (added instanceof Element || added instanceof Text) roots.add(added);
       } else if (record.type === 'characterData' && record.target instanceof Text) {
-        roots.add(record.target);
+        const owner = record.target.parentElement;
+        if (owner) { registry.removeElement(owner); roots.add(owner); }
       } else if (record.type === 'attributes' && record.target instanceof Element) {
+        registry.removeElement(record.target);
         roots.add(record.target);
       }
     }
