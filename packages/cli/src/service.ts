@@ -509,12 +509,7 @@ export class LocalService {
       )
       .sort((left, right) => Number(right.confidence) - Number(left.confidence))[0]?.path;
     if (hinted) return hinted;
-    const appOccurrence = task.occurrences.some((occurrence) =>
-      typeof occurrence === "object" && occurrence !== null &&
-      "location" in occurrence && typeof occurrence.location === "object" && occurrence.location !== null &&
-      "file" in occurrence.location && /(?:^|\/)src\/App\.vue$/i.test(String((occurrence.location as { file?: unknown }).file)),
-    );
-    return appOccurrence ? "/" : undefined;
+    return undefined;
   }
 
   private async runDeterministicQueue(sessionId: string): Promise<void> {    if (this.deterministicRunning || this.stopping) return;
