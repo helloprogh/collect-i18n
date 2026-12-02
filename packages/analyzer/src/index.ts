@@ -1,28 +1,27 @@
 import { buildLocaleCatalog, type BuildLocaleCatalogOptions } from './locale.js'
-import { scanProjectSources, type ScanProjectSourcesOptions } from './source.js'
 import type { ProjectAnalysis } from './types.js'
 
-export * from './aliases.js'
 export * from './locale.js'
-export * from './source.js'
 export * from './types.js'
 
+/**
+ * Key-centric analysis intentionally reads locale catalogs only. Static
+ * translation-call discovery is not a source of truth for whether a Key is
+ * rendered and therefore is not part of the collection pipeline.
+ */
 export async function analyzeProject(
-  options: BuildLocaleCatalogOptions & ScanProjectSourcesOptions,
+  options: BuildLocaleCatalogOptions,
 ): Promise<ProjectAnalysis> {
   const catalog = await buildLocaleCatalog(options)
-  const source = await scanProjectSources({
-    ...options,
-    catalogKeys: catalog.keys.map((key) => key.keyPath),
-  })
-  // Static source references are navigation hints only. A missing source
-  // occurrence cannot prove that a locale Key is dead: keys may be rendered
-  // through dynamic routes, server data, lazy components or runtime state.
   return {
     catalog,
-    source,
+    source: {
+      routeHints: [],
+      actionHints: [],
+      diagnostics: [],
+      scannedFiles: [],
+    },
     unusedKeys: [],
     unknownKeys: [],
-    routerMode: source.routerMode,
   }
 }
