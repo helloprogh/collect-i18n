@@ -293,7 +293,6 @@ export class StateStore {
         root TEXT NOT NULL UNIQUE,
         config_json TEXT NOT NULL,
         router_mode TEXT,
-        has_unresolved_dynamic INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -394,34 +393,8 @@ export class StateStore {
     if (!projectColumns.some((column) => column.name === "router_mode")) {
       this.db.exec("ALTER TABLE projects ADD COLUMN router_mode TEXT");
     }
-    if (!projectColumns.some((column) => column.name === "has_unresolved_dynamic")) {
-      this.db.exec("ALTER TABLE projects ADD COLUMN has_unresolved_dynamic INTEGER NOT NULL DEFAULT 0");
-    }
     // A v0.9 session stores at most one screenshot row per Key.\n    // Older evidence-grade columns are intentionally not part of the new schema.\n    // Older databases may already contain repeated hashes. Keep the strongest
     // (then newest) row before enforcing content identity for future writes.
-    const duplicateGroups = this.db.prepare(`
-      SELECT session_id,task_id,screenshot_sha256
-      FROM evidence
-      WHERE screenshot_sha256 IS NOT NULL
-      GROUP BY session_id,task_id,screenshot_sha256
-      HAVING COUNT(*)>1
-    `).all() as Array<{ session_id: string; task_id: string; screenshot_sha256: string }>;
-    const duplicateRows = this.db.prepare(`
-      SELECT id,captured_at,rowid
-      FROM evidence
-      WHERE session_id=? AND task_id=? AND screenshot_sha256=?
-    `);
-    const deleteEvidence = this.db.prepare("DELETE FROM evidence WHERE id=?");
-    for (const group of duplicateGroups) {
-      const rows = duplicateRows.all(group.session_id, group.task_id, group.screenshot_sha256) as Array<{
-        id: string; captured_at: string; rowid: number
-      }>;
-      rows.sort((left, right) =>
-right.captured_at.localeCompare(left.captured_at)
-        || right.rowid - left.rowid,
-      );
-      for (const duplicate of rows.slice(1)) deleteEvidence.run(duplicate.id);
-    }
     this.db.exec(`
       CREATE UNIQUE INDEX IF NOT EXISTS idx_evidence_task_sha
       ON evidence(session_id,key_path)
@@ -436,9 +409,8 @@ right.captured_at.localeCompare(left.captured_at)
     this.transaction(() => {
       const active = this.db.prepare("SELECT id FROM sessions WHERE project_id=? AND status='running' LIMIT 1").get(projectId) as { id: string } | undefined;
       if (active) throw new Error(`项目存在活动采集会话，请先停止服务：${active.id}`);
-      const hasUnresolvedDynamic = false;
-      this.db.prepare("INSERT INTO projects(id, root, config_json, router_mode, has_unresolved_dynamic, created_at, updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET root=excluded.root,config_json=excluded.config_json,router_mode=excluded.router_mode,has_unresolved_dynamic=excluded.has_unresolved_dynamic,updated_at=excluded.updated_at")
-        .run(projectId, root, JSON.stringify(config), analysis.routerMode ?? null, hasUnresolvedDynamic ? 1 : 0, now, now);
+      this.db.prepare("INSERT INTO projects(id, root, config_json, router_mode, created_at, updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET root=excluded.root,config_json=excluded.config_json,router_mode=excluded.router_mode,updated_at=excluded.updated_at")
+        .run(projectId, root, JSON.stringify(config), analysis.routerMode ?? null, now, now);
       // Refreshing the shared catalog while a session is active would make its
       // task-to-key joins observe a half-new snapshot, so the active-session
       // guard and the replacement live in this same write transaction.
@@ -467,9 +439,6 @@ right.captured_at.localeCompare(left.captured_at)
         WHERE project_id=?
       `).run(id, projectId);
       const keys = this.db.prepare("SELECT key_path FROM session_locale_keys WHERE session_id=? ORDER BY key_path").all(id) as Array<{ key_path: string }>;
-      const project = this.db.prepare(
-        "SELECT has_unresolved_dynamic FROM projects WHERE id=?",
-      ).get(projectId) as { has_unresolved_dynamic: number } | undefined;
       const insertTask = this.db.prepare("INSERT INTO tasks(id,session_id,key_path,status,stage,last_error,skip_reason,updated_at) VALUES(?,?,?,?,?,?,?,?)");
       for (const key of keys) {
         insertTask.run(stableId("task", `${id}:${key.key_path}`), id, key.key_path, "pending", "deterministic", null, null, now);
@@ -556,7 +525,7 @@ right.captured_at.localeCompare(left.captured_at)
   }
 
   session(sessionId: string): Record<string, unknown> | undefined {
-    return this.db.prepare(`SELECT s.*, p.root AS project_root, p.has_unresolved_dynamic FROM sessions s JOIN projects p ON p.id=s.project_id WHERE s.id=?`).get(sessionId) as Record<string, unknown> | undefined;
+    return this.db.prepare(`SELECT s.*, p.root AS project_root FROM sessions s JOIN projects p ON p.id=s.project_id WHERE s.id=?`).get(sessionId) as Record<string, unknown> | undefined;
   }
 
   /** Router history mode detected for the project, if any. */
@@ -953,7 +922,7 @@ right.captured_at.localeCompare(left.captured_at)
       const existing = this.db.prepare(`
         SELECT id,source,screenshot_path,data_json,captured_at
         FROM evidence
-        WHERE session_id=? AND task_id=? AND screenshot_sha256=?
+        WHERE session_id=? AND key_path=?
         LIMIT 1
       `).get(task.sessionId, task.keyPath) as {
         id: string; source: string; screenshot_path: string;
@@ -998,7 +967,8 @@ right.captured_at.localeCompare(left.captured_at)
         keyPath: row.key_path as string,
         chinese: row.chinese as string,
         english: row.english as string | undefined,
-        manualReason: row.task_status === "needs_manual" ? String(row.skip_reason ?? "no_visible_key_marker") : undefined,\n        relativeFile: row.relative_file as string,
+        manualReason: row.task_status === "needs_manual" ? String(row.skip_reason ?? "no_visible_key_marker") : undefined,
+        relativeFile: row.relative_file as string,
         targetFile: join(resolve(englishRoot), row.relative_file as string),
         jsonPath: parseJson<string[]>(row.json_path, (row.key_path as string).split(".")),
         screenshotPath: row.screenshot_path as string | undefined,

@@ -562,8 +562,7 @@ program.command("run")
         if (!task) break;
         driveAttempted.add(String(task.id));
         const planStartedAt = Date.now();
-        const occurrences = ((task as { occurrences?: Array<{ routeHints?: Array<{ path?: string; source?: string }> }> }).occurrences ?? []);
-        const hints = occurrences.flatMap((occurrence) => occurrence.routeHints ?? []);
+        const hints = (task.routeHints ?? []) as Array<{ path?: string; source?: string }>;
         const route = hints.find((hint) => hint.source === "router_config")?.path ?? hints[0]?.path ?? "/";
         const plan = {
           version: 1 as const,
