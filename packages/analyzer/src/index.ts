@@ -15,18 +15,14 @@ export async function analyzeProject(
     ...options,
     catalogKeys: catalog.keys.map((key) => key.keyPath),
   })
-  const occurrenceKeys = new Set(
-    source.occurrences.map((occurrence) => occurrence.keyPath),
-  )
-  const catalogKeys = new Set(catalog.keys.map((key) => key.keyPath))
-
+  // Static source references are navigation hints only. A missing source
+  // occurrence cannot prove that a locale Key is dead: keys may be rendered
+  // through dynamic routes, server data, lazy components or runtime state.
   return {
     catalog,
     source,
-    unusedKeys: catalog.keys.filter((key) => !occurrenceKeys.has(key.keyPath)),
-    unknownKeys: [...occurrenceKeys]
-      .filter((keyPath) => !catalogKeys.has(keyPath))
-      .sort(),
+    unusedKeys: [],
+    unknownKeys: [],
     routerMode: source.routerMode,
   }
 }

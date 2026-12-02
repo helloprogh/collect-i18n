@@ -3,7 +3,6 @@ import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises
 import { resolve } from "node:path";
 import type { BrowserContext, Locator, Page, Route } from "playwright-core";
 import { parseTriggerPlan, mockRuleSchema, type MockRule, type ParsedTriggerPlan, type PlanLocator, type TriggerPlan } from "./plan.js";
-import { pickExactTextMatch } from "./textMatch.js";
 
 export type RuntimeEvidenceGrade = "A" | "B" | "C";
 
@@ -75,11 +74,6 @@ export interface CollectedEvidence extends RuntimeTargetSnapshot {
   capturedAt: string;
   source: "deterministic" | "agent" | "manual";
   plan?: ParsedTriggerPlan;
-  causalProbe?: {
-    verified: true;
-    originalGrade: "B";
-    originalProof?: string;
-  };
 }
 
 /**
@@ -235,20 +229,6 @@ type RuntimeWindow = Window & {
   };
   __I18N_COLLECTOR__?: RuntimeWindow["__COLLECT_I18N__"];
 };
-
-const CAUSAL_PROBE_STORAGE_KEY = "__collect_i18n_causal_probe_v1";
-const SAFE_CAUSAL_PROBE_STEPS = new Set([
-  "goto",
-  "hover",
-  "wait",
-  "waitForKey",
-  "waitForText",
-  "reload",
-]);
-
-export function isCausalProbeSafe(plan?: ParsedTriggerPlan): boolean {
-  return !plan || plan.steps.every((step) => SAFE_CAUSAL_PROBE_STEPS.has(step.type));
-}
 
 /**
  * Runtime-invisible provenance markers (U+2060-U+2063) appended after
@@ -963,145 +943,6 @@ export class BrowserCollector {
     }
   }
 
-  private async replaySafeProbePlan(
-    plan: ParsedTriggerPlan | undefined,
-    fallbackRoute: string,
-    page: Page,
-  ): Promise<void> {
-    if (plan?.route) await this.open(plan.route, page);
-    else await this.open(fallbackRoute, page);
-    for (const step of plan?.steps ?? []) {
-      switch (step.type) {
-        case "goto": await this.open(step.path, page); break;
-        case "hover": await this.buildLocator(page, step.locator).hover({ timeout: step.timeoutMs }); break;
-        case "wait": await page.waitForTimeout(step.milliseconds); break;
-        case "waitForKey": await this.waitForKey(step.key, step.timeoutMs, "C", page); break;
-        case "waitForText": await page.getByText(stripInlineMarkers(step.text)).first().waitFor({ state: "visible", timeout: step.timeoutMs }); break;
-        case "reload": await this.open(page.url(), page); break;
-        default: throw new Error(`Unsafe causal probe step: ${step.type}`);
-      }
-      this.assertSameOrigin(page);
-    }
-  }
-
-  private async verifyCausalBinding(
-    target: RuntimeTargetSnapshot,
-    plan?: ParsedTriggerPlan,
-  ): Promise<boolean> {
-    if (
-      target.evidenceGrade !== "B" ||
-      !target.occurrenceId ||
-      !isCausalProbeSafe(plan) ||
-      !this.context
-    ) {
-      return false;
-    }
-
-    const originalPage = this.activePage;
-    const probePage = await this.context.newPage();
-    await probePage.route("**/*", (route) => this.routeRequest(route));
-    const token = `__COLLECT_CANARY_${Date.now()}_${Math.random().toString(36).slice(2)}__`;
-    const origin = new URL(this.options.baseUrl).origin;
-    await probePage.addInitScript(
-      ({ expectedOrigin, storageKey, value }) => {
-        if (location.origin === expectedOrigin) {
-          sessionStorage.setItem(storageKey, JSON.stringify(value));
-        }
-      },
-      {
-        expectedOrigin: origin,
-        storageKey: CAUSAL_PROBE_STORAGE_KEY,
-        value: { occurrenceId: target.occurrenceId, token },
-      },
-    );
-
-    // The probe runs on an explicit page instead of swapping this.page: a
-    // concurrently scheduled operation (plan deadline timer, ensureHealthy)
-    // must never land on the throwaway probe page.
-    const savedRules = [...this.rules.values()];
-    try {
-      this.setMockRules(plan?.mocks ?? []);
-      await this.replaySafeProbePlan(plan, target.route, probePage);
-      const probed = await this.waitForKey(target.key, 15_000, "B", probePage);
-      return probed.occurrenceId === target.occurrenceId && probed.text === token;
-    } catch {
-      return false;
-    } finally {
-      // Restore the caller's mock rules: the probe would otherwise leave the
-      // plan's (or an empty) rule set behind and silently rewrite the mock
-      // semantics of later requests.
-      this.setMockRules(savedRules);
-      await probePage.close().catch(() => undefined);
-      await originalPage.bringToFront().catch(() => undefined);
-    }
-  }
-
-  /**
-   * Isolated causal canary for many B-grade targets on the same route at
-   * once: a single probe page navigation carries one token per occurrence, so
-   * the per-key newPage+replay cost collapses into one replay. Per-key
-   * semantics are unchanged from verifyCausalBinding: a key is verified only
-   * when its probed occurrence id matches the original target and its
-   * rendered text equals its token.
-   */
-  private async verifyCausalBindings(targets: RuntimeTargetSnapshot[]): Promise<Map<string, boolean>> {
-    const verified = new Map<string, boolean>();
-    for (const target of targets) verified.set(target.key, false);
-    const probeable = targets.filter((target) =>
-      target.evidenceGrade === "B" &&
-      Boolean(target.occurrenceId) &&
-      isCausalProbeSafe(undefined) &&
-      Boolean(this.context),
-    );
-    if (probeable.length === 0 || !this.context) return verified;
-
-    const originalPage = this.activePage;
-    const probePage = await this.context.newPage();
-    await probePage.route("**/*", (route) => this.routeRequest(route));
-    const tokens = new Map<string, string>();
-    for (const target of probeable) {
-      const occurrenceId = target.occurrenceId!;
-      if (!tokens.has(occurrenceId)) {
-        tokens.set(occurrenceId, "__COLLECT_CANARY_" + Date.now() + "_" + Math.random().toString(36).slice(2) + "__");
-      }
-    }
-    const origin = new URL(this.options.baseUrl).origin;
-    await probePage.addInitScript(
-      ({ expectedOrigin, storageKey, entries }) => {
-        if (location.origin === expectedOrigin) {
-          sessionStorage.setItem(storageKey, JSON.stringify({ tokens: Object.fromEntries(entries) }));
-        }
-      },
-      {
-        expectedOrigin: origin,
-        storageKey: CAUSAL_PROBE_STORAGE_KEY,
-        entries: [...tokens.entries()],
-      },
-    );
-
-    const savedRules = [...this.rules.values()];
-    try {
-      this.setMockRules([]);
-      await this.replaySafeProbePlan(undefined, probeable[0]!.route, probePage);
-      const probed = await this.captureVisibleTargets(probeable.map((target) => target.key), "B", probePage);
-      for (const probe of probed) {
-        const target = probeable.find((candidate) => candidate.key === probe.key);
-        if (!target) continue;
-        const token = target.occurrenceId ? tokens.get(target.occurrenceId) : undefined;
-        if (token && probe.occurrenceId === target.occurrenceId && probe.text === token) {
-          verified.set(probe.key, true);
-        }
-      }
-      return verified;
-    } catch {
-      return verified;
-    } finally {
-      this.setMockRules(savedRules);
-      await probePage.close().catch(() => undefined);
-      await originalPage.bringToFront().catch(() => undefined);
-    }
-  }
-
   async executePlan(
     rawPlan: TriggerPlan,
     source: CollectedEvidence["source"] = "agent",
@@ -1718,100 +1559,12 @@ export class BrowserCollector {
         }
         throw error;
       }
-      if (!snapshot) {
-        // Transient imperative toasts (ElMessage/ElNotification/ElMessageBox)
-        // carry key+text in the runtime registry but no attributed DOM rect.
-        // The exact-text decision runs on the Node side via textMatch — the
-        // playwright evaluate boundary serializes callbacks, so bundled
-        // module identifiers are unavailable in the page.
-        snapshot = await this.resolveExactTextFallback(key, minimumGrade, page);
-      }
       if (snapshot) return snapshot;
       first = false;
       lastUrl = currentUrl;
       await new Promise((done) => setTimeout(done, 125));
     }
     throw new CollectorError("key_not_found", `Timed out waiting for i18n key: ${key}`, { key });
-  }
-
-  /**
-   * Exact-text fallback for transient imperative anchors (R-toast): read the
-   * runtime registry texts and harvest candidate leaf geometry in the page,
-   * then decide the match on the Node side with the same isExactTextMatch /
-   * pickExactTextRows helpers the unit tests exercise. Harvesting prefers
-   * leaves inside imperative hosts (toasts teleport there) so a same-text
-   * static element cannot shadow the real anchor, and reads textContent
-   * before attribute fallbacks (textContent does not force a reflow).
-   */
-  private async resolveExactTextFallback(
-    key: string,
-    minimumGrade: RuntimeEvidenceGrade,
-    page: Page = this.activePage,
-  ): Promise<RuntimeTargetSnapshot | undefined> {
-    const registeredTexts = await bounded(
-      page.evaluate((targetKey) => {
-        const runtimeWindow = window as RuntimeWindow;
-        const collector = runtimeWindow.__COLLECT_I18N__ ?? runtimeWindow.__I18N_COLLECTOR__;
-        return (collector?.getSnapshot?.() ?? [])
-          .filter((entry) => entry.key === targetKey && typeof entry.text === "string" && entry.text.trim().length > 0)
-          .map((entry) => ({ text: entry.text as string, grade: entry.evidenceGrade, proof: entry.evidenceProof, binding: entry.kind }));
-      }, key),
-      2_000,
-      "Page became unresponsive while reading the i18n registry",
-    );
-    if (registeredTexts.length === 0) return undefined;
-    const leafHits = await bounded(
-      page.evaluate((hostSelectors) => {
-        const intersectsViewport = (rect: { x: number; y: number; width: number; height: number }): boolean =>
-          rect.width > 0 && rect.height > 0 && rect.x < innerWidth && rect.y < innerHeight &&
-          rect.x + rect.width > 0 && rect.y + rect.height > 0;
-        const hosts = new Set<HTMLElement>();
-        // Imperative hosts across the common Vue component libraries (plus
-        // any browser.controls extras): their teleported leaves are preferred
-        // over page-body matches.
-        for (const host of document.querySelectorAll<HTMLElement>(hostSelectors)) {
-          let current: HTMLElement | null = host;
-          while (current) {
-            hosts.add(current);
-            current = current.parentElement;
-          }
-        }
-        const leaves = Array.from(document.querySelectorAll<HTMLElement>("p,span,div,li,td,dt,dd,button,a,h1,h2,h3,h4,label"));
-        leaves.sort((left, right) => Number(hosts.has(right)) - Number(hosts.has(left)));
-        const hits: Array<{ needle: string; x: number; y: number; width: number; height: number }> = [];
-        for (const element of leaves) {
-          if (hits.length >= 300) break;
-          if (element.childElementCount > 0) continue;
-          const raw = element.textContent && element.textContent.trim().length > 0
-            ? element.textContent
-            : element.getAttribute("placeholder") || element.getAttribute("aria-label") || "";
-          const needle = (raw ?? "").trim();
-          if (!needle) continue;
-          const rect = element.getBoundingClientRect();
-          if (!intersectsViewport(rect)) continue;
-          hits.push({ needle, x: rect.x, y: rect.y, width: rect.width, height: rect.height });
-        }
-        return hits;
-      }, this.toastHostSelectors),
-      2_000,
-      "Page became unresponsive while scanning exact-text leaves",
-    );
-    const gradeRank = (grade: RuntimeEvidenceGrade | undefined): number =>
-      grade === "A" ? 3 : grade === "B" ? 2 : 1;
-    const decision = pickExactTextMatch(registeredTexts, leafHits);
-    if (!decision) return undefined;
-    const { row: matched, hit } = decision;
-    if (gradeRank(matched.grade) < gradeRank(minimumGrade)) return undefined;
-    return {
-      key,
-      occurrenceId: undefined,
-      binding: matched.binding ?? "imperative-service",
-      evidenceGrade: matched.grade ?? "B",
-      evidenceProof: matched.proof ?? "imperative-text-scan",
-      text: hit.needle,
-      route: page.url(),
-      rect: { x: hit.x, y: hit.y, width: hit.width, height: hit.height },
-    };
   }
 
   async capture(
@@ -1844,27 +1597,7 @@ export class BrowserCollector {
       resolvedTarget = next;
       if (delta < 0.5) break;
     }
-    const shouldProbe =
-      resolvedTarget.evidenceGrade === "B" &&
-      (source === "deterministic" || (source === "agent" && Boolean(plan)));
-    const causalVerified = shouldProbe
-      ? await this.verifyCausalBinding(resolvedTarget, plan)
-      : false;
-    if (
-      source === "deterministic" &&
-      resolvedTarget.evidenceGrade === "B" &&
-      !causalVerified
-    ) {
-      throw new CollectorError(
-        "deterministic_b_rejected",
-        `Deterministic B evidence for ${resolvedTarget.key} did not pass the isolated causal canary`,
-        { key: resolvedTarget.key },
-      );
-    }
-    if (causalVerified) {
-      resolvedTarget = await this.waitForKey(target.key, 5_000, "B");
-    }
-    return this.screenshotEvidence(resolvedTarget, source, plan, causalVerified);
+    return this.screenshotEvidence(resolvedTarget, source, plan);
   }
 
   /**
@@ -2021,27 +1754,14 @@ export class BrowserCollector {
       (await this.captureVisibleTargets(initial.map((target) => target.key), "B"))
         .map((target) => [target.key, target] as const),
     );
-    const bTargets = [...settledByKey.values()].filter((target) => target.evidenceGrade === "B");
-    const verified = bTargets.length > 0
-      ? await this.verifyCausalBindings(bTargets)
-      : new Map<string, boolean>();
     const results: Array<{ key: string; evidence?: CollectedEvidence; rejected?: string }> = [];
     for (const target of initial) {
       const latest = settledByKey.get(target.key) ?? target;
-      if (latest.evidenceGrade === "B" && verified.get(latest.key) !== true) {
-        results.push({
-          key: latest.key,
-          rejected: "[deterministic_b_rejected] Deterministic B evidence for " + latest.key
-            + " did not pass the isolated causal canary",
-        });
-        continue;
-      }
       try {
         const evidence = await this.screenshotEvidence(
           latest,
           "deterministic",
           undefined,
-          latest.evidenceGrade === "B",
         );
         results.push({ key: latest.key, evidence });
       } catch (error) {
@@ -2431,20 +2151,11 @@ export class BrowserCollector {
         }
         return {
           ...resolvedTarget,
-          evidenceGrade: causalVerified ? "A" : resolvedTarget.evidenceGrade,
-          evidenceProof: causalVerified ? "causal-canary" : resolvedTarget.evidenceProof,
           screenshotPath,
           screenshotSha256,
           capturedAt: new Date().toISOString(),
           source,
           plan,
-          causalProbe: causalVerified
-            ? {
-                verified: true,
-                originalGrade: "B",
-                originalProof: resolvedTarget.evidenceProof,
-              }
-            : undefined,
         };
       }
       await rm(temporaryScreenshotPath, { force: true }).catch(() => undefined);

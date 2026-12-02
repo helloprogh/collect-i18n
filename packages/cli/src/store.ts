@@ -46,13 +46,6 @@ function evidenceGradeRank(grade: unknown): number {
   return grade === "A" ? 3 : grade === "B" ? 2 : grade === "C" ? 1 : 0;
 }
 
-function isNonVisualOccurrence(occurrence: unknown): boolean {
-  if (typeof occurrence !== "object" || occurrence === null) return false;
-  const item = occurrence as { property?: unknown; component?: unknown };
-  const property = typeof item.property === "string" ? item.property.toLowerCase() : "";
-  if (property.startsWith("aria-")) return true;
-  return property === "title" && !item.component;
-}
 export type EventOrigin = "system" | "deterministic" | "agent" | "manual" | "unknown";
 
 export interface StoredTask {
@@ -63,14 +56,12 @@ export interface StoredTask {
   stage: "deterministic" | "agent" | "manual";
   chinese: string;
   relativeFile: string;
-  occurrences: unknown[];
   routeHints: unknown[];
   actionHints: unknown[];
   attempts: number;
   lastError?: string;
   /** ISO datetime of the last task update; used by fair next-task ordering. */
   updatedAt?: string;
-  /** Set when the session pre-classified or finalize classified the task as skipped (no_source_occurrence / non_visual_source_only). */
   skipReason?: string | null;
   plan?: unknown;
 }
@@ -119,13 +110,7 @@ export function representativeRouteTasks(
   const signatures = new Set<string>();
   for (const task of ordered) {
     const section = task.keyPath.split(".").slice(0, 2).join(".");
-    const kinds = task.occurrences
-      .map(asRecord)
-      .filter((item): item is Record<string, unknown> => Boolean(item))
-      .map((item) => `${String(item.kind ?? "unknown")}:${String(item.service ?? "")}`)
-      .sort()
-      .join("+");
-    const signature = `${section}|${kinds}`;
+    const signature = section;
     if (task.id !== anchor.id && signatures.has(signature)) continue;
     signatures.add(signature);
     selected.push(task);
@@ -143,15 +128,6 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null
     ? value as Record<string, unknown>
     : undefined;
-}
-
-function isDynamicOccurrence(occurrence: unknown): boolean {
-  return (
-    typeof occurrence === "object" &&
-    occurrence !== null &&
-    "dynamic" in occurrence &&
-    (occurrence as { dynamic?: unknown }).dynamic === true
-  );
 }
 
 export function preferredAgentRoute(task: StoredTask): string | undefined {
@@ -178,14 +154,7 @@ export function agentActionScore(task: StoredTask): number {
   const actionableHints = task.actionHints.filter(
     (hint) => typeof hint === "object" && hint !== null,
   ).length;
-  const imperativeOccurrences = task.occurrences.filter(
-    (occurrence) =>
-      typeof occurrence === "object" &&
-      occurrence !== null &&
-      "kind" in occurrence &&
-      String((occurrence as { kind?: unknown }).kind) === "imperative_service",
-  ).length;
-  return Math.min(actionableHints, 5) * 2_000 + Math.min(imperativeOccurrences, 2) * 800;
+  return Math.min(actionableHints, 5) * 2_000;
 }
 
 export function agentTaskPriority(task: StoredTask): number {
@@ -200,7 +169,7 @@ export function agentTaskPriority(task: StoredTask): number {
     (task.attempts > 0 ? 100_000 : 0) +
     agentActionScore(task) +
     Math.min(reliableRoutes, 2) * 300 +
-    (task.occurrences.length > 0 ? 200 : -500)
+    0
   );
 }
 
@@ -236,7 +205,6 @@ export interface FinalizeUnresolvedResult {
   skippedNoSource: string[];
   skippedNonVisual: string[];
   needsManual: string[];
-  /** Deletable dead keys: no source occurrence anywhere in the project. */
   deadKeys: FinalizeDeadKey[];
 }
 
@@ -341,15 +309,6 @@ export class StateStore {
         relative_file TEXT NOT NULL,
         json_path TEXT NOT NULL,
         PRIMARY KEY (project_id, key_path),
-        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
-      );
-      CREATE TABLE IF NOT EXISTS occurrences (
-        project_id TEXT NOT NULL,
-        id TEXT NOT NULL,
-        key_path TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        data_json TEXT NOT NULL,
-        PRIMARY KEY (project_id, id),
         FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
       );
       CREATE TABLE IF NOT EXISTS sessions (
@@ -508,23 +467,16 @@ export class StateStore {
     this.transaction(() => {
       const active = this.db.prepare("SELECT id FROM sessions WHERE project_id=? AND status='running' LIMIT 1").get(projectId) as { id: string } | undefined;
       if (active) throw new Error(`项目存在活动采集会话，请先停止服务：${active.id}`);
-      const hasUnresolvedDynamic = analysis.source.diagnostics.some(
-        (diagnostic) => diagnostic.code === "dynamic_translation_key",
-      );
+      const hasUnresolvedDynamic = false;
       this.db.prepare("INSERT INTO projects(id, root, config_json, router_mode, has_unresolved_dynamic, created_at, updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET root=excluded.root,config_json=excluded.config_json,router_mode=excluded.router_mode,has_unresolved_dynamic=excluded.has_unresolved_dynamic,updated_at=excluded.updated_at")
         .run(projectId, root, JSON.stringify(config), analysis.routerMode ?? null, hasUnresolvedDynamic ? 1 : 0, now, now);
       // Refreshing the shared catalog while a session is active would make its
       // task-to-key joins observe a half-new snapshot, so the active-session
       // guard and the replacement live in this same write transaction.
       this.db.prepare("DELETE FROM locale_keys WHERE project_id=?").run(projectId);
-      this.db.prepare("DELETE FROM occurrences WHERE project_id=?").run(projectId);
       const insertKey = this.db.prepare("INSERT INTO locale_keys(project_id,key_path,chinese,english,relative_file,json_path) VALUES(?,?,?,?,?,?)");
       for (const key of analysis.catalog.keys) {
         insertKey.run(projectId, key.keyPath, key.sourceText, key.targetText ?? null, key.relativeFile, JSON.stringify(key.jsonPath));
-      }
-      const insertOccurrence = this.db.prepare("INSERT INTO occurrences(project_id,id,key_path,kind,data_json) VALUES(?,?,?,?,?)");
-      for (const occurrence of analysis.source.occurrences) {
-        insertOccurrence.run(projectId, occurrence.id, occurrence.keyPath, occurrence.kind, JSON.stringify(occurrence));
       }
     });
     return projectId;
@@ -546,55 +498,12 @@ export class StateStore {
         WHERE project_id=?
       `).run(id, projectId);
       const keys = this.db.prepare("SELECT key_path FROM session_locale_keys WHERE session_id=? ORDER BY key_path").all(id) as Array<{ key_path: string }>;
-      const occurrenceRows = this.db.prepare(
-        "SELECT key_path,data_json FROM occurrences WHERE project_id=? ORDER BY key_path",
-      ).all(projectId) as Array<{ key_path: string; data_json: string }>;
-      const occurrencesByKey = new Map<string, Array<Record<string, unknown>>>();
-      for (const row of occurrenceRows) {
-        const values = occurrencesByKey.get(row.key_path) ?? [];
-        values.push(parseJson<Record<string, unknown>>(row.data_json, {}));
-        occurrencesByKey.set(row.key_path, values);
-      }
       const project = this.db.prepare(
         "SELECT has_unresolved_dynamic FROM projects WHERE id=?",
       ).get(projectId) as { has_unresolved_dynamic: number } | undefined;
-      const hasUnresolvedDynamic = Number(project?.has_unresolved_dynamic ?? 0) === 1;
       const insertTask = this.db.prepare("INSERT INTO tasks(id,session_id,key_path,status,stage,last_error,skip_reason,updated_at) VALUES(?,?,?,?,?,?,?,?)");
       for (const key of keys) {
-        const parsed = occurrencesByKey.get(key.key_path) ?? [];
-        const noSource = parsed.length === 0;
-        const nonVisualOnly = !noSource && parsed.every(isNonVisualOccurrence);
-        if (noSource && hasUnresolvedDynamic) {
-          const taskId = stableId("task", `${id}:${key.key_path}`);
-          const message = "存在无法静态解析的动态 i18n 调用，需运行时或人工确认";
-          insertTask.run(taskId, id, key.key_path, "needs_manual", "manual", message, null, now);
-          this.addEvent(id, "task.needs_manual", {
-            taskId,
-            keyPath: key.key_path,
-            stage: "manual",
-            origin: "system",
-            reason: "unresolved_dynamic_source",
-          });
-          continue;
-        }
-        if (noSource || nonVisualOnly) {
-          const taskId = stableId("task", `${id}:${key.key_path}`);
-          const reason = noSource ? "no_source_occurrence" : "non_visual_source_only";
-          insertTask.run(taskId, id, key.key_path, "skipped", "agent", null, reason, now);
-          this.addEvent(id, "task.skipped", { taskId, keyPath: key.key_path, stage: "agent", origin: "system", reason });
-          continue;
-        }
-        const deterministic = parsed.some((occurrence) =>
-          (occurrence.kind === "native_dom" || occurrence.kind === "text_range" || occurrence.kind === "component_prop") && (
-            (typeof occurrence.location === "object" && occurrence.location !== null &&
-              "file" in occurrence.location && /(?:^|\/)src\/App\.vue$/i.test(String((occurrence.location as { file?: unknown }).file))) ||
-            (Array.isArray(occurrence.routeHints) && occurrence.routeHints.some((hint) =>
-              typeof hint === "object" && hint !== null &&
-              "confidence" in hint && Number((hint as { confidence?: unknown }).confidence) >= 0.8,
-            ))
-          ),
-        );
-        insertTask.run(stableId("task", `${id}:${key.key_path}`), id, key.key_path, deterministic ? "pending" : "needs_agent", deterministic ? "deterministic" : "agent", null, null, now);
+        insertTask.run(stableId("task", `${id}:${key.key_path}`), id, key.key_path, "pending", "deterministic", null, null, now);
       }
       this.addEvent(id, "session.created", { projectId, keyCount: keys.length, origin: "system" });
     });
@@ -839,20 +748,8 @@ export class StateStore {
    */
   nextAgentTask(sessionId: string, excludedRoutes: string[] = [], maxAnchorsPerRoute = MAX_AGENT_ANCHORS_PER_ROUTE, excludeTaskIds: ReadonlySet<string> = new Set()): StoredTask | undefined {
     const excluded = new Set(excludedRoutes);
-    // Zero-occurrence keys are confirmed non-renderable and belong to
-    // finalize's skippedNoSource; never hand them to an Agent as an anchor.
-    // excludedTaskIds lets a caller (run auto-drive) enforce one-shot picks.
-    // The listing is cursor-paginated: a hard 2_000-row cap silently hid the
-    // tail of very large agent queues from anchor selection.
-    const withOccurrences = this.listAllTasks(sessionId, ["needs_agent"])
-      .filter((task) => task.occurrences.length > 0 && !excludeTaskIds.has(task.id));
-    // Prefer anchors with at least one concrete literal occurrence. Keys that
-    // only match dynamic template interpolation are low-confidence and mostly
-    // non-renderable; they stay in the queue and are anchored on only after
-    // every static anchor has been processed.
-    const staticCandidates = withOccurrences.filter((task) =>
-      task.occurrences.some((occurrence) => !isDynamicOccurrence(occurrence)));
-    const tasks = staticCandidates.length > 0 ? staticCandidates : withOccurrences;
+    // Every unresolved Key remains eligible for Agent discovery.\n    const tasks = this.listAllTasks(sessionId, ["needs_agent"])
+      .filter((task) => !excludeTaskIds.has(task.id));
     const routeCounts = new Map<string, number>();
     const routeActionScores = new Map<string, number>();
     for (const task of tasks) {
@@ -911,7 +808,6 @@ export class StateStore {
     // Cursor-paginated so the route census covers queues beyond the
     // interactive 2_000-row cap.
     const candidates = this.listAllTasks(sessionId, ["needs_agent"])
-      .filter((task) => task.occurrences.length > 0)
       .filter((task) => route ? preferredAgentRoute(task) === route : task.relativeFile === anchor.relativeFile);
     const selected = representativeRouteTasks(candidates, anchor, limit);
     const sourceFiles = new Set<string>();
@@ -921,39 +817,14 @@ export class StateStore {
     for (const task of candidates) {
       const section = task.keyPath.split(".").slice(0, 2).join(".");
       sections.set(section, (sections.get(section) ?? 0) + 1);
-      for (const occurrence of task.occurrences) {
-        const record = asRecord(occurrence);
-        if (!record) continue;
-        if (typeof record.kind === "string") countsByKind.set(record.kind, (countsByKind.get(record.kind) ?? 0) + 1);
-        if (typeof record.service === "string") countsByService.set(record.service, (countsByService.get(record.service) ?? 0) + 1);
-        const location = asRecord(record.location);
-        if (typeof location?.file === "string") sourceFiles.add(location.file);
-      }
     }
     const tasks = selected.map((task) => {
-      const kinds = new Set<string>();
-      const services = new Set<string>();
-      const locations: Array<{ file?: string; line?: number }> = [];
-      for (const occurrence of task.occurrences) {
-        const record = asRecord(occurrence);
-        if (!record) continue;
-        if (typeof record.kind === "string") kinds.add(record.kind);
-        if (typeof record.service === "string") services.add(record.service);
-        const location = asRecord(record.location);
-        const file = typeof location?.file === "string" ? location.file : undefined;
-        const line = typeof location?.line === "number" ? location.line : undefined;
-        if (file) sourceFiles.add(file);
-        if (locations.length < 3 && (file || line !== undefined)) locations.push({ file, line });
-      }
       return {
         id: task.id,
         keyPath: task.keyPath,
         chinese: task.chinese,
         relativeFile: task.relativeFile,
         attempts: task.attempts,
-        kinds: [...kinds],
-        services: [...services],
-        locations,
         actionHints: task.actionHints.slice(0, 5),
       };
     });
@@ -962,23 +833,15 @@ export class StateStore {
       total: candidates.length,
       returned: tasks.length,
       truncated: candidates.length > tasks.length,
-      sourceFiles: [...sourceFiles].sort(),
-      sections: [...sections].map(([name, count]) => ({ name, count })).sort((left, right) => right.count - left.count || left.name.localeCompare(right.name)),
-      countsByKind: Object.fromEntries([...countsByKind].sort()),
-      countsByService: Object.fromEntries([...countsByService].sort()),
-      tasks,
+      sourceFiles: [],\n      sections: [...sections].map(([name, count]) => ({ name, count })),\n      countsByKind: {},\n      countsByService: {},\n      tasks,
     };
   }
 
   private hydrateTask(
     row: Record<string, unknown>,
-    prefetchedOccurrences?: ReadonlyMap<string, Array<Record<string, unknown>>>,
   ): StoredTask {
-    const occurrences = prefetchedOccurrences?.get(String(row.key_path)) ??
-      (this.db.prepare("SELECT data_json FROM occurrences WHERE project_id=? AND key_path=?").all(row.project_id as string, row.key_path as string) as Array<{ data_json: string }>)
-        .map((item) => parseJson<Record<string, unknown>>(item.data_json, {}));
-    const routeHints = occurrences.flatMap((item) => Array.isArray(item.routeHints) ? item.routeHints : []);
-    const actionHints = occurrences.flatMap((item) => Array.isArray(item.actionHints) ? item.actionHints : []);
+    const routeHints: unknown[] = [];
+    const actionHints: unknown[] = [];
     return {
       id: row.id as string,
       sessionId: row.session_id as string,
@@ -987,7 +850,6 @@ export class StateStore {
       stage: row.stage as StoredTask["stage"],
       chinese: row.chinese as string,
       relativeFile: row.relative_file as string,
-      occurrences,
       routeHints,
       actionHints,
       attempts: Number(row.attempts),
@@ -1002,19 +864,7 @@ export class StateStore {
     if (rows.length === 0) return [];
     const projectId = String(rows[0]!.project_id);
     const keyPaths = [...new Set(rows.map((row) => String(row.key_path)))];
-    const occurrenceRows = this.db.prepare(`
-      SELECT key_path,data_json
-      FROM occurrences
-      WHERE project_id=? AND key_path IN (${keyPaths.map(() => "?").join(",")})
-      ORDER BY key_path
-    `).all(projectId, ...keyPaths) as Array<{ key_path: string; data_json: string }>;
-    const occurrencesByKey = new Map<string, Array<Record<string, unknown>>>();
-    for (const occurrence of occurrenceRows) {
-      const values = occurrencesByKey.get(occurrence.key_path) ?? [];
-      values.push(parseJson<Record<string, unknown>>(occurrence.data_json, {}));
-      occurrencesByKey.set(occurrence.key_path, values);
-    }
-    return rows.map((row) => this.hydrateTask(row, occurrencesByKey));
+    return rows.map((row) => this.hydrateTask(row));
   }
 
   submitPlan(taskId: string, plan: unknown): void {
@@ -1091,25 +941,15 @@ export class StateStore {
       needsManual: [],
       deadKeys: [],
     };
-    const hasUnresolvedDynamic = Number(this.session(sessionId)?.has_unresolved_dynamic ?? 0) === 1;
 
     this.transaction(() => {
       const update = this.db.prepare(
         "UPDATE tasks SET status=?,stage=?,last_error=NULL,skip_reason=?,updated_at=? WHERE id=? AND status='needs_agent'",
       );
       for (const task of unresolved) {
-        const noSource = task.occurrences.length === 0;
-        const nonVisualOnly =
-          !noSource && task.occurrences.every((occurrence) => isNonVisualOccurrence(occurrence));
-        const nextStatus: TaskStatus = (noSource && !hasUnresolvedDynamic) || nonVisualOnly
-          ? "skipped"
-          : "needs_manual";
-        const nextStage = nextStatus === "needs_manual" ? "manual" : task.stage;
-        const reason = noSource
-          ? hasUnresolvedDynamic ? "unresolved_dynamic_source" : "no_source_occurrence"
-          : nonVisualOnly
-            ? "non_visual_source_only"
-            : "assisted_manual_fallback";
+        const nextStatus: TaskStatus = "needs_manual";
+        const nextStage = "manual";
+        const reason = "no_visible_key_marker";
         const changed = update.run(
           nextStatus,
           nextStage,
@@ -1118,12 +958,7 @@ export class StateStore {
           task.id,
         );
         if (Number(changed.changes) !== 1) continue;
-        if (reason === "no_source_occurrence") {
-          result.skippedNoSource.push(task.keyPath);
-          result.deadKeys.push({ keyPath: task.keyPath, file: task.relativeFile });
-        }
-        else if (reason === "non_visual_source_only") result.skippedNonVisual.push(task.keyPath);
-        else result.needsManual.push(task.keyPath);
+        result.needsManual.push(task.keyPath);
         this.addEvent(sessionId, `task.${nextStatus}`, {
           taskId: task.id,
           keyPath: task.keyPath,
@@ -1211,25 +1046,7 @@ export class StateStore {
 
   localeCatalog(sessionId: string, englishRoot: string): Array<{ keyPath: string; chinese: string; english?: string; relativeFile: string; targetFile: string; jsonPath: string[]; screenshotPath?: string; screenshotSha256?: string; deprecated?: boolean; nonVisual?: boolean; deadKey?: boolean; manualReason?: string }> {
     const rows = this.db.prepare(`
-      SELECT k.*, t.status AS task_status, t.skip_reason, (
-        SELECT e.screenshot_path
-        FROM evidence e
-        WHERE e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path
-        ORDER BY e.captured_at DESC,e.rowid DESC
-        LIMIT 1
-      ) screenshot_path, (
-        SELECT e.data_json
-        FROM evidence e
-        WHERE e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path
-        ORDER BY e.captured_at DESC,e.rowid DESC
-        LIMIT 1
-      ) evidence_json, (
-        SELECT COUNT(1)
-        FROM occurrences o
-        WHERE o.project_id=(SELECT s.project_id FROM sessions s WHERE s.id=k.session_id)
-          AND o.key_path=k.key_path
-      ) occurrence_count
-      FROM session_locale_keys k
+      SELECT k.*, t.status AS task_status, t.skip_reason, (\n        SELECT e.screenshot_path FROM evidence e WHERE e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path ORDER BY e.captured_at DESC,e.rowid DESC LIMIT 1\n      ) screenshot_path, (\n        SELECT e.data_json FROM evidence e WHERE e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path ORDER BY e.captured_at DESC,e.rowid DESC LIMIT 1\n      ) evidence_json\n      FROM session_locale_keys k
       JOIN tasks t ON t.session_id=k.session_id AND t.key_path=k.key_path
       WHERE k.session_id=?
       ORDER BY k.key_path
@@ -1240,19 +1057,7 @@ export class StateStore {
         keyPath: row.key_path as string,
         chinese: row.chinese as string,
         english: row.english as string | undefined,
-        deprecated: row.task_status === "skipped" && row.skip_reason === "no_source_occurrence",
-        nonVisual: row.task_status === "skipped" && row.skip_reason === "non_visual_source_only",
-        // needs_manual with zero source occurrences: the dynamic-reference
-        // guard routed this unreachable key to manual instead of skip.
-        // Flag it so the reviewer can prune it without investigating.
-        deadKey: row.task_status === "needs_manual" && Number(row.occurrence_count) === 0,
-        // Human-oriented reason for anything still in the manual queue, so
-        // batch processing can group identical causes (dynamic source,
-        // canvas-rendered text, unreachable key...).
-        manualReason: row.task_status === "needs_manual"
-          ? String(row.skip_reason ?? (Number(row.occurrence_count) === 0 ? "no_source_occurrence" : "manual_fallback"))
-          : undefined,
-        relativeFile: row.relative_file as string,
+        manualReason: row.task_status === "needs_manual" ? String(row.skip_reason ?? "no_visible_key_marker") : undefined,\n        relativeFile: row.relative_file as string,
         targetFile: join(resolve(englishRoot), row.relative_file as string),
         jsonPath: parseJson<string[]>(row.json_path, (row.key_path as string).split(".")),
         screenshotPath: row.screenshot_path as string | undefined,

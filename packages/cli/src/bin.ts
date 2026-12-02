@@ -346,7 +346,6 @@ program.command("init")
       projectRoot,
       configFile,
       localeKeys: analysis.catalog.keys.length,
-      occurrences: analysis.source.occurrences.length,
       routeHints: analysis.source.routeHints.length,
       actionHints: analysis.source.actionHints.length,
       unusedKeys: analysis.unusedKeys.length,
@@ -364,7 +363,7 @@ program.command("scan")
     const store = await StateStore.open(projectRoot);
     const projectId = store.syncProject(projectRoot, config, analysis);
     store.close();
-    output(command, "scan", { projectId, keys: analysis.catalog.keys.length, occurrences: analysis.source.occurrences.length, routes: analysis.source.routeHints.length, actions: analysis.source.actionHints.length, diagnostics: [...analysis.catalog.diagnostics, ...analysis.source.diagnostics] });
+    output(command, "scan", { projectId, keys: analysis.catalog.keys.length, routes: analysis.source.routeHints.length, actions: analysis.source.actionHints.length, diagnostics: [...analysis.catalog.diagnostics, ...analysis.source.diagnostics] });
   });
 
 program.command("start")
