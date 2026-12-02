@@ -24,8 +24,6 @@ describe("collector scheduling", () => {
     const checkpointCalls: number[] = [];
     const primaryEvidence = {
       key: "route.finalTarget",
-      evidenceGrade: "A" as const,
-      evidenceProof: "compiler-text-sink",
       text: "Final target",
       route: "http://127.0.0.1:5173/route",
       rect: { x: 10, y: 10, width: 100, height: 24 },
@@ -53,7 +51,7 @@ describe("collector scheduling", () => {
       version: 1,
       projectRoot: "D:/project",
       stateDirectory: ".collect-i18n",
-      source: { include: [], exclude: [], translationCallees: [] },
+      i18n: { module: "src/i18n/index.ts", exportName: "default" },
       locales: { source: "zh-cn", target: "en-us", roots: ["src"] },
       app: { baseUrl: "http://127.0.0.1:5173", devCommand: "pnpm dev", healthPath: "/" },
       browser: { headless: true, viewport: { width: 1440, height: 900 }, locale: "zh-CN", cookies: [], timeoutMs: 15_000 },
@@ -90,7 +88,7 @@ describe("collector scheduling", () => {
     ]);
   });
 
-  it("moves a dynamic-only key to manual after its first failed Agent attempt", async () => {
+  it("keeps a Key eligible for Agent retry after its first failed attempt", async () => {
     const transitions: Array<{ status: string; error?: string }> = [];
     const fakeStore = {
       task: () => ({
@@ -98,7 +96,6 @@ describe("collector scheduling", () => {
         sessionId: "session_test",
         keyPath: "orders.rows.249.label",
         attempts: 0,
-        occurrences: [{ dynamic: true }],
       }),
       submitPlan: () => undefined,
       markTask: (_taskId: string, status: string, error?: string) => {
@@ -114,7 +111,7 @@ describe("collector scheduling", () => {
       version: 1,
       projectRoot: "D:/project",
       stateDirectory: ".collect-i18n",
-      source: { include: [], exclude: [], translationCallees: [] },
+      i18n: { module: "src/i18n/index.ts", exportName: "default" },
       locales: { source: "zh-cn", target: "en-us", roots: ["src"] },
       app: { baseUrl: "http://127.0.0.1:5173", devCommand: "pnpm dev", healthPath: "/" },
       browser: { headless: true, viewport: { width: 1440, height: 900 }, locale: "zh-CN", cookies: [], timeoutMs: 15_000 },
@@ -140,8 +137,8 @@ describe("collector scheduling", () => {
     })).rejects.toThrow("target timed out");
     expect(transitions).toEqual([
       expect.objectContaining({
-        status: "needs_manual",
-        error: expect.stringContaining("唯一一次自动尝试"),
+        status: "needs_agent",
+        error: "target timed out",
       }),
     ]);
   });
@@ -173,15 +170,13 @@ describe("collector scheduling", () => {
         markedElements: 2,
         pendingDescriptors: 0,
         snapshots: [
-          { key: "dialog.title", evidenceGrade: "A" as const, connected: true, rect },
-          { key: "dialog.confirm", evidenceGrade: "B" as const, connected: true, rect },
-          { key: "dialog.heuristic", evidenceGrade: "C" as const, connected: true, rect },
+          { key: "dialog.title", connected: true, rect },
+          { key: "dialog.confirm", connected: true, rect },
+          { key: "dialog.heuristic", connected: true, rect },
         ],
       }),
       waitForKey: async (key: string) => ({
         key,
-        evidenceGrade: key === "dialog.title" ? "A" as const : "B" as const,
-        evidenceProof: "compiler-vnode-provenance",
         text: key,
         route: "http://127.0.0.1:5173/dialog",
         rect,
@@ -200,8 +195,6 @@ describe("collector scheduling", () => {
             key,
             evidence: {
               key,
-              evidenceGrade: key === "dialog.title" ? ("A" as const) : ("B" as const),
-              evidenceProof: "compiler-vnode-provenance",
               text: key,
               route: "http://127.0.0.1:5173/dialog",
               rect,
@@ -216,7 +209,7 @@ describe("collector scheduling", () => {
       version: 1,
       projectRoot: "D:/project",
       stateDirectory: ".collect-i18n",
-      source: { include: [], exclude: [], translationCallees: [] },
+      i18n: { module: "src/i18n/index.ts", exportName: "default" },
       locales: { source: "zh-cn", target: "en-us", roots: ["src"] },
       app: { baseUrl: "http://127.0.0.1:5173", devCommand: "pnpm dev", healthPath: "/" },
       browser: { headless: true, viewport: { width: 1440, height: 900 }, locale: "zh-CN", cookies: [], timeoutMs: 15_000 },
@@ -281,7 +274,7 @@ describe("collector scheduling", () => {
       version: 1,
       projectRoot: "D:/project",
       stateDirectory: ".collect-i18n",
-      source: { include: [], exclude: [], translationCallees: [] },
+      i18n: { module: "src/i18n/index.ts", exportName: "default" },
       locales: { source: "zh-cn", target: "en-us", roots: ["src"] },
       app: { baseUrl: "http://127.0.0.1:5173", devCommand: "pnpm dev", healthPath: "/" },
       browser: { headless: true, viewport: { width: 1440, height: 900 }, locale: "zh-CN", cookies: [], timeoutMs: 15_000 },
@@ -335,7 +328,7 @@ describe("deterministic queue throughput (R1/R2/R3)", () => {
 
   function sampleEvidence(key: string): CollectedEvidence {
     return {
-      key, evidenceGrade: "A", evidenceProof: "compiler-text-sink", text: key,
+      key, text: key,
       route: "http://127.0.0.1:5173/route",
       rect: { x: 10, y: 10, width: 100, height: 24 },
       screenshotPath: "D:/evidence/" + key + ".png",
@@ -412,7 +405,7 @@ describe("deterministic queue throughput (R1/R2/R3)", () => {
           markedElements: 0,
           pendingDescriptors: 0,
           snapshots: [...mounted].map((key) => ({
-            key, evidenceGrade: "A" as const, connected: true,
+            key, text: key, connected: true,
             rect: { x: 10, y: 10, width: 100, height: 24 },
           })),
         };
@@ -429,7 +422,7 @@ describe("deterministic queue throughput (R1/R2/R3)", () => {
       waitForKey: async (key: string) => {
         handlers.log.waitForKeyCalls.push(key);
         if (handlers.waitForKeyImpl) return handlers.waitForKeyImpl(key);
-        return { key, evidenceGrade: "A" as const, evidenceProof: "compiler-text-sink", text: key, route: "http://127.0.0.1:5173/route", rect: { x: 10, y: 10, width: 100, height: 24 } };
+        return { key, text: key, route: "http://127.0.0.1:5173/route", rect: { x: 10, y: 10, width: 100, height: 24 } };
       },
       capture: async (target: RuntimeTargetSnapshot): Promise<CollectedEvidence> => sampleEvidence(target.key),
     };
@@ -440,7 +433,7 @@ describe("deterministic queue throughput (R1/R2/R3)", () => {
       version: 1,
       projectRoot: "D:/project",
       stateDirectory: ".collect-i18n",
-      source: { include: [], exclude: [], translationCallees: [] },
+      i18n: { module: "src/i18n/index.ts", exportName: "default" },
       locales: { source: "zh-cn", target: "en-us", roots: ["src"] },
       app: { baseUrl: "http://127.0.0.1:5173", devCommand: "pnpm dev", healthPath: "/" },
       browser: { headless: true, viewport: { width: 1440, height: 900 }, locale: "zh-CN", cookies: [], timeoutMs: 15_000 },
@@ -486,7 +479,7 @@ describe("deterministic queue throughput (R1/R2/R3)", () => {
     expect(log.waitForKeyCalls).toEqual([]);
   });
 
-  it("defers tasks without a high-confidence route immediately (R1)", async () => {
+  it("tries the entry route for Keys without route hints before Agent discovery", async () => {
     const tasks = [
       pendingTask("t_no_route_1", "orphan.first"),
       pendingTask("t_no_route_2", "orphan.second"),
@@ -496,10 +489,11 @@ describe("deterministic queue throughput (R1/R2/R3)", () => {
 
     await runQueue(tasks, collector, log);
 
-    expect(log.opens).toEqual([]);
+    expect(log.opens).toEqual(["/"]);
+    expect(log.captured).toEqual([]);
     expect(log.needsAgent).toEqual([
-      { keyPath: "orphan.first", error: "No high-confidence route is available" },
-      { keyPath: "orphan.second", error: "No high-confidence route is available" },
+      { keyPath: "orphan.first", error: "Key is not mounted in the initial state of route /" },
+      { keyPath: "orphan.second", error: "Key is not mounted in the initial state of route /" },
     ]);
   });
 

@@ -99,7 +99,7 @@ export function flattenLocaleObject(
 
   const visit = (value: unknown, currentPath: string): void => {
     if (typeof value === 'string') {
-      if (currentPath) result[currentPath] = value
+      if (currentPath) Object.defineProperty(result, currentPath, { value, enumerable: true, configurable: true, writable: true })
       return
     }
 
@@ -130,11 +130,12 @@ export function unflattenLocaleObject(
   const root: Record<string, unknown> = {}
 
   type Container = Record<string, unknown> | unknown[]
+  // Locale keys are untrusted data, not object prototype lookups. In
+  // particular, __proto__/constructor.prototype must remain ordinary keys.
   const read = (container: Container, key: string): unknown =>
-    Array.isArray(container) ? container[Number(key)] : container[key]
+    Object.hasOwn(container, key) ? (container as Record<string, unknown>)[key] : undefined
   const write = (container: Container, key: string, value: unknown): void => {
-    if (Array.isArray(container)) container[Number(key)] = value
-    else container[key] = value
+    Object.defineProperty(container, key, { value, enumerable: true, configurable: true, writable: true })
   }
 
   for (const [keyPath, value] of Object.entries(input)) {
@@ -289,7 +290,7 @@ export async function buildLocaleCatalog(
         relativeFile: sourceFile.relativeFile,
         jsonPath: jsonKeyPath.split('.').filter(Boolean),
         sourceText,
-        targetText: targetEntries[jsonKeyPath],
+        targetText: Object.hasOwn(targetEntries, jsonKeyPath) ? targetEntries[jsonKeyPath] : undefined,
         sourceLocale,
         targetLocale,
       })

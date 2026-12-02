@@ -37,7 +37,9 @@ async function fileExists(path) {
 
 const checkOnly = process.argv.includes("--check");
 
-const RUNTIME_NAMES = ["index.js", "index.js.map", "registry.js", "registry.js.map", "types.js", "types.js.map", "element-plus.js", "element-plus.js.map"];
+// Runtime is a self-contained browser bundle, including the Marker codec.
+// Do not ship deleted v0.8 occurrence modules alongside the v0.9 entry.
+const RUNTIME_NAMES = ["index.js", "index.js.map"];
 
 
 const version = JSON.parse(await readFile(join(repositoryRoot, "package.json"), "utf8")).version;
@@ -84,7 +86,14 @@ if (checkOnly) {
     ...RUNTIME_NAMES.map((name) => ["cli/runtime/" + name, join(runtimeDirectory, name)]),
   ];
   const drift = [];
+  for (const name of await readdir(join(pluginDirectory, "cli", "runtime"))) {
+    if (!RUNTIME_NAMES.includes(name)) drift.push("cli/runtime/" + name + ": stale runtime artifact");
+  }
   for (const [rel, source] of copied) {
+    if (!(await fileExists(join(pluginDirectory, rel)))) {
+      drift.push(rel + ": packaged artifact missing");
+      continue;
+    }
     if (!(await fileExists(source))) {
       drift.push(rel + ": source missing (" + source + ")");
       continue;

@@ -6,7 +6,8 @@ import {
 } from './protocol.js'
 
 const digitValues = new Map<string, number>(MARKER_DIGITS.map((digit, index) => [digit, index]))
-const markerPattern = /\u2064([\u2060-\u2063]+)\u2064/gu
+// A malformed candidate must not consume the opening boundary of a valid one.
+const markerPattern = /(?=\u2064([\u2060-\u2063]+)\u2064)/gu
 
 function decodeByte(digits: string): number | undefined {
   if (digits.length !== 4) return undefined
@@ -33,7 +34,7 @@ function uint32(bytes: number[]): number {
 }
 
 function decodePayload(encoded: string): string | undefined {
-  if (encoded.length % 4 !== 0 || encoded.length < 32) return undefined
+  if (encoded.length % 4 !== 0 || encoded.length < 32 || encoded.length > (MAX_KEY_BYTES + 7) * 4) return undefined
   const bytes: number[] = []
   for (let index = 0; index < encoded.length; index += 4) {
     const byte = decodeByte(encoded.slice(index, index + 4))
@@ -47,7 +48,7 @@ function decodePayload(encoded: string): string | undefined {
   const expected = uint32(bytes.slice(3 + length))
   if (checksum(Uint8Array.from(content)) !== expected) return undefined
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bytes.slice(3, 3 + length)))
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(bytes.slice(3, 3 + length)))
   } catch {
     return undefined
   }
@@ -60,11 +61,11 @@ export function decodeKeyMarkers(value: string): DecodedText {
   let cursor = 0
   for (const match of value.matchAll(markerPattern)) {
     const index = match.index ?? 0
-    text += value.slice(cursor, index)
     const key = decodePayload(match[1]!)
-    if (key === undefined) text += match[0]
-    else keys.push(key)
-    cursor = index + match[0].length
+    if (key === undefined) continue
+    text += value.slice(cursor, index)
+    keys.push(key)
+    cursor = index + match[1]!.length + 2
   }
   text += value.slice(cursor)
   return { text, keys: [...new Set(keys)] }

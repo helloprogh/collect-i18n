@@ -2,6 +2,25 @@ import { describe, expect, it } from 'vitest'
 import { appendKeyMarker, decodeKeyMarkers, encodeKeyMarker } from './index.js'
 
 describe('key marker protocol', () => {
+  it('appends markers without changing visible text', () => {
+    expect(decodeKeyMarkers(appendKeyMarker('保存', 'save'))).toEqual({ text: '保存', keys: ['save'] })
+  })
+
+  it('preserves a BOM key and rejects lossy lone surrogate keys', () => {
+    expect(decodeKeyMarkers(encodeKeyMarker('\uFEFFsave')).keys).toEqual(['\uFEFFsave'])
+    expect(() => encodeKeyMarker('\uD800')).toThrow(TypeError)
+  })
+
+  it('does not let malformed prefixes swallow valid markers', () => {
+    const malformed = '\u2064\u2060'
+    expect(decodeKeyMarkers(malformed + encodeKeyMarker('save'))).toEqual({ text: malformed, keys: ['save'] })
+  })
+
+  it('preserves oversized malformed payloads verbatim', () => {
+    const malformed = '\u2064' + '\u2060'.repeat(100_000) + '\u2064'
+    expect(decodeKeyMarkers(malformed)).toEqual({ text: malformed, keys: [] })
+  })
+
   it('is deterministic and reversible for distinct keys', () => {
     const first = encodeKeyMarker('common.save')
     expect(first).toBe(encodeKeyMarker('common.save'))

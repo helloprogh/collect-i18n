@@ -5,7 +5,8 @@ const repositoryRoot = path.resolve(import.meta.dirname, '..')
 const packageFiles = [
   'packages/analyzer/package.json',
   'packages/cli/package.json',
-  'packages/core/package.json',\n  'packages/marker/package.json',
+  'packages/core/package.json',
+  'packages/marker/package.json',
   'packages/excel/package.json',
   'packages/runner/package.json',
   'packages/runtime/package.json',

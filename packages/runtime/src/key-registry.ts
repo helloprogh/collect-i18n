@@ -26,18 +26,33 @@ export function isVisible(element: Element): boolean {
   const view = element.ownerDocument.defaultView
   if (!view) return false
   const style = view.getComputedStyle(element)
-  if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false
+  if (style.visibility === 'hidden' || style.visibility === 'collapse') return false
+  for (let current: Element | null = element; current; current = current.parentElement) {
+    const ancestorStyle = view.getComputedStyle(current)
+    if (ancestorStyle.display === 'none' || ancestorStyle.contentVisibility === 'hidden'
+      || (ancestorStyle.opacity !== '' && Number(ancestorStyle.opacity) === 0)) return false
+  }
   return [...element.getClientRects()].some(rect => rect.width > 0 && rect.height > 0)
 }
 
-function textFor(binding: KeyBinding): string {
+function valueFor(binding: KeyBinding): string {
   if (binding.source === 'attribute' && binding.attribute) {
-    return decodeKeyMarkers(binding.element.getAttribute(binding.attribute) ?? '').text
+    return binding.element.getAttribute(binding.attribute) ?? ''
   }
   if (binding.source === 'value' && 'value' in binding.element) {
-    return decodeKeyMarkers(String((binding.element as HTMLInputElement).value ?? '')).text
+    return String((binding.element as HTMLInputElement).value ?? '')
   }
-  return decodeKeyMarkers(binding.element.textContent ?? '').text
+  // A descendant's marker cannot keep an obsolete ancestor binding alive.
+  return [...binding.element.childNodes].map(node => node.nodeType === 3 ? node.nodeValue ?? '' : '\u0000').join('')
+}
+
+function isCurrent(binding: KeyBinding): boolean {
+  return binding.element.isConnected && !binding.element.closest('script,style,noscript,template')
+    && decodeKeyMarkers(valueFor(binding)).keys.includes(binding.key)
+}
+
+function textFor(binding: KeyBinding): string {
+  return decodeKeyMarkers(valueFor(binding)).text.replaceAll('\u0000', '')
 }
 
 function snapshot(binding: KeyBinding): KeyTargetSnapshot {
@@ -71,23 +86,30 @@ export class KeyRegistry {
     }
   }
 
+  pruneDisconnected(): void {
+    for (const [key, bindings] of this.#bindings) {
+      for (const binding of bindings) if (!binding.element.isConnected) bindings.delete(binding)
+      if (bindings.size === 0) this.#bindings.delete(key)
+    }
+  }
+
   get(key: string): KeyEntry | undefined {
-    const bindings = this.#bindings.get(key)
-    return bindings ? { key, bindings, captured: this.#captured.has(key) } : undefined
+    const bindings = new Set([...(this.#bindings.get(key) ?? [])].filter(isCurrent))
+    return bindings.size ? { key, bindings, captured: this.#captured.has(key) } : undefined
   }
 
   getVisibleTargets(key: string): KeyTargetSnapshot[] {
-    return [...(this.#bindings.get(key) ?? [])].filter(binding => isVisible(binding.element)).map(snapshot)
+    return [...(this.#bindings.get(key) ?? [])].filter(binding => isCurrent(binding) && isVisible(binding.element)).map(snapshot)
   }
 
   getAllVisibleTargets(): KeyTargetSnapshot[] {
     return [...this.#bindings.values()].flatMap(bindings =>
-      [...bindings].filter(binding => isVisible(binding.element)).map(snapshot),
+      [...bindings].filter(binding => isCurrent(binding) && isVisible(binding.element)).map(snapshot),
     )
   }
 
   getSnapshot(): KeyTargetSnapshot[] {
-    return [...this.#bindings.values()].flatMap(bindings => [...bindings].map(snapshot))
+    return [...this.#bindings.values()].flatMap(bindings => [...bindings].filter(isCurrent).map(snapshot))
   }
 
   getPendingKeys(): string[] {

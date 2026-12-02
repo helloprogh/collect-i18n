@@ -25,9 +25,15 @@ function uint32Bytes(value: number): number[] {
  * process-local token table or occurrence registry is required.
  */
 export function encodeKeyMarker(key: string): string {
-  if (!key) throw new TypeError('i18n key must not be empty')
+  if (typeof key !== 'string' || !key) throw new TypeError('i18n key must be a non-empty string')
+  if (key.length > MAX_KEY_BYTES) throw new RangeError('i18n key is too long')
   const keyBytes = new TextEncoder().encode(key)
   if (keyBytes.length > MAX_KEY_BYTES) throw new RangeError('i18n key is too long')
+  // TextEncoder replaces lone UTF-16 surrogates, which would merge distinct key
+  // identities. Reject those rather than silently emitting a different key.
+  if (new TextDecoder('utf-8', { ignoreBOM: true }).decode(keyBytes) !== key) {
+    throw new TypeError('i18n key must be a well-formed string')
+  }
 
   const payload = [
     MARKER_VERSION,

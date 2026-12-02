@@ -80,16 +80,13 @@ function ensurePlaywrightCore() {
       console.error("[collect-i18n] Cannot locate npm-cli.js beside the active Node.js runtime.");
       process.exit(1);
     }
-    const result = spawnSync(process.execPath, [
-      npmCli,
-      "install",
-      "--prefix", cacheDirectory,
-      "--cache", join(cacheDirectory, ".npm-cache"),
-      "--prod",
-      "--no-audit",
-      "--no-fund",
-      "--loglevel=error",
-    ], {
+    // npm_execpath may point at pnpm when launched through pnpm exec/run.
+    // Do not send npm-only flags (--no-audit/--no-fund) to that executable.
+    const isPnpm = /(?:^|[\\/])pnpm\.(?:cjs|mjs|js)$/iu.test(npmCli);
+    const installArgs = isPnpm
+      ? ["install", "--dir", cacheDirectory, "--prod", "--ignore-workspace", "--reporter=append-only"]
+      : ["install", "--prefix", cacheDirectory, "--cache", join(cacheDirectory, ".npm-cache"), "--prod", "--no-audit", "--no-fund", "--loglevel=error"];
+    const result = spawnSync(process.execPath, [npmCli, ...installArgs], {
       cwd: cacheDirectory,
       stdio: "inherit",
     });

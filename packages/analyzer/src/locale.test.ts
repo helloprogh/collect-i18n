@@ -5,6 +5,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import {
+  analyzeProject,
   buildLocaleCatalog,
   discoverLocaleFiles,
   flattenLocaleObject,
@@ -94,6 +95,51 @@ describe('locale discovery and catalog construction', () => {
       jsonPath: ['notifications', 'success', 'title'],
       sourceText: '同步完成',
       targetText: 'Sync complete',
+    })
+  })
+
+  it('retains every locale Key without scanning source or classifying unused/dynamic calls', async () => {
+    const root = await createWorkspace()
+    const zh = path.join(root, 'src', 'locales', 'zh-cn')
+    await mkdir(zh, { recursive: true })
+    await writeFile(path.join(zh, 'fixture.json'), JSON.stringify({ unused: '保留', dynamic: '动态', aria: '标签' }))
+    await writeFile(path.join(root, 'src', 'invalid.ts'), 'this is not valid typescript t(dynamicKey)')
+    const result = await analyzeProject({ projectRoot: root, roots: ['src'] })
+    expect(result.catalog.keys.map((key) => key.keyPath)).toEqual(['fixture.aria', 'fixture.dynamic', 'fixture.unused'])
+    expect(result).toMatchObject({
+      source: { routeHints: [], actionHints: [], diagnostics: [], scannedFiles: [] },
+      unusedKeys: [], unknownKeys: [],
+    })
+    expect(result.source).not.toHaveProperty('occurrences')
+  })
+
+  it('treats prototype-shaped locale keys as data and does not inherit missing target translations', async () => {
+    const root = await createWorkspace()
+    const zh = path.join(root, 'src', 'locales', 'zh-cn')
+    const en = path.join(root, 'src', 'locales', 'en-us')
+    await mkdir(zh, { recursive: true })
+    await mkdir(en, { recursive: true })
+    const source = JSON.parse('{"__proto__":"原型","constructor":"构造","toString":"文本"}')
+    await writeFile(path.join(zh, 'fixture.json'), JSON.stringify(source))
+    await writeFile(path.join(en, 'fixture.json'), '{}')
+    const catalog = await buildLocaleCatalog({ projectRoot: root })
+    expect(catalog.keys).toHaveLength(3)
+    expect(catalog.keys.every((key) => key.targetText === undefined)).toBe(true)
+    expect(unflattenLocaleObject(flattenLocaleObject(source))).toEqual(source)
+  })
+
+  it('does not pollute object prototypes when rebuilding locale data', () => {
+    const result = unflattenLocaleObject({
+      '__proto__.collectI18nPolluted': 'not global',
+      'constructor.prototype.collectI18nOther': 'not global either',
+    })
+    expect(Object.hasOwn(result, '__proto__')).toBe(true)
+    expect(Object.hasOwn(result, 'constructor')).toBe(true)
+    expect(Object.prototype).not.toHaveProperty('collectI18nPolluted')
+    expect(Object.prototype).not.toHaveProperty('collectI18nOther')
+    expect(flattenLocaleObject(result)).toEqual({
+      '__proto__.collectI18nPolluted': 'not global',
+      'constructor.prototype.collectI18nOther': 'not global either',
     })
   })
 

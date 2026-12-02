@@ -512,7 +512,8 @@ export class LocalService {
     return "/";
   }
 
-  private async runDeterministicQueue(sessionId: string): Promise<void> {    if (this.deterministicRunning || this.stopping) return;
+  private async runDeterministicQueue(sessionId: string): Promise<void> {
+    if (this.deterministicRunning || this.stopping) return;
     this.deterministicRunning = true;
     const store = this.store!;
     try {
@@ -1015,8 +1016,6 @@ export class LocalService {
     const store = this.store!;
     const collector = collectorOverride ?? await this.collector(sessionId);
     const inspection = await collector.inspectRuntime(2_000);
-    const gradeRank = (grade: string | undefined): number =>
-      grade === "A" ? 3 : grade === "B" ? 2 : 1;
     const eligibleKeys = new Set(
       inspection.snapshots
         .filter((snapshot) =>

@@ -1,8 +1,9 @@
 import { decodeKeyMarkers } from '@collect-i18n/marker'
 import { isVisible, KeyRegistry, type KeyTargetSnapshot } from './key-registry.js'
 
-const SKIPPED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'])
-const VALUE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT'])
+const SKIPPED_SELECTOR = 'script,style,noscript,template'
+// Never interpret routing, identifiers, event handlers or application data as UI.
+const TEXT_ATTRIBUTES = new Set(['title', 'placeholder', 'alt', 'aria-label', 'label'])
 
 export interface KeyRuntimeApi {
   targets(key?: string): KeyTargetSnapshot[]
@@ -15,10 +16,7 @@ export interface KeyRuntimeApi {
   destroy(): void
 }
 
-export interface KeyScannerOptions {
-  document?: Document
-}
-
+export interface KeyScannerOptions { document?: Document }
 export interface KeyScanner {
   readonly registry: KeyRegistry
   readonly api: KeyRuntimeApi
@@ -26,158 +24,133 @@ export interface KeyScanner {
   destroy(): void
 }
 
-function registerValue(
-  registry: KeyRegistry,
-  element: Element,
-  value: string,
-  source: 'text' | 'attribute' | 'value',
-  attribute?: string,
-): void {
-  for (const key of decodeKeyMarkers(value).keys) {
-    registry.register({ key, element, source, attribute })
-  }
+function registerValue(registry: KeyRegistry, element: Element, value: string,
+  source: 'text' | 'attribute' | 'value', attribute?: string): void {
+  for (const key of decodeKeyMarkers(value).keys) registry.register({ key, element, source, attribute })
 }
 
 function scanElement(registry: KeyRegistry, element: Element): void {
-  if (SKIPPED_TAGS.has(element.tagName)) return
-
-  for (const attribute of [...element.attributes]) {
-    if (attribute.name === 'style' || attribute.name === 'class') continue
-    registerValue(registry, element, attribute.value, 'attribute', attribute.name)
-  }
-
-  if (VALUE_TAGS.has(element.tagName)) {
-    const value = (element as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement).value
-    registerValue(registry, element, value, 'value', 'value')
-  }
-
-  // Only direct text children are registered against this element. Descendant
-  // text is associated with its own nearest host element when that element is
-  // visited by the tree scan.
-  for (const node of [...element.childNodes]) {
-    if (node.nodeType !== 3) continue
-    for (const key of decodeKeyMarkers(node.nodeValue ?? '').keys) {
-      registry.register({ key, element, source: 'text' })
+  if (element.closest(SKIPPED_SELECTOR)) return
+  for (const attribute of element.attributes) {
+    if (TEXT_ATTRIBUTES.has(attribute.name)) {
+      registerValue(registry, element, attribute.value, 'attribute', attribute.name)
     }
   }
+  const tag = element.tagName.toUpperCase()
+  const input = element as HTMLInputElement
+  if (tag === 'TEXTAREA' || (tag === 'INPUT' && !['hidden', 'password', 'checkbox', 'radio', 'file'].includes(input.type))) {
+    registerValue(registry, element, input.value, 'value', 'value')
+  }
+  // The textarea text content is its defaultValue, not its displayed live value.
+  if (tag === 'TEXTAREA' || tag === 'INPUT') return
+  // Concatenate adjacent text nodes (a marker can straddle a splitText boundary),
+  // but never associate descendant text with an ancestor host.
+  let text = ''
+  const flush = (): void => {
+    if (text) registerValue(registry, element, text, 'text')
+    text = ''
+  }
+  for (const node of element.childNodes) {
+    if (node.nodeType === 3) text += node.nodeValue ?? ''
+    else flush()
+  }
+  flush()
 }
 
 export function createKeyScanner(options: KeyScannerOptions = {}): KeyScanner {
   const documentRef = options.document ?? globalThis.document
   if (!documentRef) throw new Error('Key scanner requires a browser Document')
-
   const Observer = documentRef.defaultView?.MutationObserver
   if (!Observer) throw new Error('Key scanner requires MutationObserver')
-
   const registry = new KeyRegistry()
   let destroyed = false
+  const pending = new Set<() => void>()
 
   const scan = (root: ParentNode = documentRef): void => {
     if (destroyed) return
-    if (root.nodeType === 1) {
-      const element = root as Element
+    registry.pruneDisconnected()
+    const visit = (element: Element): void => {
       registry.removeElement(element)
-      scanElement(registry, element)
+      if (element.isConnected) scanElement(registry, element)
     }
-    for (const element of root.querySelectorAll?.('*') ?? []) {
-      registry.removeElement(element)
-      scanElement(registry, element)
-    }
+    if (root.nodeType === 1) visit(root as Element)
+    for (const element of root.querySelectorAll('*')) visit(element)
   }
+  const find = (key: string, requireVisible = true): KeyTargetSnapshot | undefined =>
+    requireVisible ? registry.getVisibleTargets(key)[0] : registry.getSnapshot().find(target => target.key === key)
 
-  const find = (key: string): KeyTargetSnapshot | undefined =>
-    registry.getVisibleTargets(key).find(target =>
-      target.rect && target.rect.width > 0 && target.rect.height > 0,
-    )
-
-  const waitForKey = (key: string, timeoutMs = 60_000): Promise<KeyTargetSnapshot> => {
-    const current = find(key)
+  const waitForTarget: KeyRuntimeApi['waitForTarget'] = (target, options = {}) => {
+    if (destroyed) return Promise.reject(new Error('Key scanner has been destroyed'))
+    const { timeoutMs = 60_000, requireVisible = true } = options
+    scan()
+    const current = find(target.key, requireVisible)
     if (current) return Promise.resolve(current)
-
     return new Promise((resolve, reject) => {
-      const observer = new Observer(check)
+      const cleanup = (): void => { clearInterval(poll); clearTimeout(timer); pending.delete(cancel) }
+      const cancel = (): void => { cleanup(); reject(new Error('Key scanner has been destroyed')) }
+      // Layout/visibility and form value properties can change without a DOM
+      // mutation (CSS transitions, input.value = ...), so observe via bounded polling.
+      const poll = setInterval(() => {
+        scan()
+        const found = find(target.key, requireVisible)
+        if (found) { cleanup(); resolve(found) }
+      }, 50)
       const timer = setTimeout(() => {
-        observer.disconnect()
-        reject(new Error(\`Timed out waiting for i18n key: \${key}\`))
+        cleanup()
+        reject(new Error(`Timed out waiting for i18n key: ${target.key}`))
       }, timeoutMs)
-
-      function check(): void {
-        const target = find(key)
-        if (!target) return
-        clearTimeout(timer)
-        observer.disconnect()
-        resolve(target)
-      }
-
-      observer.observe(documentRef.documentElement, {
-        subtree: true,
-        childList: true,
-        characterData: true,
-        attributes: true,
-      })
-      check()
+      pending.add(cancel)
     })
   }
 
-  scan(documentRef)
+  scan()
   const observer = new Observer(records => {
     const roots = new Set<Element>()
-
     for (const record of records) {
-      if (record.type === 'childList') {
-        for (const node of record.removedNodes) {
-          if (node.nodeType !== 1) continue
-          const element = node as Element
-          registry.removeElement(element)
-          for (const child of element.querySelectorAll('*')) registry.removeElement(child)
-        }
-        for (const node of record.addedNodes) {
-          if (node.nodeType === 1) roots.add(node as Element)
-          else if (node.parentElement) roots.add(node.parentElement)
-        }
-      } else {
-        const element = record.target.nodeType === 1
-          ? record.target as Element
-          : record.target.parentElement
-        if (element) roots.add(element)
-      }
+      // Always rescan the host, including on removal of its last text child.
+      const element = record.target.nodeType === 1 ? record.target as Element : record.target.parentElement
+      if (element) roots.add(element)
     }
-
-    for (const root of roots) scan(root)
+    registry.pruneDisconnected()
+    for (const root of roots) {
+      if ([...roots].some(other => other !== root && other.contains(root))) continue
+      scan(root)
+    }
   })
-
-  observer.observe(documentRef.documentElement, {
-    subtree: true,
-    childList: true,
-    characterData: true,
-    attributes: true,
-  })
+  observer.observe(documentRef, { subtree: true, childList: true, characterData: true, attributes: true })
+  const onInput = (event: Event): void => {
+    if (event.target && (event.target as Node).nodeType === 1) scan(event.target as Element)
+  }
+  documentRef.addEventListener('input', onInput, true)
+  documentRef.addEventListener('change', onInput, true)
 
   const api: KeyRuntimeApi = {
-    targets: key => key ? registry.getVisibleTargets(key) : registry.getAllVisibleTargets(),
+    targets: key => key === undefined ? registry.getAllVisibleTargets() : registry.getVisibleTargets(key),
     getSnapshot: () => registry.getSnapshot(),
-    focus(target) {\n      const key = typeof target === 'string' ? target : target.key ?? '';
-      const binding = [...(registry.get(key)?.bindings ?? [])]
-        .find(item => isVisible(item.element))
+    focus(target) {
+      const key = typeof target === 'string' ? target : target.key ?? ''
+      const binding = [...(registry.get(key)?.bindings ?? [])].find(item => isVisible(item.element))
       if (!binding) return undefined
-      binding.element.scrollIntoView({ block: 'center', inline: 'nearest' })
+      binding.element.scrollIntoView?.({ block: 'center', inline: 'nearest' })
       return find(key)
     },
-    waitForKey,
+    waitForKey: (key, timeoutMs) => waitForTarget({ key }, { timeoutMs }),
+    waitForTarget,
     setTarget() {},
     rescan: scan,
     destroy() {
       if (destroyed) return
       destroyed = true
       observer.disconnect()
+      documentRef.removeEventListener('input', onInput, true)
+      documentRef.removeEventListener('change', onInput, true)
+      for (const cancel of pending) cancel()
       registry.destroy()
       const targetWindow = documentRef.defaultView as (Window & { __COLLECT_I18N__?: KeyRuntimeApi }) | null
       if (targetWindow?.__COLLECT_I18N__ === api) delete targetWindow.__COLLECT_I18N__
     },
   }
-
   const targetWindow = documentRef.defaultView as (Window & { __COLLECT_I18N__?: KeyRuntimeApi }) | null
   if (targetWindow) targetWindow.__COLLECT_I18N__ = api
-
   return { registry, api, scan, destroy: api.destroy }
 }

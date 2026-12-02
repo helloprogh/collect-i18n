@@ -95,7 +95,6 @@ export async function createDefaultConfig(projectRootInput: string): Promise<Pro
     version: 1,
     projectRoot,
     stateDirectory: CONFIG_DIRECTORY,
-    source: {},
     locales: { source: "zh-cn", target: "en-us", roots: ["src"] },
     app: {
       baseUrl: `http://127.0.0.1:${appPort}`,

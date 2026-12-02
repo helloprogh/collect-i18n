@@ -25,13 +25,12 @@ export function collectI18nKeyPlugin(options: CollectI18nKeyPluginOptions): Plug
     : undefined
 
   return {
-    config() {
-      return {
-        server: {
-          fs: {
-            allow: [projectRoot, path.dirname(i18nModule), ...(runtimeFile ? [path.dirname(runtimeFile)] : [])],
-          },
-        },
+    configResolved(config) {
+      // Extend Vite's resolved defaults instead of replacing its automatic
+      // workspace allow list. Keep Vite type-only: packaged CLI commands load
+      // the target project's Vite dynamically and must not require it at startup.
+      for (const directory of [projectRoot, path.dirname(i18nModule), ...(runtimeFile ? [path.dirname(runtimeFile)] : [])]) {
+        if (!config.server.fs.allow.includes(directory)) config.server.fs.allow.push(directory)
       }
     },
     name: 'collect-i18n:key-capture',
@@ -43,12 +42,16 @@ export function collectI18nKeyPlugin(options: CollectI18nKeyPluginOptions): Plug
     load(id) {
       if (id !== RESOLVED_BOOTSTRAP_ID) return undefined
       return [
-        `import { ${exportName} as __collectI18n } from ${JSON.stringify(i18nSpecifier)};`,
+        `import * as __collectI18nModule from ${JSON.stringify(i18nSpecifier)};`,
+        `const __collectI18n = __collectI18nModule[${JSON.stringify(exportName)}];`,
         `import { installI18nKeyCapture, createKeyScanner } from ${JSON.stringify(options.runtimeImport)};`,
-        `if (!__collectI18n?.global) throw new Error('[collect-i18n] Expected named export "${exportName}" with a global Composer from ${options.i18nModule}');`,
+        `if (!__collectI18n?.global) throw new Error(${JSON.stringify(`[collect-i18n] Expected export ${JSON.stringify(exportName)} with a global Composer from ${options.i18nModule}`)});`,
+        `window.__COLLECT_I18N_KEYS__?.destroy();`,
         `const __collectI18nRestore = installI18nKeyCapture(__collectI18n.global);`,
         `const __collectI18nScanner = createKeyScanner();`,
-        `window.__COLLECT_I18N_KEYS__ = { registry: __collectI18nScanner.registry, rescan: __collectI18nScanner.scan, destroy: () => { __collectI18nScanner.destroy(); __collectI18nRestore(); } };`,
+        `const __collectI18nApi = { registry: __collectI18nScanner.registry, rescan: __collectI18nScanner.scan, destroy: () => { __collectI18nScanner.destroy(); __collectI18nRestore(); if (window.__COLLECT_I18N_KEYS__ === __collectI18nApi) delete window.__COLLECT_I18N_KEYS__; } };`,
+        `window.__COLLECT_I18N_KEYS__ = __collectI18nApi;`,
+        `if (import.meta.hot) import.meta.hot.dispose(() => __collectI18nApi.destroy());`,
       ].join('\n')
     },
     transformIndexHtml: {

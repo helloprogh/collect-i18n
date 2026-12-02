@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { BrowserContext, Locator, Page, Route } from "playwright-core";
 import { parseTriggerPlan, mockRuleSchema, type MockRule, type ParsedTriggerPlan, type PlanLocator, type TriggerPlan } from "./plan.js";
@@ -50,8 +50,7 @@ export interface BrowserCollectorOptions {
   /** Extra dialog selectors (browser.controls.dialogSelector) appended to the
    * built-in ambiguity-resolution dialog list. */
   extraDialogSelectors?: string[];
-  /** Extra toast/notification host selectors (browser.controls.toastHostSelector)
-   * appended to the built-in exact-text fallback hosts. */
+  /** @deprecated Ignored. Key-only capture never discovers evidence by toast text/hosts. */
   extraToastHostSelectors?: string[];
 }
 
@@ -154,8 +153,8 @@ export interface RuntimeInspection {
   pendingDescriptors: number;
   snapshots: Array<{
     key?: string;
-      kind?: string;
-        connected?: boolean;
+    kind?: string;
+    connected?: boolean;
     visible?: boolean;
     anchorType?: string;
     text?: string;
@@ -178,24 +177,32 @@ export function captureMarkerSpec(
   };
 }
 
+interface RuntimeMarkerTarget {
+  key: string;
+  kind: "marker";
+  text: string;
+  visible: boolean;
+  rect?: RuntimeTargetSnapshot["rect"];
+}
+
 type RuntimeWindow = Window & {
   __COLLECT_I18N__?: {
-    targets?: (key?: string) => RuntimeTargetSnapshot[];
+    targets?: (key?: string) => RuntimeMarkerTarget[];
     getSnapshot?: () => Array<{
       key?: string;
-          kind?: string;
-              text?: string;
+      kind?: string;
+      text?: string;
       visible?: boolean;
       rect?: { x: number; y: number; width: number; height: number };
     }>;
     focus?: (target: string) => {
       key?: string;
-          kind?: string;
-              text?: string;
+      kind?: string;
+      text?: string;
       visible?: boolean;
       rect?: { x: number; y: number; width: number; height: number };
     } | undefined;
-    waitForKey?: (key: string, timeoutMs?: number) => Promise<RuntimeTargetSnapshot>;
+    waitForKey?: (key: string, timeoutMs?: number) => Promise<RuntimeMarkerTarget>;
     setTarget?: (target: { key: string } | null) => void;
     rescan?: (root?: ParentNode) => void;
     waitForTarget?: (
@@ -203,8 +210,8 @@ type RuntimeWindow = Window & {
       options?: { timeoutMs?: number; requireVisible?: boolean },
     ) => Promise<{
       key?: string;
-          kind?: string;
-              text?: string;
+      kind?: string;
+      text?: string;
       visible?: boolean;
       rect?: { x: number; y: number; width: number; height: number };
     }>;
@@ -212,12 +219,12 @@ type RuntimeWindow = Window & {
 };
 
 /**
- * Runtime-invisible provenance markers (U+2060-U+2063) appended after
+ * Runtime-invisible provenance markers (U+2060-U+2064) appended after
  * translated text pollute accessible names and exact text matches.
  */
-const RUNTIME_MARKER_CHAR_RANGE = "\u2060-\u2063";
+const RUNTIME_MARKER_CHAR_RANGE = "\u2060-\u2064";
 const RUNTIME_MARKER_PATTERN = /\u2063[\u2060-\u2062]+\u2063/gu;
-const RUNTIME_MARKER_CHARS = /[\u2060-\u2063]/gu;
+const RUNTIME_MARKER_CHARS = /[\u2060-\u2064]/gu;
 
 export function stripInlineMarkers(value: string): string {
   return value.replace(RUNTIME_MARKER_PATTERN, "").replace(RUNTIME_MARKER_CHARS, "");
@@ -438,7 +445,7 @@ export type CollectorErrorCode =
   | "loading_overlay_race"
   | "capture_timeout"
   | "plan_deadline"
-  | "deterministic_b_rejected"
+  | "target_changed"
   | "login_timeout";
 
 /**
@@ -620,7 +627,6 @@ export class BrowserCollector {
   /** Resolved interaction-layer selectors: built-ins plus browser.controls extras. */
   private readonly dropdownOptionSelectors: string;
   private readonly dialogSelectors: string;
-  private readonly toastHostSelectors: string;
 
   constructor(private readonly options: BrowserCollectorOptions) {
     this.loadingSelectorList = mergedLoadingSelectors(options.extraLoadingSelectors);
@@ -629,7 +635,6 @@ export class BrowserCollector {
     this.loadingClearWaitMs = options.loadingClearWaitMs ?? 5_000;
     this.dropdownOptionSelectors = mergedDropdownOptionSelectors(options.extraDropdownOptionSelectors).join(", ");
     this.dialogSelectors = mergedDialogSelectors(options.extraDialogSelectors).join(", ");
-    this.toastHostSelectors = mergedToastHostSelectors(options.extraToastHostSelectors).join(",");
   }
 
   private async createFreshPage(restoredPages: Page[] = []): Promise<Page> {
@@ -961,7 +966,7 @@ export class BrowserCollector {
         this.assertSameOrigin();
       }
 
-      const target = await this.waitForKey(plan.targetKey, 10_000, "B");
+      const target = await this.waitForKey(plan.targetKey, 10_000);
       return this.capture(target, source, plan);
     })();
     // When the deadline wins the race the losing execution keeps running in
@@ -1104,7 +1109,7 @@ export class BrowserCollector {
     while (Date.now() - startedAt < readinessTimeout) {
       const ready = await bounded(page.evaluate(() => {
         const view = window as RuntimeWindow;
-        return document.readyState !== "loading" && Boolean(view.__COLLECT_I18N__ ?? view.__I18N_COLLECTOR__);
+        return document.readyState !== "loading" && Boolean(view.__COLLECT_I18N__);
       }), 2_000, "Page became unresponsive during collector readiness check").catch(() => false);
       if (ready) {
         // Route components are frequently lazy-loaded (component: () =>
@@ -1309,16 +1314,17 @@ export class BrowserCollector {
    * will capture.
    */
   private async drawMarkerAndSample(
-    rect: { x: number; y: number; width: number; height: number },
+    target: RuntimeTargetSnapshot,
     marker: CaptureMarkerSpec,
   ): Promise<FrameLoadingSample> {
+    const { rect } = target;
     const viewport = this.activePage.viewportSize();
     const points = viewport
       ? loadingSamplePoints(rect, viewport)
       : [{ x: Math.max(0, Math.round(rect.x + rect.width / 2)), y: Math.max(0, Math.round(rect.y + rect.height / 2)) }];
     const { loadingSelectorList, loadingSelectors } = this;
     const sample = await bounded(
-      this.activePage.evaluate(async ({ selectorsList, selectorsJoined, points, marker }) => {
+      this.activePage.evaluate(async ({ selectorsList, selectorsJoined, points, marker, target }) => {
         const runtimeWindow = window as RuntimeWindow;
         const collector = runtimeWindow.__COLLECT_I18N__;
         collector?.setTarget?.(null);
@@ -1334,6 +1340,13 @@ export class BrowserCollector {
         await new Promise<void>((resolveFrame) => {
           requestAnimationFrame(() => requestAnimationFrame(() => resolveFrame()));
         });
+        const live = (collector?.targets?.(target.key) ?? []).some(candidate => {
+          const box = candidate.rect;
+          return candidate.key === target.key && candidate.kind === "marker" && candidate.visible === true && box &&
+            Math.abs(box.x - target.rect.x) <= 1 && Math.abs(box.y - target.rect.y) <= 1 &&
+            Math.abs(box.width - target.rect.width) <= 1 && Math.abs(box.height - target.rect.height) <= 1;
+        });
+        if (!live || location.href !== target.route) throw new Error("Live key marker changed before capture");
         const isLoadingAt = (element: Element | null): boolean => {
           if (!element) return false;
           const hit = element.matches(selectorsJoined)
@@ -1366,7 +1379,7 @@ export class BrowserCollector {
           frameBlocked: overlayRects.length > 0,
           overlayRects: overlayRects.slice(0, 64),
         };
-      }, { selectorsList: loadingSelectorList, selectorsJoined: loadingSelectors, points, marker }),
+      }, { selectorsList: loadingSelectorList, selectorsJoined: loadingSelectors, points, marker, target }),
       3_000,
       "Page became unresponsive while highlighting the capture marker",
     );
@@ -1463,7 +1476,7 @@ export class BrowserCollector {
           rect.x + rect.width > 0 && rect.y + rect.height > 0
         const candidates = collector?.targets?.(targetKey) ?? []
         for (const candidate of candidates) {
-          if (!candidate.rect || candidate.visible === false || !intersectsViewport(candidate.rect)) continue
+          if (!candidate.rect || candidate.key !== targetKey || candidate.kind !== "marker" || candidate.visible !== true || !intersectsViewport(candidate.rect)) continue
           return {
             key: candidate.key ?? targetKey,
             binding: candidate.kind,
@@ -1476,7 +1489,7 @@ export class BrowserCollector {
       }, { targetKey: key, initialize: first })
       let snapshot: RuntimeTargetSnapshot | undefined
       try {
-        snapshot = await bounded(evaluation, 2_000, \`Page became unresponsive while locating i18n key: \${key}\`)
+        snapshot = await bounded(evaluation, 2_000, `Page became unresponsive while locating i18n key: ${key}`)
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         if (/execution context|context.*destroyed|navigation|most likely because of a navigation/i.test(message)) {
@@ -1491,7 +1504,7 @@ export class BrowserCollector {
       lastUrl = currentUrl
       await new Promise((done) => setTimeout(done, 125))
     }
-    throw new CollectorError('key_not_found', \`Timed out waiting for i18n key: \${key}\`, { key })
+    throw new CollectorError('key_not_found', `Timed out waiting for i18n key: ${key}`, { key })
   }
 
   async captureVisibleTargets(
@@ -1503,13 +1516,14 @@ export class BrowserCollector {
     if (!targetKeys.length) return []
     const evaluation = page.evaluate(({ targetKeys }) => {
       const collector = (window as RuntimeWindow).__COLLECT_I18N__
+      collector?.rescan?.(document)
       const inViewport = (rect: { x: number; y: number; width: number; height: number }) =>
         rect.width > 0 && rect.height > 0 && rect.x < innerWidth && rect.y < innerHeight &&
         rect.x + rect.width > 0 && rect.y + rect.height > 0
       const result: RuntimeTargetSnapshot[] = []
       for (const key of targetKeys) {
         const candidate = (collector?.targets?.(key) ?? []).find(item =>
-          item.rect && item.visible !== false && inViewport(item.rect))
+          item.key === key && item.kind === "marker" && item.rect && item.visible === true && inViewport(item.rect))
         if (!candidate?.rect) continue
         result.push({
           key,
@@ -1522,6 +1536,48 @@ export class BrowserCollector {
       return result
     }, { targetKeys })
     return bounded(evaluation, 4_000, 'Page became unresponsive while locating i18n keys in batch')
+  }
+
+  /** Capture by key only: caller-provided rectangles/text are never evidence. */
+  async capture(
+    target: Pick<RuntimeTargetSnapshot, "key">,
+    source: CollectedEvidence["source"] = "deterministic",
+    plan?: ParsedTriggerPlan,
+  ): Promise<CollectedEvidence> {
+    return this.screenshotEvidence(await this.liveTarget(target.key), source, plan);
+  }
+
+  async captureDeterministic(key: string): Promise<CollectedEvidence> {
+    const target = await this.waitForKey(key);
+    return this.capture(target, "deterministic");
+  }
+
+  /** Snapshot the visible pool once; revalidate every key at screenshot time. */
+  async captureBatch(
+    keys: readonly string[],
+    source: CollectedEvidence["source"] = "deterministic",
+  ): Promise<Array<{ key: string; evidence: CollectedEvidence }>> {
+    const targets = await this.captureVisibleTargets([...new Set(keys)].slice(0, 250));
+    const results: Array<{ key: string; evidence: CollectedEvidence }> = [];
+    for (const target of targets) {
+      try {
+        results.push({ key: target.key, evidence: await this.capture(target, source) });
+      } catch {
+        // Transient keys may disappear between individual screenshots.
+      }
+    }
+    return results;
+  }
+
+  private async liveTarget(key: string, expected?: RuntimeTargetSnapshot): Promise<RuntimeTargetSnapshot> {
+    const [target] = await this.captureVisibleTargets([key]);
+    if (!target) {
+      throw new CollectorError("key_not_found", `No visible live marker for i18n key: ${key}`, { key });
+    }
+    if (expected && (target.route !== expected.route || !sameRectIn(target.rect, [expected.rect]))) {
+      throw new CollectorError("target_changed", `Live marker moved while capturing i18n key: ${key}`, { key });
+    }
+    return target;
   }
 
   async captureDeterministicBatch(
@@ -1553,7 +1609,7 @@ export class BrowserCollector {
     for (const target of initial) {
       const latest = settledByKey.get(target.key) ?? target;
       try {
-        const evidence = await this.screenshotEvidence(
+        const evidence = await this.capture(
           latest,
           "deterministic",
           undefined,
@@ -1734,9 +1790,9 @@ export class BrowserCollector {
     resolvedTarget: RuntimeTargetSnapshot,
     source: CollectedEvidence["source"],
     plan?: ParsedTriggerPlan,
-    causalVerified = false,
   ): Promise<CollectedEvidence> {
     const page = this.activePage;
+    resolvedTarget = await this.liveTarget(resolvedTarget.key);
     const viewport = page.viewportSize();
     const { rect } = resolvedTarget;
     const inViewport = Boolean(
@@ -1783,12 +1839,13 @@ export class BrowserCollector {
       try {
         // F4: marker painting and the frame gate happen in one evaluation, so
         // the screenshot cannot slip past a check that predates the marker.
-        gate = await this.drawMarkerAndSample(rect, marker);
+        await this.liveTarget(resolvedTarget.key, resolvedTarget);
+        gate = await this.drawMarkerAndSample(resolvedTarget, marker);
       } catch (error) {
         await removeMarker(marker.id);
         if (error instanceof CollectorError) throw error;
         throw new CollectorError(
-          "capture_timeout",
+          error instanceof Error && error.message.includes("Live key marker changed before capture") ? "target_changed" : "capture_timeout",
           error instanceof Error ? error.message : String(error),
           { key: resolvedTarget.key },
         );
@@ -1815,6 +1872,7 @@ export class BrowserCollector {
         `${safeFilePart(resolvedTarget.key)}-${timestamp}-${randomUUID()}.tmp.png`,
       );
       try {
+        await this.liveTarget(resolvedTarget.key, resolvedTarget);
         await bounded(
           page.screenshot(clip
             ? { path: temporaryScreenshotPath, fullPage: false, clip }
@@ -1838,7 +1896,14 @@ export class BrowserCollector {
       // A loading overlay that was absent at gate time and now intersects the
       // captured region means the evidence may show a spinner: discard it and
       // retry once; two consecutive races abort with loading_overlay_race.
-      const after = await this.sampleTargetAndFrame(rect);
+      let after: FrameLoadingSample;
+      try {
+        await this.liveTarget(resolvedTarget.key, resolvedTarget);
+        after = await this.sampleTargetAndFrame(rect);
+      } catch (error) {
+        await rm(temporaryScreenshotPath, { force: true }).catch(() => undefined);
+        throw error;
+      }
       const newOverlayInClip = after.frameBlocked && after.overlayRects.some((overlay) =>
         !sameRectIn(overlay, gate.overlayRects) && (clip ? rectsIntersect(overlay, clip) : true));
       const raced =
@@ -1885,7 +1950,7 @@ export class BrowserCollector {
   }
 
   async listenAndCapture(key: string, timeoutMs = 30 * 60_000): Promise<CollectedEvidence> {
-    const target = await this.waitForKey(key, timeoutMs, "C");
+    const target = await this.waitForKey(key, timeoutMs);
     return this.capture(target, "manual");
   }
 }

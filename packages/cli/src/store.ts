@@ -141,7 +141,8 @@ export function preferredAgentRoute(task: StoredTask): string | undefined {
       || right.confidence - left.confidence
       || left.path.localeCompare(right.path),
     );
-  return hints[0]?.path;
+  const planRoute = asRecord(task.plan)?.route;
+  return (typeof planRoute === "string" && planRoute.startsWith("/") ? planRoute : undefined) ?? hints[0]?.path;
 }
 
 /** Interaction potential of a task: how much a plan for this key can
@@ -393,13 +394,42 @@ export class StateStore {
     if (!projectColumns.some((column) => column.name === "router_mode")) {
       this.db.exec("ALTER TABLE projects ADD COLUMN router_mode TEXT");
     }
-    // A v0.9 session stores at most one screenshot row per Key.\n    // Older evidence-grade columns are intentionally not part of the new schema.\n    // Older databases may already contain repeated hashes. Keep the strongest
-    // (then newest) row before enforcing content identity for future writes.
-    this.db.exec(`
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_evidence_task_sha
-      ON evidence(session_id,key_path)
-      ;
-    `);
+    const evidenceColumns = this.db.prepare("PRAGMA table_info(evidence)").all() as Array<{ name: string }>;
+    if (!evidenceColumns.some((column) => column.name === "screenshot_sha256")) {
+      this.db.exec("ALTER TABLE evidence ADD COLUMN screenshot_sha256 TEXT");
+    }
+    const taskColumns = this.db.prepare("PRAGMA table_info(tasks)").all() as Array<{ name: string }>;
+    if (!taskColumns.some((column) => column.name === "skip_reason")) {
+      this.db.exec("ALTER TABLE tasks ADD COLUMN skip_reason TEXT");
+    }
+    const routeColumns = this.db.prepare("PRAGMA table_info(agent_route_stats)").all() as Array<{ name: string }>;
+    if (!routeColumns.some((column) => column.name === "plans")) {
+      this.db.exec("ALTER TABLE agent_route_stats ADD COLUMN plans INTEGER NOT NULL DEFAULT 0");
+    }
+    // Pre-v0.9 databases allowed several screenshots per Key. Preserve the
+    // first successful capture (the same rule as addEvidence), then enforce
+    // Key identity with a new index name: idx_evidence_task_sha in older
+    // databases indexed task/hash rather than session/Key.
+    this.transaction(() => {
+      const legacyEvidence = this.db.prepare("SELECT id,data_json FROM evidence WHERE screenshot_sha256 IS NULL")
+        .all() as Array<{ id: string; data_json: string }>;
+      const backfill = this.db.prepare("UPDATE evidence SET screenshot_sha256=? WHERE id=?");
+      for (const row of legacyEvidence) {
+        const data = asRecord(parseJson<unknown>(row.data_json, {}));
+        backfill.run(typeof data?.screenshotSha256 === "string" ? data.screenshotSha256 : null, row.id);
+      }
+      this.db.exec(`
+        DELETE FROM evidence WHERE rowid IN (
+          SELECT rowid FROM (
+            SELECT rowid, ROW_NUMBER() OVER (
+              PARTITION BY session_id,key_path ORDER BY captured_at,rowid
+            ) AS position FROM evidence
+          ) WHERE position>1
+        );
+        DROP INDEX IF EXISTS idx_evidence_task_sha;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_evidence_session_key_unique ON evidence(session_id,key_path);
+      `);
+    });
   }
 
   syncProject(projectRoot: string, config: unknown, analysis: ProjectAnalysis): string {
@@ -686,7 +716,8 @@ export class StateStore {
    */
   nextAgentTask(sessionId: string, excludedRoutes: string[] = [], maxAnchorsPerRoute = MAX_AGENT_ANCHORS_PER_ROUTE, excludeTaskIds: ReadonlySet<string> = new Set()): StoredTask | undefined {
     const excluded = new Set(excludedRoutes);
-    // Every unresolved Key remains eligible for Agent discovery.\n    const tasks = this.listAllTasks(sessionId, ["needs_agent"])
+    // Every unresolved Key remains eligible for Agent discovery.
+    const tasks = this.listAllTasks(sessionId, ["needs_agent"])
       .filter((task) => !excludeTaskIds.has(task.id));
     const routeCounts = new Map<string, number>();
     const routeActionScores = new Map<string, number>();
@@ -698,11 +729,8 @@ export class StateStore {
     }
     const candidateRoutes = [...routeCounts.keys()];
     const saturated = new Set(this.saturatedRoutes(sessionId));
-    // Verification A: only saturated routes remain -> no anchor. The Agent
-    // phase ends cleanly instead of spinning on low-yield repeats.
-    if (candidateRoutes.length > 0 && candidateRoutes.every((route) => saturated.has(route))) {
-      return undefined;
-    }
+    // Unknown-route Keys remain eligible even if every known route is
+    // saturated. allowRoute below excludes only tasks on saturated routes.
     const routeBudget = this.routePlanCounts(sessionId);
     const unsaturated = candidateRoutes.filter((route) => !saturated.has(route));
     const unsaturatedUnderBudget = unsaturated.filter(
@@ -748,10 +776,7 @@ export class StateStore {
     const candidates = this.listAllTasks(sessionId, ["needs_agent"])
       .filter((task) => route ? preferredAgentRoute(task) === route : task.relativeFile === anchor.relativeFile);
     const selected = representativeRouteTasks(candidates, anchor, limit);
-    const sourceFiles = new Set<string>();
     const sections = new Map<string, number>();
-    const countsByKind = new Map<string, number>();
-    const countsByService = new Map<string, number>();
     for (const task of candidates) {
       const section = task.keyPath.split(".").slice(0, 2).join(".");
       sections.set(section, (sections.get(section) ?? 0) + 1);
@@ -763,6 +788,9 @@ export class StateStore {
         chinese: task.chinese,
         relativeFile: task.relativeFile,
         attempts: task.attempts,
+        kinds: [],
+        services: [],
+        locations: [],
         actionHints: task.actionHints.slice(0, 5),
       };
     });
@@ -771,7 +799,11 @@ export class StateStore {
       total: candidates.length,
       returned: tasks.length,
       truncated: candidates.length > tasks.length,
-      sourceFiles: [],\n      sections: [...sections].map(([name, count]) => ({ name, count })),\n      countsByKind: {},\n      countsByService: {},\n      tasks,
+      sourceFiles: [],
+      sections: [...sections].map(([name, count]) => ({ name, count })),
+      countsByKind: {},
+      countsByService: {},
+      tasks,
     };
   }
 
@@ -800,8 +832,6 @@ export class StateStore {
 
   private hydrateTasks(rows: Array<Record<string, unknown>>): StoredTask[] {
     if (rows.length === 0) return [];
-    const projectId = String(rows[0]!.project_id);
-    const keyPaths = [...new Set(rows.map((row) => String(row.key_path)))];
     return rows.map((row) => this.hydrateTask(row));
   }
 
@@ -891,7 +921,7 @@ export class StateStore {
         const changed = update.run(
           nextStatus,
           nextStage,
-          nextStatus === "skipped" ? reason : null,
+          null,
           new Date().toISOString(),
           task.id,
         );
@@ -930,7 +960,8 @@ export class StateStore {
       } | undefined;
       if (existing) {
         id = existing.id;
-        // A Key has one evidence record per session. Keep the first successful screenshot; later sightings do not create duplicate captures.\n      } else {
+        // A Key has one evidence record per session. Keep the first successful screenshot; later sightings do not create duplicate captures.
+      } else {
         this.db.prepare("INSERT INTO evidence(id,session_id,task_id,key_path,source,screenshot_path,screenshot_sha256,route,data_json,captured_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
           .run(id, task.sessionId, taskId, task.keyPath, evidence.source, evidence.screenshotPath, evidence.screenshotSha256, evidence.route, JSON.stringify(evidence), evidence.capturedAt);
       }
@@ -956,7 +987,12 @@ export class StateStore {
 
   localeCatalog(sessionId: string, englishRoot: string): Array<{ keyPath: string; chinese: string; english?: string; relativeFile: string; targetFile: string; jsonPath: string[]; screenshotPath?: string; screenshotSha256?: string; deprecated?: boolean; nonVisual?: boolean; deadKey?: boolean; manualReason?: string }> {
     const rows = this.db.prepare(`
-      SELECT k.*, t.status AS task_status, t.skip_reason, (\n        SELECT e.screenshot_path FROM evidence e WHERE e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path ORDER BY e.captured_at DESC,e.rowid DESC LIMIT 1\n      ) screenshot_path, (\n        SELECT e.data_json FROM evidence e WHERE e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path ORDER BY e.captured_at DESC,e.rowid DESC LIMIT 1\n      ) evidence_json\n      FROM session_locale_keys k
+      SELECT k.*, t.status AS task_status, t.skip_reason, (
+        SELECT e.screenshot_path FROM evidence e WHERE e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path ORDER BY e.captured_at DESC,e.rowid DESC LIMIT 1
+      ) screenshot_path, (
+        SELECT e.data_json FROM evidence e WHERE e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path ORDER BY e.captured_at DESC,e.rowid DESC LIMIT 1
+      ) evidence_json
+      FROM session_locale_keys k
       JOIN tasks t ON t.session_id=k.session_id AND t.key_path=k.key_path
       WHERE k.session_id=?
       ORDER BY k.key_path

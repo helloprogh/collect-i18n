@@ -23,6 +23,85 @@ function createDom(html: string): JSDOM {
 }
 
 describe('Key DOM scanner', () => {
+  it('does not trust markers in application data, URLs or skipped subtrees', async () => {
+    const marker = encodeKeyMarker('not.ui')
+    const dom = createDom(`<main data-label="${marker}"><a href="/${marker}" class="${marker}">link</a><script>${marker}</script><template><button>${marker}</button></template><noscript><span>${marker}</span></noscript><select><option value="${marker}">choice</option></select></main>`)
+    const scanner = createKeyScanner({ document: dom.window.document })
+    expect(scanner.registry.getSnapshot()).toEqual([])
+    scanner.scan(dom.window.document.querySelector('noscript span')!)
+    expect(scanner.registry.getSnapshot()).toEqual([])
+    scanner.destroy()
+  })
+
+  it('invalidates removed text markers synchronously and drops removed hosts', async () => {
+    const dom = createDom('<main><button>' + encodeKeyMarker('save') + '</button></main>')
+    const scanner = createKeyScanner({ document: dom.window.document })
+    const button = dom.window.document.querySelector('button')!
+    button.firstChild!.remove()
+    expect(scanner.api.targets('save')).toEqual([]) // before MutationObserver flush
+    await new Promise(resolve => dom.window.setTimeout(resolve, 0))
+    expect(scanner.registry.get('save')).toBeUndefined()
+    button.textContent = encodeKeyMarker('save')
+    await new Promise(resolve => dom.window.setTimeout(resolve, 0))
+    button.remove()
+    await new Promise(resolve => dom.window.setTimeout(resolve, 0))
+    expect(scanner.registry.get('save')).toBeUndefined()
+    scanner.destroy()
+  })
+
+  it('does not mistake textarea default text for its current displayed value', () => {
+    const dom = createDom('<textarea>' + encodeKeyMarker('old') + '</textarea>')
+    const input = dom.window.document.querySelector('textarea')!
+    input.value = encodeKeyMarker('new')
+    const scanner = createKeyScanner({ document: dom.window.document })
+    expect(scanner.api.targets('old')).toEqual([])
+    expect(scanner.api.targets('new')).toHaveLength(1)
+    scanner.destroy()
+  })
+
+  it('uses live input values instead of stale value attributes', () => {
+    const dom = createDom('<input value="' + encodeKeyMarker('old') + '">')
+    const input = dom.window.document.querySelector('input')!
+    input.value = encodeKeyMarker('new')
+    const scanner = createKeyScanner({ document: dom.window.document })
+    expect(scanner.api.targets('old')).toEqual([])
+    expect(scanner.api.targets('new')).toHaveLength(1)
+    input.value = ''
+    expect(scanner.api.targets('new')).toEqual([])
+    input.value = encodeKeyMarker('typed')
+    input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    expect(scanner.api.targets('typed')).toHaveLength(1)
+    scanner.destroy()
+  })
+
+  it('excludes transparent ancestors and supports split text nodes', () => {
+    const dom = createDom('<main style="opacity:0"><button></button></main>')
+    const button = dom.window.document.querySelector('button')!
+    const text = dom.window.document.createTextNode('保存' + encodeKeyMarker('save'))
+    button.append(text)
+    text.splitText(12)
+    const scanner = createKeyScanner({ document: dom.window.document })
+    expect(scanner.registry.getSnapshot()).toHaveLength(1)
+    expect(scanner.api.targets('save')).toEqual([])
+    dom.window.document.querySelector('main')!.style.opacity = '1'
+    expect(scanner.api.targets('save')).toHaveLength(1)
+    scanner.destroy()
+  })
+
+  it('waits for keys and supports hidden snapshots without requiring visibility', async () => {
+    const dom = createDom('<button hidden>' + encodeKeyMarker('save') + '</button>')
+    const scanner = createKeyScanner({ document: dom.window.document })
+    expect((await scanner.api.waitForTarget({ key: 'save' }, { requireVisible: false })).visible).toBe(false)
+    const waiting = scanner.api.waitForKey('save', 1000)
+    dom.window.document.querySelector('button')!.hidden = false
+    expect((await waiting).key).toBe('save')
+    await expect(scanner.api.waitForKey('missing', 1)).rejects.toThrow('Timed out')
+    const pending = scanner.api.waitForKey('missing')
+    scanner.destroy()
+    await expect(pending).rejects.toThrow('destroyed')
+    await expect(scanner.api.waitForKey('missing')).rejects.toThrow('destroyed')
+  })
+
   it('associates text markers with their nearest host element', () => {
     const dom = createDom('<main><button>保存' + encodeKeyMarker('common.save') + '</button></main>')
     const scanner = createKeyScanner({ document: dom.window.document })
