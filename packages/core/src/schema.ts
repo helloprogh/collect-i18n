@@ -18,24 +18,6 @@ export const ProjectConfigSchema = z
       exportName: z.string().regex(/^[A-Za-z_$][\w$]*$/u).default('i18n'),
     }).default({ module: 'src/i18n/index.ts', exportName: 'i18n' }),
     stateDirectory: z.string().min(1).default('.collect-i18n'),
-    source: z
-      .object({
-        include: z
-          .array(z.string().min(1))
-          .default(['src/**/*.{vue,ts,tsx,js,jsx}']),
-        exclude: z
-          .array(z.string().min(1))
-          .default(['**/node_modules/**', '**/dist/**', '**/.git/**']),
-        translationCallees: z
-          .array(z.string().regex(/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/u))
-          .max(50)
-          .default([]),
-      })
-      .default({
-        include: ['src/**/*.{vue,ts,tsx,js,jsx}'],
-        exclude: ['**/node_modules/**', '**/dist/**', '**/.git/**'],
-        translationCallees: [],
-      }),
     locales: z
       .object({
         source: LocaleCodeSchema.default('zh-cn'),

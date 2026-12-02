@@ -32,9 +32,6 @@ async function analyze(config: ProjectConfig) {
   return analyzeProject({
     projectRoot: config.projectRoot,
     roots: config.locales.roots,
-    include: config.source.include,
-    exclude: config.source.exclude,
-    translationCallees: config.source.translationCallees,
   });
 }
 
