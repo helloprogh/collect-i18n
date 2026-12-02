@@ -5,7 +5,7 @@ function visibleTarget(binding: KeyBinding): KeyTargetSnapshot | undefined {
   if (!element.isConnected) return undefined;
   const style = element.ownerDocument.defaultView?.getComputedStyle(element);
   if (style && (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0)) return undefined;
-  if (element.closest('[hidden],[inert],[aria-hidden="true"]')) return undefined;
+  if (element.closest('[hidden]')) return undefined;
 
   let rect: DOMRect | undefined;
   if (binding.textNode?.isConnected && binding.textStart !== undefined && binding.textEnd !== undefined) {
