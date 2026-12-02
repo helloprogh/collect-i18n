@@ -41,6 +41,7 @@ describe('DOM marker scanner', () => {
       '<button title="帮助' + encodeKeyMarker('common.help') + '">保存' +
       encodeKeyMarker('common.save') + '</button>',
     );
+    makeVisible(dom.window.document.querySelector('button')!);
     const registry = new KeyRegistry();
     scanKeyMarkers(dom.window.document, registry);
     expect(registry.getVisibleTargets('common.save')).toHaveLength(1);
