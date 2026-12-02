@@ -56,7 +56,6 @@ export interface StoredTask {
   stage: "deterministic" | "agent" | "manual";
   chinese: string;
   relativeFile: string;
-  occurrences: unknown[];
   routeHints: unknown[];
   actionHints: unknown[];
   attempts: number;
@@ -112,12 +111,7 @@ export function representativeRouteTasks(
   const signatures = new Set<string>();
   for (const task of ordered) {
     const section = task.keyPath.split(".").slice(0, 2).join(".");
-    const kinds = task.occurrences
-      .map(asRecord)
-      .filter((item): item is Record<string, unknown> => Boolean(item))
-      .map((item) => `${String(item.kind ?? "unknown")}:${String(item.service ?? "")}`)
-      .sort()
-      .join("+");
+    const kinds = 'key';
     const signature = `${section}|${kinds}`;
     if (task.id !== anchor.id && signatures.has(signature)) continue;
     signatures.add(signature);
@@ -829,30 +823,13 @@ export class StateStore {
     for (const task of candidates) {
       const section = task.keyPath.split(".").slice(0, 2).join(".");
       sections.set(section, (sections.get(section) ?? 0) + 1);
-      for (const occurrence of task.occurrences) {
-        const record = asRecord(occurrence);
-        if (!record) continue;
-        if (typeof record.kind === "string") countsByKind.set(record.kind, (countsByKind.get(record.kind) ?? 0) + 1);
-        if (typeof record.service === "string") countsByService.set(record.service, (countsByService.get(record.service) ?? 0) + 1);
-        const location = asRecord(record.location);
-        if (typeof location?.file === "string") sourceFiles.add(location.file);
-      }
+
     }
     const tasks = selected.map((task) => {
       const kinds = new Set<string>();
       const services = new Set<string>();
       const locations: Array<{ file?: string; line?: number }> = [];
-      for (const occurrence of task.occurrences) {
-        const record = asRecord(occurrence);
-        if (!record) continue;
-        if (typeof record.kind === "string") kinds.add(record.kind);
-        if (typeof record.service === "string") services.add(record.service);
-        const location = asRecord(record.location);
-        const file = typeof location?.file === "string" ? location.file : undefined;
-        const line = typeof location?.line === "number" ? location.line : undefined;
-        if (file) sourceFiles.add(file);
-        if (locations.length < 3 && (file || line !== undefined)) locations.push({ file, line });
-      }
+
       return {
         id: task.id,
         keyPath: task.keyPath,
@@ -887,7 +864,6 @@ export class StateStore {
       stage: row.stage as StoredTask["stage"],
       chinese: row.chinese as string,
       relativeFile: row.relative_file as string,
-      occurrences: [],
       routeHints: [],
       actionHints: [],
       attempts: Number(row.attempts),
