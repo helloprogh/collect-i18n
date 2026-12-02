@@ -9,10 +9,23 @@ function addText(registry: KeyRegistryApi, node: Text): void {
   const parent = node.parentElement;
   if (!parent || SKIP_TAGS.has(parent.tagName)) return;
   const extracted = extractKeyMarkers(node.data);
+  let segmentStart = 0;
   for (const marker of extracted.markers) {
-    registry.register({ key: marker.key, element: parent, source: 'text', marker, text: extracted.cleanText });
+    const text = node.data.slice(segmentStart, marker.start);
+    registry.register({
+      key: marker.key,
+      element: parent,
+      source: 'text',
+      marker,
+      text,
+      textNode: node,
+      textStart: segmentStart,
+      textEnd: marker.start,
+    });
+    segmentStart = marker.end;
   }
 }
+
 
 function scanElement(registry: KeyRegistryApi, element: Element): void {
   for (const name of ATTRIBUTE_NAMES) {
