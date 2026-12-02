@@ -3,7 +3,7 @@ import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises
 import { resolve } from "node:path";
 import type { BrowserContext, Locator, Page, Route } from "playwright-core";
 import { parseTriggerPlan, mockRuleSchema, type MockRule, type ParsedTriggerPlan, type PlanLocator, type TriggerPlan } from "./plan.js";
-import { pickExactTextMatch } from "./textMatch.js";
+import { extractKeyMarkers } from "@collect-i18n/marker";
 
 export interface BrowserCollectorOptions {
   baseUrl: string;
@@ -206,16 +206,10 @@ export function isCausalProbeSafe(plan?: ParsedTriggerPlan): boolean {
   return !plan || plan.steps.every((step) => SAFE_CAUSAL_PROBE_STEPS.has(step.type));
 }
 
-/**
- * Runtime-invisible provenance markers (U+2060-U+2063) appended after
- * translated text pollute accessible names and exact text matches.
- */
 const RUNTIME_MARKER_CHAR_RANGE = "\u2060-\u2063";
-const RUNTIME_MARKER_PATTERN = /\u2063[\u2060-\u2062]+\u2063/gu;
-const RUNTIME_MARKER_CHARS = /[\u2060-\u2063]/gu;
 
 export function stripInlineMarkers(value: string): string {
-  return value.replace(RUNTIME_MARKER_PATTERN, "").replace(RUNTIME_MARKER_CHARS, "");
+  return extractKeyMarkers(value).cleanText;
 }
 
 /**
@@ -919,145 +913,6 @@ export class BrowserCollector {
     }
   }
 
-  private async replaySafeProbePlan(
-    plan: ParsedTriggerPlan | undefined,
-    fallbackRoute: string,
-    page: Page,
-  ): Promise<void> {
-    if (plan?.route) await this.open(plan.route, page);
-    else await this.open(fallbackRoute, page);
-    for (const step of plan?.steps ?? []) {
-      switch (step.type) {
-        case "goto": await this.open(step.path, page); break;
-        case "hover": await this.buildLocator(page, step.locator).hover({ timeout: step.timeoutMs }); break;
-        case "wait": await page.waitForTimeout(step.milliseconds); break;
-        case "waitForKey": await this.waitForKey(step.key, step.timeoutMs, "C", page); break;
-        case "waitForText": await page.getByText(stripInlineMarkers(step.text)).first().waitFor({ state: "visible", timeout: step.timeoutMs }); break;
-        case "reload": await this.open(page.url(), page); break;
-        default: throw new Error(`Unsafe causal probe step: ${step.type}`);
-      }
-      this.assertSameOrigin(page);
-    }
-  }
-
-  private async verifyCausalBinding(
-    target: RuntimeTargetSnapshot,
-    plan?: ParsedTriggerPlan,
-  ): Promise<boolean> {
-    if (
-      target.evidenceGrade !== "B" ||
-      !target.occurrenceId ||
-      !isCausalProbeSafe(plan) ||
-      !this.context
-    ) {
-      return false;
-    }
-
-    const originalPage = this.activePage;
-    const probePage = await this.context.newPage();
-    await probePage.route("**/*", (route) => this.routeRequest(route));
-    const token = `__COLLECT_CANARY_${Date.now()}_${Math.random().toString(36).slice(2)}__`;
-    const origin = new URL(this.options.baseUrl).origin;
-    await probePage.addInitScript(
-      ({ expectedOrigin, storageKey, value }) => {
-        if (location.origin === expectedOrigin) {
-          sessionStorage.setItem(storageKey, JSON.stringify(value));
-        }
-      },
-      {
-        expectedOrigin: origin,
-        storageKey: CAUSAL_PROBE_STORAGE_KEY,
-        value: { occurrenceId: target.occurrenceId, token },
-      },
-    );
-
-    // The probe runs on an explicit page instead of swapping this.page: a
-    // concurrently scheduled operation (plan deadline timer, ensureHealthy)
-    // must never land on the throwaway probe page.
-    const savedRules = [...this.rules.values()];
-    try {
-      this.setMockRules(plan?.mocks ?? []);
-      await this.replaySafeProbePlan(plan, target.route, probePage);
-      const probed = await this.waitForKey(target.key, 15_000, "B", probePage);
-      return probed.occurrenceId === target.occurrenceId && probed.text === token;
-    } catch {
-      return false;
-    } finally {
-      // Restore the caller's mock rules: the probe would otherwise leave the
-      // plan's (or an empty) rule set behind and silently rewrite the mock
-      // semantics of later requests.
-      this.setMockRules(savedRules);
-      await probePage.close().catch(() => undefined);
-      await originalPage.bringToFront().catch(() => undefined);
-    }
-  }
-
-  /**
-   * Isolated causal canary for many B-grade targets on the same route at
-   * once: a single probe page navigation carries one token per occurrence, so
-   * the per-key newPage+replay cost collapses into one replay. Per-key
-   * semantics are unchanged from verifyCausalBinding: a key is verified only
-   * when its probed occurrence id matches the original target and its
-   * rendered text equals its token.
-   */
-  private async verifyCausalBindings(targets: RuntimeTargetSnapshot[]): Promise<Map<string, boolean>> {
-    const verified = new Map<string, boolean>();
-    for (const target of targets) verified.set(target.key, false);
-    const probeable = targets.filter((target) =>
-      target.evidenceGrade === "B" &&
-      Boolean(target.occurrenceId) &&
-      isCausalProbeSafe(undefined) &&
-      Boolean(this.context),
-    );
-    if (probeable.length === 0 || !this.context) return verified;
-
-    const originalPage = this.activePage;
-    const probePage = await this.context.newPage();
-    await probePage.route("**/*", (route) => this.routeRequest(route));
-    const tokens = new Map<string, string>();
-    for (const target of probeable) {
-      const occurrenceId = target.occurrenceId!;
-      if (!tokens.has(occurrenceId)) {
-        tokens.set(occurrenceId, "__COLLECT_CANARY_" + Date.now() + "_" + Math.random().toString(36).slice(2) + "__");
-      }
-    }
-    const origin = new URL(this.options.baseUrl).origin;
-    await probePage.addInitScript(
-      ({ expectedOrigin, storageKey, entries }) => {
-        if (location.origin === expectedOrigin) {
-          sessionStorage.setItem(storageKey, JSON.stringify({ tokens: Object.fromEntries(entries) }));
-        }
-      },
-      {
-        expectedOrigin: origin,
-        storageKey: CAUSAL_PROBE_STORAGE_KEY,
-        entries: [...tokens.entries()],
-      },
-    );
-
-    const savedRules = [...this.rules.values()];
-    try {
-      this.setMockRules([]);
-      await this.replaySafeProbePlan(undefined, probeable[0]!.route, probePage);
-      const probed = await this.captureVisibleTargets(probeable.map((target) => target.key), "B", probePage);
-      for (const probe of probed) {
-        const target = probeable.find((candidate) => candidate.key === probe.key);
-        if (!target) continue;
-        const token = target.occurrenceId ? tokens.get(target.occurrenceId) : undefined;
-        if (token && probe.occurrenceId === target.occurrenceId && probe.text === token) {
-          verified.set(probe.key, true);
-        }
-      }
-      return verified;
-    } catch {
-      return verified;
-    } finally {
-      this.setMockRules(savedRules);
-      await probePage.close().catch(() => undefined);
-      await originalPage.bringToFront().catch(() => undefined);
-    }
-  }
-
   async executePlan(
     rawPlan: TriggerPlan,
     source: CollectedEvidence["source"] = "agent",
@@ -1511,69 +1366,44 @@ export class BrowserCollector {
   }
 
   async inspectRuntime(limit = 200): Promise<RuntimeInspection> {
-    // A lazy route chunk or a late Teleport can keep the page navigating while
-    // the service asks for a snapshot. Wait for the navigation to settle first
-    // so the snapshot is not aborted by the evaluation timeout.
     await this.settleNavigation();
     return bounded(this.activePage.evaluate((maximum) => {
-      const runtimeWindow = window as RuntimeWindow & { __COLLECT_I18N_PENDING__?: unknown[] };
-      const collector = runtimeWindow.__COLLECT_I18N__ ?? runtimeWindow.__I18N_COLLECTOR__;
-      const snapshots = collector?.getSnapshot?.().slice(0, maximum).map((item) => ({
+      const collector = (window as RuntimeWindow).__COLLECT_I18N__;
+      const snapshots = (collector?.getSnapshot?.() ?? []).slice(0, maximum).map(item => ({
         key: item.key,
-        occurrenceId: item.occurrenceId,
-        kind: item.kind,
-        evidenceGrade: item.evidenceGrade,
-        evidenceProof: item.evidenceProof,
-        connected: "connected" in item ? Boolean(item.connected) : undefined,
+        connected: true,
         visible: item.visible,
-        anchorType: "anchorType" in item ? String(item.anchorType) : undefined,
         text: item.text,
         rect: item.rect ? { x: item.rect.x, y: item.rect.y, width: item.rect.width, height: item.rect.height } : undefined,
-      })) ?? [];
+      }));
       return {
         url: location.href,
         collectorInstalled: Boolean(collector),
-        markedElements: document.querySelectorAll("[data-collect-i18n-sink],[data-i18n-key],[data-collect-i18n-bindings]").length,
-        pendingDescriptors: runtimeWindow.__COLLECT_I18N_PENDING__?.length ?? 0,
+        markedElements: snapshots.length,
         snapshots,
       };
     }, Math.max(1, Math.min(limit, 2_000))), 8_000, "Runtime inspection timed out while the page was navigating");
   }
 
-  async inspectRuntimeSettled(
-    limit = 2_000,
-    timeoutMs = 5_000,
-    quietMs = 900,
-  ): Promise<RuntimeInspection> {
+  async inspectRuntimeSettled(limit = 2_000, timeoutMs = 5_000, quietMs = 900): Promise<RuntimeInspection> {
     const deadline = Date.now() + Math.max(quietMs, timeoutMs);
     let latest = await this.inspectRuntime(limit);
     let previousSignature = "";
     let stableSince = Date.now();
-
     while (Date.now() < deadline) {
       const signature = latest.snapshots
-        .filter((snapshot) =>
-          snapshot.key &&
-          snapshot.connected !== false &&
-          Boolean(snapshot.rect && snapshot.rect.width > 0 && snapshot.rect.height > 0),
-        )
-        .map((snapshot) =>
-          `${snapshot.occurrenceId ?? ""}:${snapshot.key}:${snapshot.evidenceGrade ?? ""}:${snapshot.visible ? 1 : 0}`,
-        )
-        .sort()
-        .join("|");
-
+        .filter(snapshot => snapshot.key && snapshot.connected !== false && snapshot.rect?.width && snapshot.rect.height)
+        .map(snapshot => `${snapshot.key}:${snapshot.visible ? 1 : 0}:${snapshot.rect?.x},${snapshot.rect?.y},${snapshot.rect?.width},${snapshot.rect?.height}`)
+        .sort().join("|");
       if (signature && signature === previousSignature) {
         if (Date.now() - stableSince >= quietMs) return latest;
       } else {
         previousSignature = signature;
         stableSince = Date.now();
       }
-
       await this.activePage.waitForTimeout(100);
       latest = await this.inspectRuntime(limit);
     }
-
     return latest;
   }
 
