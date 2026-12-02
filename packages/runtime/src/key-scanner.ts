@@ -1,0 +1,97 @@
+import { extractKeyMarkers, MARKER_ATTRIBUTE_NAMES } from '@collect-i18n/marker';
+import { KeyRegistry } from './key-registry.js';
+import type { KeyRegistryApi } from './key-types.js';
+
+const TEXT_NODE =  NodeFilter.SHOW_TEXT;
+const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA']);
+const ATTRIBUTE_NAMES = new Set<string>(MARKER_ATTRIBUTE_NAMES);
+
+function addText(registry: KeyRegistryApi, node: Text): void {
+  const parent = node.parentElement;
+  if (!parent || SKIP_TAGS.has(parent.tagName)) return;
+  const extracted = extractKeyMarkers(node.data);
+  for (const marker of extracted.markers) {
+    registry.register({ key: marker.key, element: parent, source: 'text', marker });
+  }
+}
+
+function scanElement(registry: KeyRegistryApi, element: Element): void {
+  for (const name of ATTRIBUTE_NAMES) {
+    const value = element.getAttribute(name);
+    if (value === null) continue;
+    const extracted = extractKeyMarkers(value);
+    for (const marker of extracted.markers) {
+      registry.register({ key: marker.key, element, source: 'attribute', attribute: name, marker });
+    }
+  }
+  for (const child of element.childNodes) {
+    if (child.nodeType === 3) addText(registry, child as Text);
+    else if (child.nodeType === 1) scanElement(registry, child as Element);
+  }
+}
+
+export function scanKeyMarkers(root: ParentNode, registry: KeyRegistryApi): void {
+  if (root instanceof Element) scanElement(registry, root);
+  else if (root instanceof Document || root instanceof DocumentFragment) {
+    for (const child of root.childNodes) {
+      if (child.nodeType === 1) scanElement(registry, child as Element);
+      else if (child.nodeType === 3) addText(registry, child as Text);
+    }
+  }
+  const document = root instanceof Document ? root : root.ownerDocument;
+  if (!document) return;
+  const walker = document.createTreeWalker(root, TEXT_NODE);
+  let current: Node | null;
+  while ((current = walker.nextNode())) addText(registry, current as Text);
+}
+
+export interface KeyCollectorRuntime {
+  registry: KeyRegistryApi;
+  rescan(root?: ParentNode): void;
+  waitForKey(key: string, timeoutMs?: number): Promise<void>;
+  destroy(): void;
+}
+
+export function installKeyCollectorRuntime(documentRef: Document = document): KeyCollectorRuntime {
+  const registry = new KeyRegistry();
+  const scan = (root: ParentNode = documentRef): void => scanKeyMarkers(root, registry);
+  scan();
+  const observer = new MutationObserver(records => {
+    const roots = new Set<Node>();
+    for (const record of records) {
+      if (record.type === 'childList') {
+        for (const removed of record.removedNodes) {
+          if (removed instanceof Element) registry.removeElement(removed);
+        }
+        for (const added of record.addedNodes) if (added instanceof Element || added instanceof Text) roots.add(added);
+      } else if (record.type === 'characterData' && record.target instanceof Text) {
+        roots.add(record.target);
+      } else if (record.type === 'attributes' && record.target instanceof Element) {
+        roots.add(record.target);
+      }
+    }
+    for (const root of roots) {
+      if (root instanceof Text) addText(registry, root);
+      else scan(root);
+    }
+  });
+  observer.observe(documentRef.documentElement, {
+    subtree: true, childList: true, characterData: true, attributes: true,
+    attributeFilter: [...ATTRIBUTE_NAMES],
+  });
+  return {
+    registry,
+    rescan: (root = documentRef) => scan(root),
+    waitForKey: (key, timeoutMs = 15_000) => new Promise((resolve, reject) => {
+      if (registry.getVisibleTargets(key).length) { resolve(); return; }
+      const started = Date.now();
+      const poll = (): void => {
+        if (registry.getVisibleTargets(key).length) resolve();
+        else if (Date.now() - started >= timeoutMs) reject(new Error('key_not_visible:' + key));
+        else setTimeout(poll, 100);
+      };
+      poll();
+    }),
+    destroy: () => { observer.disconnect(); registry.destroy(); },
+  };
+}
