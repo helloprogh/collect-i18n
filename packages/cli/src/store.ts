@@ -309,7 +309,7 @@ export class StateStore {
     const duplicateRows = this.db.prepare(`
       SELECT id,captured_at,rowid
       FROM evidence
-      WHERE session_id=? AND task_id=? AND screenshot_sha256=?
+      WHERE session_id=? AND task_id=?
     `);
     const deleteEvidence = this.db.prepare("DELETE FROM evidence WHERE id=?");
     for (const group of duplicateGroups) {
@@ -723,7 +723,7 @@ export class StateStore {
         FROM evidence
         WHERE session_id=? AND task_id=? AND screenshot_sha256=?
         LIMIT 1
-      `).get(task.sessionId, taskId, evidence.screenshotSha256) as {
+      `).get(task.sessionId, taskId) as {
         id: string; source: string; screenshot_path: string; data_json: string; captured_at: string
       } | undefined;
       if (existing) {
