@@ -53,7 +53,7 @@ export function collectI18nVuePlugin(options: CollectI18nVuePluginOptions): Plug
         `const __collectI18nInstance = __collectI18nModule[${JSON.stringify(exportName)}];`,
         `if (!__collectI18nInstance?.global?.getPostTranslationHandler || !__collectI18nInstance?.global?.setPostTranslationHandler) throw new Error('Collect I18n: configured vue-i18n instance/export not found or unsupported');`,
         `installVueI18nKeyCapture(__collectI18nInstance.global);`,
-        `if (typeof document !== 'undefined') window.__COLLECT_I18N_KEYS__ = installKeyCollectorRuntime(document);`,
+        `if (typeof document !== 'undefined') window.__COLLECT_I18N__ = installKeyCollectorRuntime(document);`,
       ].join('\\n');
     },
     transformIndexHtml: {
