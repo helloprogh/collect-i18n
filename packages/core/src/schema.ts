@@ -144,7 +144,7 @@ export const ProjectConfigSchema = z
       }),
     i18n: z.object({
       module: z.string().min(1).default('src/i18n/index.ts'),
-      exportName: z.string().regex(/^[A-Za-z_$][\\w$]*$/u).default('i18n'),
+      exportName: z.string().regex(/^[A-Za-z_$][\w$]*$/u).default('i18n'),
       composer: z.enum(['global']).default('global'),
     }).default({ module: 'src/i18n/index.ts', exportName: 'i18n', composer: 'global' }),
     instrumentation: z
