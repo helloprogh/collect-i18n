@@ -753,7 +753,7 @@ export class StateStore {
     if (task) this.addEvent(task.sessionId, "manual.listening", { taskId, keyPath: task.keyPath, stage: "manual", origin: "manual" });
   }
 
-  localeCatalog(sessionId: string, englishRoot: string): Array<{ keyPath: string; chinese: string; english?: string; relativeFile: string; targetFile: string; jsonPath: string[]; screenshotPath?: string; screenshotSha256?: string; deprecated?: boolean; nonVisual?: boolean; deadKey?: boolean; manualReason?: string }> {
+  localeCatalog(sessionId: string, englishRoot: string): Array<{ keyPath: string; chinese: string; english?: string; relativeFile: string; targetFile: string; jsonPath: string[]; screenshotPath?: string; screenshotSha256?: string; manualReason?: string }> {
     const rows = this.db.prepare(`
       SELECT k.*, t.status AS task_status, (
         SELECT e.screenshot_path
@@ -834,7 +834,7 @@ export class StateStore {
   /**
    * Every task with the given statuses as a lightweight row (no source metadata
    * hydration), walked with the same cursor. The sweep passes only join by
-   * key path and mark by id, so loading occurrences for thousands of tasks
+   * key path and mark by id, so loading full source metadata for thousands of keys
    * per scroll step would be pure overhead.
    */
   listTaskSummaries(sessionId: string, statuses: TaskStatus[]): Array<Pick<StoredTask, "id" | "keyPath" | "status" | "chinese">> {
