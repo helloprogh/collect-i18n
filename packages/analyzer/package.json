@@ -16,10 +16,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@babel/parser": "^7.28.0",
     "@collect-i18n/core": "workspace:*",
-    "@vue/compiler-dom": "^3.5.0",
-    "@vue/compiler-sfc": "^3.5.0",
     "fast-glob": "^3.3.0"
   },
   "devDependencies": {
