@@ -500,17 +500,6 @@ export class LocalService {
     });
   }
 
-  private reliableRoute(task: import("./store.js").StoredTask): string | undefined {
-    const hinted = task.routeHints
-      .filter((hint): hint is { path: string; confidence: number } =>
-        typeof hint === "object" && hint !== null &&
-        "path" in hint && typeof hint.path === "string" &&
-        "confidence" in hint && Number(hint.confidence) >= 0.8,
-      )
-      .sort((left, right) => Number(right.confidence) - Number(left.confidence))[0]?.path;
-    if (hinted) return hinted;
-    return undefined;
-  }
 
   private async runDeterministicQueue(sessionId: string): Promise<void> {    if (this.deterministicRunning || this.stopping) return;
     this.deterministicRunning = true;
