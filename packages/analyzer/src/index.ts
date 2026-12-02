@@ -1,5 +1,5 @@
 import { buildLocaleCatalog, type BuildLocaleCatalogOptions } from './locale.js';
-import type { AnalysisDiagnostic, ProjectAnalysis } from './types.js';
+import type { ProjectAnalysis } from './types.js';
 
 export * from './locale.js';
 export * from './types.js';
