@@ -157,7 +157,7 @@ export function createKeyScanner(options: KeyScannerOptions = {}): KeyScanner {
     targets: key => key ? registry.getVisibleTargets(key) : registry.getAllVisibleTargets(),
     getVisibleOccurrences: key => key ? registry.getVisibleTargets(key) : registry.getAllVisibleTargets(),
     getSnapshot: () => registry.getSnapshot(),
-    focus(key) {
+    focus(target) {\n      const key = typeof target === 'string' ? target : target.key ?? '';
       const binding = [...(registry.get(key)?.bindings ?? [])]
         .find(item => isVisible(item.element))
       if (!binding) return undefined
