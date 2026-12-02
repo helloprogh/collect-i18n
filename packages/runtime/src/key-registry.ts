@@ -51,7 +51,11 @@ export class KeyRegistry implements KeyRegistryApi {
     return [...entry.bindings].map(visibleTarget).filter((item): item is KeyTargetSnapshot => Boolean(item));
   }
 
-  getAllVisibleTargets(): KeyTargetSnapshot[] {\n    return [...this.#entries.keys()].flatMap(key => this.getVisibleTargets(key));\n  }\n\n  getPendingKeys(): string[] {
+  getAllVisibleTargets(): KeyTargetSnapshot[] {
+    return [...this.#entries.keys()].flatMap(key => this.getVisibleTargets(key));
+  }
+
+  getPendingKeys(): string[] {
     return [...this.#entries.values()].filter(entry => entry.status === 'pending').map(entry => entry.key);
   }
 
