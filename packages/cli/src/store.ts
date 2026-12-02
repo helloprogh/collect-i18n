@@ -163,14 +163,7 @@ export function agentActionScore(task: StoredTask): number {
   const actionableHints = task.actionHints.filter(
     (hint) => typeof hint === "object" && hint !== null,
   ).length;
-  const imperativeOccurrences = task.occurrences.filter(
-    (occurrence) =>
-      typeof occurrence === "object" &&
-      occurrence !== null &&
-      "kind" in occurrence &&
-      String((occurrence as { kind?: unknown }).kind) === "imperative_service",
-  ).length;
-  return Math.min(actionableHints, 5) * 2_000 + Math.min(imperativeOccurrences, 2) * 800;
+  return Math.min(actionableHints, 5) * 2_000;
 }
 
 export function agentTaskPriority(task: StoredTask): number {
@@ -1095,12 +1088,7 @@ export class StateStore {
         WHERE e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path
         ORDER BY e.captured_at DESC,e.rowid DESC
         LIMIT 1
-      ) evidence_json, (
-        SELECT COUNT(1)
-        FROM occurrences o
-        WHERE o.project_id=(SELECT s.project_id FROM sessions s WHERE s.id=k.session_id)
-          AND o.key_path=k.key_path
-      ) occurrence_count
+      ) evidence_json
       FROM session_locale_keys k
       JOIN tasks t ON t.session_id=k.session_id AND t.key_path=k.key_path
       WHERE k.session_id=?
@@ -1112,18 +1100,7 @@ export class StateStore {
         keyPath: row.key_path as string,
         chinese: row.chinese as string,
         english: row.english as string | undefined,
-        deprecated: row.task_status === "skipped" && row.skip_reason === "no_source_occurrence",
-        nonVisual: row.task_status === "skipped" && row.skip_reason === "non_visual_source_only",
-        // needs_manual with zero source occurrences: the dynamic-reference
-        // guard routed this unreachable key to manual instead of skip.
-        // Flag it so the reviewer can prune it without investigating.
-        deadKey: row.task_status === "needs_manual" && Number(row.occurrence_count) === 0,
-        // Human-oriented reason for anything still in the manual queue, so
-        // batch processing can group identical causes (dynamic source,
-        // canvas-rendered text, unreachable key...).
-        manualReason: row.task_status === "needs_manual"
-          ? String(row.skip_reason ?? (Number(row.occurrence_count) === 0 ? "no_source_occurrence" : "manual_fallback"))
-          : undefined,
+        manualReason: row.task_status === "needs_manual" ? "manual_fallback" : undefined,
         relativeFile: row.relative_file as string,
         targetFile: join(resolve(englishRoot), row.relative_file as string),
         jsonPath: parseJson<string[]>(row.json_path, (row.key_path as string).split(".")),
