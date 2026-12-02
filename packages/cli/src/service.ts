@@ -55,7 +55,7 @@ const MAX_PAGE_SIZE = 500;
  * flooding the Agent queue or grinding the window on per-key waits.
  */
 const DETERMINISTIC_FALLBACK_BUDGET = 12;
-const taskStatuses = new Set<TaskStatus>(["pending", "running", "captured", "needs_agent", "needs_manual", "failed", "skipped"]);
+const taskStatuses = new Set<TaskStatus>(["pending", "running", "captured", "needs_agent", "needs_manual", "failed"]);
 
 /**
  * F5: surface the structured collector error code in stored failure messages
