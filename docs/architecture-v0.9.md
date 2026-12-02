@@ -59,4 +59,4 @@ Runtime 只维护 Key -> DOM 候选节点集合。DOM 绑定是临时定位信�
 
 ## 明确删除的旧概念
 
-Occurrence、OccurrenceDescriptor、OccurrenceAnchor、VNode Host roots、Canary、Evidence Grade、inline occurrence token、按源码位置统计词条使用次数。
+Occurrence、OccurrenceDescriptor、OccurrenceAnchor、VNode Host roots、Canary、Evidence Grade、inline occurrence token、按源码位置统计词条使用次数、offscreen runtime mirror。
