@@ -1,104 +1,91 @@
 ---
 name: collect-i18n
-description: "Operate Collect I18n for real Vue 3/Vite/Vue I18n projects: diagnose and initialize a project, start the persistent local collector, process remaining UI translation keys with bounded Agent TriggerPlans, hand irreducible tasks to the assisted manual queue, export the exact four-column translation workbook, and validate or apply translated workbook returns. Use when the user asks to collect i18n screenshots, prepare translation Excel, process zh-cn/en-us locale JSON, capture form validation or Element Plus messages, or import translated en-us copy."
+description: Collect real Vue I18n Key markers from a Vue 3 + Vite application, capture one screenshot per Key, and export or safely import the translation workbook.
 ---
 
-# Collect I18n
+# Collect I18n Skill
 
-Use the stable `collect-i18n` CLI as the execution and truth layer. Let the local service own scanning, browser state, request mocks, evidence, SQLite state, Excel generation, and file writes. Use Agent reasoning only to turn a queued task's source evidence into the bounded TriggerPlan DSL.
+Use this Skill when the user asks to collect internationalized UI text, capture translation screenshots, prepare the translation workbook, or validate and write back translated Excel.
 
-## Resolve the CLI first
+## Identity rules
 
-Resolve one command prefix once and reuse it for the whole run. The Skill ships a fully bundled engine, so the bundled CLI below is the default and needs no separate install:
+- The i18n Key Path is the only translation-task identity.
+- Translation text is display data only. Never use translated text to infer or merge Keys.
+- Different Keys remain different tasks even when their rendered text is identical.
+- The same Key appearing in multiple places is one task and needs at most one successful screenshot.
+- Do not request or use source occurrence IDs, source line numbers, component names, VNode anchors, or evidence grades.
+- A task is captured only after a valid Key Marker is found in real DOM, its element is visible and screenshotable, and the screenshot is persisted.
+- Text that never enters DOM is outside the collector's responsibility.
 
-1. Use the Skill bundled engine: `node <skill-directory>/cli/bootstrap.mjs`. This is the default. The first browser run installs the versioned browser driver into the user's writable `~/.collect-i18n/runtime` cache; it never modifies the installed Skill. Vite is resolved from the target project at runtime.
-2. If `COLLECT_I18N_CLI` names an absolute `dist/bin.js`, use `node <that-file>` instead.
-3. Otherwise, if `collect-i18n` is on `PATH`, use it directly.
-4. When this Skill is running from a source checkout, the repository-relative `packages/cli/dist/bin.js` is also valid after confirming it exists.
+## Runtime model
 
-Run `--version` before touching the target project. Treat `<skill-directory>` as the absolute path to the installed `collect-i18n` skill folder (the one containing `SKILL.md`).
+Collect I18n starts the target project's own Vite dev server with a temporary Bootstrap plugin. The plugin imports the configured existing vue-i18n instance and registers the public post-translation handler before the application entry runs. It does not edit business source files or the target Vite config.
 
-## Operating rules
+The handler appends a deterministic, reversible invisible Marker for the Key. The browser runtime scans supported DOM text nodes and attributes, maintains a Key Registry, and watches dynamic DOM changes. The marker protocol is self-contained and does not depend on a process-local mapping table.
 
-- Run commands against the user's real project. Never add expected strings, test-only pages, fake routes, or forced visibility code to improve coverage.
-- Add `--project <absolute-path> --json --non-interactive` to every command.
-- Treat successful runtime evidence as completion. Static text matches and Agent claims are hints, not evidence.
-- Do not manipulate the project browser while `agent execute` is running. Wait for the CLI result, then analyze its evidence or error.
-- Do not use arbitrary browser evaluation, shell steps, external navigation, or unbounded waits in a TriggerPlan.
-- If `init` or `scan` reports an active session, do not stop it merely to obtain a fresh run. Use `run`/`status` to reuse it, or report the conflicting owner when its session ID differs from the one returned to this workflow.
-- Treat the capability embedded in `studioUrl` as a local session secret. Show or open it only for the requesting user; never copy it into TriggerPlans, project files, commits, issues, or shared logs, and redact it from summaries.
-- Keep English equal to Chinese in a newly exported workbook. Do not create a status column or annotate untranslated cells.
-- When importing a return, treat empty English or English equal to Chinese as untranslated and leave the target JSON unchanged.
-- Never invent screenshots for locale-only or non-visual keys. After Agent work, use the CLI `finalize` command as the only authority for classifying unresolved tasks.
+The base adapter targets the global Composer. Do not claim local Composer, `i18n-t`, `v-t`, or `rt()` coverage unless the project has an explicit verified adapter for that path.
 
-Read [CLI protocol](references/cli-protocol.md) before operating the tool. Read [TriggerPlan](references/trigger-plan.md) before creating an Agent plan.
+## Default workflow
 
-## End-to-end workflow
-
-### 1. Prepare and start with one command
-
-Run `run --output <absolute-xlsx-path> --deadline-minutes <user-budget> --deterministic-timeout-minutes 8`. Use 120 minutes only when the user supplied no deadline. Give the command an execution-tool timeout of at least 10 minutes; do not let a short default shell timeout terminate its collector. This checks the environment, initializes or refreshes the real project index, starts or reuses the collector, waits for deterministic work, and writes an immediately usable four-column workbook. Record `sessionId`, `studioUrl`, `appUrl`, `deadlineAt`, `nextAction`, and the workbook path.
-
-Stop on a failed required check and report the concrete project prerequisite. Do not replace an invalid existing configuration automatically. Report actual counts from JSON; never invent coverage.
-
-The returned workbook is a valid progress delivery. Missing runtime evidence leaves only its screenshot cell empty; Chinese and English remain populated. Never delay the first workbook until every screenshot exists.
-
-If `nextAction` is `restart`, or the returned session `status` is not `running` while unresolved tasks remain, run `start --session <same-sessionId> --background`. Never recover with an unqualified `start`: that creates a new session, invalidates task IDs and plans, and can associate screenshots with the wrong run. Poll `status` until `pending` and `running` are both zero, then run `export` again to refresh the progress workbook before entering the Agent queue.
-
-If `nextAction` is `deterministic_continue`, the deterministic window ended early but the session is still running: keep polling `status` for the same session until `pending` and `running` are both zero, then run `export` again to refresh the workbook. The default `--deterministic-timeout-minutes` adapts to the key count as `max(15, ceil(total/60))`. After the deterministic queue drains, `run` auto-drives the Agent queue with generated router-hint plans (goto → waitForKey → capture, bounded by the deadline and route saturation, up to 120 plans) and reuses verified plans from previous sessions of the same project instead of re-deriving them. The deterministic pass walks scrolling (window plus in-page scroll containers), a bounded client-side widget sweep (tree expands, pagination next, one cascader/select/date panel per round), a generic interaction sweep (ARIA `role=tab` first, then native `button`/`role=button`, one target per round with Escape dismissal — no component-library selectors), a runtime evidence mirror (every `t()` value is recorded offscreen, so canvas formatters, transient toasts and imperative dialogs yield B-grade evidence), a source-locale guard (common localStorage language keys are seeded with `browser.locale` before app scripts, and a first-route rendered-text sample can trigger one `?locale=` recovery reload), and an optional one-shot login when `browser.login` is configured (credentials may come from `COLLECT_I18N_LOGIN_USERNAME` / `COLLECT_I18N_LOGIN_PASSWORD`). Dynamic-prefix keys created as manual are promoted automatically the moment their full instance key actually mounts in the DOM or the mirror. Collection state (database, screenshots, browser profile, logs) lives outside the project under `~/.collect-i18n/projects/<hash>` (override with `COLLECT_I18N_STATE_DIR`), so the project's own watcher never observes high-frequency writes; only the config file and the exported workbook stay in the project. `COLLECT_I18N_VITE_MODE` passes a Vite `--mode` through to the hosted dev server.
-
-If `nextAction` is `failed`, stop the workflow and report the collector startup or infrastructure error. Do not reinterpret an unavailable browser as 100% Agent work. Do not treat the session-level `status: stopped` or `status: interrupted` as an automatic-phase result; `automatic.phase` is the automatic-phase field.
-
-Present progress using only returned fields, for example:
+Run from the target project root:
 
 ```text
-词条总数：<counts.total>
-已生成截图：<uniqueScreenshotCount>
-等待 Agent：<counts.needs_agent>
-等待人工：<counts.needs_manual>
-当前处理：<current.key_path, if present>
+node <skill-root>/cli/bootstrap.mjs --project <project-root> --json --non-interactive run --output <output.xlsx> --deadline-minutes 120
 ```
 
-### 2. Process the Agent queue
+The CLI checks the environment, initializes or refreshes the locale Key Catalog, starts or reuses the capture service, runs deterministic capture, and exports the current four-column workbook.
 
-Call `agent next --session <id>`. It returns the persisted end-to-end `deadlineAt` and `remainingSeconds`; do not estimate the budget from wall-clock memory. If `done` is true, leave the loop. `reason: deadline_reached` means finalize and export immediately. The response includes `routeBatch`: section/kind/service counts and source files for all unresolved tasks on the selected route, plus a deliberately small representative task sample.
+Check both process exit code and JSON `ok`. Preserve the returned `sessionId`, `studioUrl`, `appUrl`, `deadlineAt`, task counts, and `nextAction`.
 
-For each returned task:
+If `nextAction` indicates deterministic work remains, continue polling the same session. Do not create a new session to resume an active run.
 
-1. Treat `routeBatch` as the unit of work, not the single anchor key. Use its aggregate counts to understand the route; do not enumerate or classify every key in the representative sample. Read each listed source file at most once for that route, using reported occurrence lines and only directly referenced handlers, validation rules, request clients, or local mock fixtures. When `truncated` is true, let runtime checkpoints discover the omitted keys rather than requesting or reconstructing a complete static list.
-2. Build a source-evidenced route coverage path. Start from the route's initial state, then visit the smallest set of high-fan-out states: tabs, drawers, dialogs, validation groups, table loads, request outcomes, and Element Plus services. Insert a `capture` checkpoint after the initial state and after every state transition; each checkpoint records every visible A/B-grade unresolved key before the next transition changes the page.
-3. Create one strict version-1 TriggerPlan for the route batch, within the 40-step limit. Keep the returned task as `targetKey` and make its state the final state so primary evidence remains attributable. Prefer stable role, label, test-id, or exact source-derived CSS locators. Prefer role locators for semantic radio and checkbox controls: the executor clicks their visible wrapping label even when a component library covers the native input. Use a zero-based locator `index` only when the source proves the same stable locator is intentionally repeated. Use request mocks only when the target is an API success/error state and the response contract is source-evidenced.
-4. Save the JSON below `.collect-i18n/plans/`.
-5. Run `agent submit`, then `agent execute`.
-6. Accept the task only when execution returns evidence with the target key, visible rectangle, route, and screenshot path. Count checkpoint and final-state `additionalEvidence` as completed work. A successful route plan should normally remove dozens of keys; do not create separate plans for keys captured at checkpoints.
-7. On the first failure, call `agent next` again and make one evidence-driven correction only when the task is returned. A task whose occurrences are all `dynamic` is automatically moved to `needs_manual` after its first failed execution; do not try to reopen it with a saved task id. Other tasks move to `needs_manual` after the second failure. Read dynamic expressions before planning so the single allowed attempt is source-evidenced and targets a state that can actually render the catalog key.
+## Agent queue
 
-`agent next` prioritizes the unresolved route with the largest fan-out, then an actionable anchor inside that route. Process one route plan at a time so browser state and failure evidence remain attributable. If the same route remains, make one focused follow-up plan only for states the first route plan missed; do not restart source analysis. Never alter source code to make an Agent plan succeed.
+When deterministic capture has finished, process remaining Key tasks:
 
-`agent execute` automatically restores its own stopped/interrupted session — both when no service is alive (resume + service boot re-drives the deterministic queue) and when the live service still owns that session in a stopped state (session resume through the service). If it reports that another session is active, stop and report the conflicting session ID; never create or switch to another session behind the user's back.
+1. `agent next --session <session-id>` obtains the next Key task.
+2. Use the Key Path and source-language text as the identity and context.
+3. Start from the configured application entry route unless the task context or observed UI provides a better route.
+4. Inspect the actual page and plan only the minimum navigation or UI actions required to render the Key.
+5. Submit a TriggerPlan whose `targetKey` exactly matches the task Key.
+6. Execute the plan through the CLI. The runtime waits for the Key Marker and captures the first valid visible target.
+7. If execution fails, inspect the actual error and make at most one evidence-based correction. Do not invent a screenshot or use text similarity as proof.
 
-### 3. Finalize, deliver on time, and hand off the irreducible remainder
+TriggerPlan supports only its documented navigation, click, fill, press, select, hover, wait, waitForKey, waitForText, capture, reload and bounded request-mock steps. Never add arbitrary JavaScript or Shell execution.
 
-Poll `status` between tasks. When `deadlineAt` is reached, or when `agent next` returns `done`, first require `pending` and `running` to be zero, then run `finalize --session <id>` exactly once. Do not classify keys from prose or coverage targets. Keys with no source occurrence are pre-classified as `skipped` only when the project has no unresolved dynamic translation calls; otherwise they enter `needs_manual` with reason `unresolved_dynamic_source`. Source-only non-visual `aria-*`/native `title` keys remain safely skipped. Finalize re-checks the same predicates and every other unresolved key becomes `needs_manual`.
+## Manual assistance
 
-After finalization, run `export` immediately even if manual items remain. Confirm finalized category counts, unique screenshot count, duplicate evidence count, coverage, manual percentage, row count, and embedded image count.
+When a task reaches `needs_manual`, use:
 
-Treat the workbook as delivered once export succeeds. Treat screenshot collection as fully complete only when no manual items remain. These are separate outcomes.
+```text
+manual open --session <session-id> --key <key-path>
+```
 
-When Agent work is exhausted, run `manual open --session <id>` to activate the next remaining task. Return the Studio URL and summarize the exact target key, Chinese text, source file, route hints, action hints, and any last error.
+Perform the normal business operation in the opened target page. The collector watches for the Key Marker and captures the first valid visible DOM target. Do not record or replay the user's business actions as reusable automation.
 
-The human performs normal business operations in the opened project. The tool listens for the target runtime binding across native DOM, text Range, Vue component Host roots (including fragments, slots, and Teleport), and Element Plus service nodes. Safe component evidence may be causally verified in an isolated canary page; side-effecting actions are never replayed for that probe. When the key appears, the tool automatically highlights and screenshots it. The human does not manually crop or label screenshots.
+## Export and translation import
 
-Repeat `manual open` only after the previous target is captured or the user asks to move on.
+Export at any time:
 
-### 4. Export or import
+```text
+export --session <session-id> --output <absolute-xlsx-path>
+```
 
-For export, run `export --session <id> --output <absolute-xlsx-path>`. Confirm the returned row and image counts. The workbook must contain only `中文`, `英文`, `截图`, `Key Path`, in that order. Keys the finalize step classified as deprecated (no source occurrence) are grouped at the end of the sheet with 词条废弃 in the 截图 column. Dead keys (needs_manual with zero source occurrences, held out of the deprecated skip only by unresolved dynamic calls) are grouped after the normal rows with 死键 in the 截图 column. Non-visual keys (every occurrence is an `aria-*` or native `title` property) keep their alphabetical position with 非可视 in the 截图 column.
+The workbook has exactly four columns: `中文`, `英文`, `截图`, `Key Path`. Missing screenshots remain blank; they are never fabricated.
 
-For a translated return, run `import --file <absolute-xlsx-path> --session <id> --dry-run` first. Report duplicate, unknown, missing, or modified-Chinese issues from the JSON response. Run the same command with `--apply` only when validation has no fatal issues and the user's request authorizes importing the return.
+Validate a returned workbook before applying:
 
-## Completion
+```text
+import --session <session-id> --file <translated.xlsx> --dry-run
+import --session <session-id> --file <translated.xlsx> --apply
+```
 
-Stop the collector only with `stop --session <id>` so a concurrent or newer workflow cannot be terminated accidentally.
+Only `import --apply` writes to the configured target-language JSON files. Review the dry-run result and Git diff before accepting the changes.
 
-Finish with session totals, unique screenshot count, duplicate evidence count, coverage, skipped count and reasons, remaining manual count, deadline result, workbook path or written en-us files, and nonfatal diagnostics. If manual items remain, state that the workbook has been delivered with blank screenshot cells and hand those keys to the Studio queue; do not describe screenshot collection as complete.
+## Safety and privacy
+
+- Run only against a local, trusted project for which the user has authorization.
+- The tool executes the target Vite config, plugins, and application code.
+- Use a test environment and minimal request mocks for workflows with side effects.
+- Screenshots, browser profiles, cookies, workbooks, and local service capabilities may contain sensitive data. Keep them in the configured local state directory and do not upload or commit them without review.
+- Do not put passwords or long-lived tokens in TriggerPlans or shared logs.
