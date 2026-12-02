@@ -434,7 +434,7 @@ export class StateStore {
       const active = this.db.prepare("SELECT id FROM sessions WHERE project_id=? AND status='running' LIMIT 1").get(projectId) as { id: string } | undefined;
       if (active) throw new Error(`项目存在活动采集会话，请先停止服务：${active.id}`);
       this.db.prepare("INSERT INTO projects(id, root, config_json, router_mode, created_at, updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET root=excluded.root,config_json=excluded.config_json,router_mode=excluded.router_mode,updated_at=excluded.updated_at")
-        .run(projectId, root, JSON.stringify(config), analysis.routerMode ?? null, now, now);
+        .run(projectId, root, JSON.stringify(config), analysis.routerMode ?? config.app.routerMode, now, now);
       // Refreshing the shared catalog while a session is active would make its
       // task-to-key joins observe a half-new snapshot, so the active-session
       // guard and the replacement live in this same write transaction.
