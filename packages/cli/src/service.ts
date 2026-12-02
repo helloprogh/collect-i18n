@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ViteDevServer } from "vite";
 import { discoverLocaleFiles } from "@collect-i18n/analyzer";
-import { collectI18nVuePlugin } from "@collect-i18n/vite-vue";
+import { collectI18nKeyPlugin } from "@collect-i18n/vite-vue";
 import { BrowserCollector, collectorErrorCode, isBrowserGoneError, parseTriggerPlan, type MockRule } from "@collect-i18n/runner";
 import { exportTranslationWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
 import type { ProjectConfig } from "@collect-i18n/core";
@@ -304,14 +304,11 @@ export class LocalService {
       // need the same mode their dev script uses; set
       // COLLECT_I18N_VITE_MODE to match it instead of Vite's default.
       mode: process.env.COLLECT_I18N_VITE_MODE || undefined,
-      plugins: [collectI18nVuePlugin({
+      plugins: [collectI18nKeyPlugin({
         projectRoot: config.projectRoot,
+        i18nModule: config.i18n.module,
+        i18nExport: config.i18n.exportName,
         runtimeImport,
-        manifest: true,
-        // Must mirror the static analyzer's callee list: a wrapper that is
-        // scanned but not instrumented produces static occurrences with zero
-        // runtime evidence, dropping every such key into the Agent queue.
-        translationCallees: config.source.translationCallees,
       })],
       server: {
         host: appUrl.hostname,
