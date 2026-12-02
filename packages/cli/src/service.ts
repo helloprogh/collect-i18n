@@ -12,7 +12,7 @@ import { BrowserCollector, collectorErrorCode, isBrowserGoneError, parseTriggerP
 import { exportTranslationWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
 import type { ProjectConfig } from "@collect-i18n/core";
 import { resolveStateRoot } from "./state-root.js";
-import { preferredAgentRoute, StateStore, type StoredTask, type TaskStatus } from "./store.js";
+import { StateStore, type StoredTask, type TaskStatus } from "./store.js";
 import { acquireServiceLock, type AcquiredServiceLock } from "./service-lock.js";
 
 /**
@@ -932,7 +932,6 @@ export class LocalService {
       }));
       const evidenceId = store.addEvidence(taskId, evidence);
       await collector.markCaptured(task.keyPath);
-      this.recordRouteCapture(task.sessionId, task.keyPath, 1 + additionalEvidence.length);
       return { taskId, evidenceId, evidence, additionalEvidence };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -942,19 +941,10 @@ export class LocalService {
       // Failed plans are the strongest saturation signal: count partial
       // checkpoint captures so a consistently low-yield route is skipped
       // instead of grinding every anchor on it to needs_manual.
-      this.recordRouteCapture(task.sessionId, task.keyPath, additionalEvidence.length);
       throw new Error(message);
     } finally {
       void this.runDeterministicQueue(task.sessionId);
     }
-  }
-
-  private recordRouteCapture(sessionId: string, primaryKey: string, newCaptured: number): void {
-    const store = this.store!;
-    const task = store.taskByKey(sessionId, primaryKey);
-    const route = task ? preferredAgentRoute(task) : undefined;
-    if (!route) return;
-    store.recordRouteCapture(sessionId, route, newCaptured);
   }
 
   private async captureVisibleBatch(
