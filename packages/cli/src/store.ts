@@ -484,14 +484,9 @@ export class StateStore {
       // task-to-key joins observe a half-new snapshot, so the active-session
       // guard and the replacement live in this same write transaction.
       this.db.prepare("DELETE FROM locale_keys WHERE project_id=?").run(projectId);
-      this.db.prepare("DELETE FROM occurrences WHERE project_id=?").run(projectId);
       const insertKey = this.db.prepare("INSERT INTO locale_keys(project_id,key_path,chinese,english,relative_file,json_path) VALUES(?,?,?,?,?,?)");
       for (const key of analysis.catalog.keys) {
         insertKey.run(projectId, key.keyPath, key.sourceText, key.targetText ?? null, key.relativeFile, JSON.stringify(key.jsonPath));
-      }
-      const insertOccurrence = this.db.prepare("INSERT INTO occurrences(project_id,id,key_path,kind,data_json) VALUES(?,?,?,?,?)");
-      for (const occurrence of analysis.source.occurrences) {
-        insertOccurrence.run(projectId, occurrence.id, occurrence.keyPath, occurrence.kind, JSON.stringify(occurrence));
       }
     });
     return projectId;
