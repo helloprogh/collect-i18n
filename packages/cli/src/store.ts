@@ -7,7 +7,7 @@ import type { ProjectAnalysis } from "@collect-i18n/analyzer";
 import type { CollectedEvidence } from "@collect-i18n/runner";
 import { legacyStateRoot, resolveStateRoot } from "./state-root.js";
 
-export type TaskStatus = "pending" | "running" | "captured" | "needs_agent" | "needs_manual" | "failed" | "skipped";
+export type TaskStatus = "pending" | "running" | "captured" | "needs_agent" | "needs_manual" | "failed";
 export const MAX_AGENT_ATTEMPTS = 2;
 /** Per-route Agent anchor budget per session: a route stops providing anchors
  * after this many plans (R4); the cap prevents low-yield routes from
@@ -636,7 +636,7 @@ export class StateStore {
     const session = this.session(sessionId);
     if (!session) throw new Error(`会话不存在：${sessionId}`);
     const rows = this.db.prepare("SELECT status,COUNT(*) AS count FROM tasks WHERE session_id=? GROUP BY status").all(sessionId) as Array<{ status: string; count: number }>;
-    const counts: Record<string, number> = { total: 0, pending: 0, running: 0, captured: 0, needs_agent: 0, needs_manual: 0, failed: 0, skipped: 0 };
+    const counts: Record<string, number> = { total: 0, pending: 0, running: 0, captured: 0, needs_agent: 0, needs_manual: 0, failed: 0 };
     for (const row of rows) { counts[row.status] = Number(row.count); counts.total += Number(row.count); }
     const current = this.db.prepare("SELECT key_path,stage,status,last_error FROM tasks WHERE session_id=? AND status IN ('running','needs_manual') ORDER BY updated_at LIMIT 1").get(sessionId) as Record<string, unknown> | undefined;
     const evidenceCounts = this.db.prepare(`
