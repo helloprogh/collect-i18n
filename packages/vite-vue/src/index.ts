@@ -5,11 +5,11 @@ import { resolveRuntimeImport, runtimeImportFilePath } from './runtime-import.js
 import type { CollectI18nVuePluginOptions } from './types.js';
 
 const PUBLIC_BOOTSTRAP_ID = 'virtual:collect-i18n/key-capture';
-const RESOLVED_BOOTSTRAP_ID = '\\0' + PUBLIC_BOOTSTRAP_ID;
+const RESOLVED_BOOTSTRAP_ID = '\0' + PUBLIC_BOOTSTRAP_ID;
 const FS_PREFIX = '/@fs/';
 
 function asViteFsPath(value: string): string {
-  return value.startsWith(FS_PREFIX) ? value : FS_PREFIX + value.replaceAll('\\\\', '/');
+  return value.startsWith(FS_PREFIX) ? value : FS_PREFIX + value.replaceAll('\\', '/');
 }
 
 function resolvePackageEntry(specifier: string): string {
@@ -54,7 +54,7 @@ export function collectI18nVuePlugin(options: CollectI18nVuePluginOptions): Plug
         `if (!__collectI18nInstance?.global?.getPostTranslationHandler || !__collectI18nInstance?.global?.setPostTranslationHandler) throw new Error('Collect I18n: configured vue-i18n instance/export not found or unsupported');`,
         `installVueI18nKeyCapture(__collectI18nInstance.global);`,
         `if (typeof document !== 'undefined') window.__COLLECT_I18N__ = installKeyCollectorRuntime(document);`,
-      ].join('\\n');
+      ].join('\n');
     },
     transformIndexHtml: {
       order: 'pre',
