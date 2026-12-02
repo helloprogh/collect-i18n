@@ -7,6 +7,9 @@ export interface KeyBinding {
   attribute?: string;
   marker: DecodedMarker;
   text: string;
+  textNode?: Text;
+  textStart?: number;
+  textEnd?: number;
 }
 export interface KeyEntry {
   key: string;
