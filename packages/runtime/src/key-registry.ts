@@ -9,7 +9,7 @@ function visibleTarget(binding: KeyBinding): KeyTargetSnapshot | undefined {
   const rect = element.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return undefined;
   return { key: binding.key, element, source: binding.source, attribute: binding.attribute,
-    rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } };
+    rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }, text: binding.text, route: element.ownerDocument.defaultView?.location.href ?? '', evidenceGrade: 'A', evidenceProof: 'key-marker', visible: true };
 }
 
 export class KeyRegistry implements KeyRegistryApi {
@@ -50,7 +50,7 @@ export class KeyRegistry implements KeyRegistryApi {
     return [...entry.bindings].map(visibleTarget).filter((item): item is KeyTargetSnapshot => Boolean(item));
   }
 
-  getPendingKeys(): string[] {
+  getAllVisibleTargets(): KeyTargetSnapshot[] {\n    return [...this.#entries.keys()].flatMap(key => this.getVisibleTargets(key));\n  }\n\n  getPendingKeys(): string[] {
     return [...this.#entries.values()].filter(entry => entry.status === 'pending').map(entry => entry.key);
   }
 
