@@ -16,14 +16,11 @@ export interface KeyEntry {
 }
 export interface KeyTargetSnapshot {
   key: string;
-  element: Element;
   source: 'text' | 'attribute';
   attribute?: string;
   rect: { x: number; y: number; width: number; height: number };
   text: string;
   route: string;
-  evidenceGrade: 'A';
-  evidenceProof: 'key-marker';
   visible: true;
 }
 export interface KeyRegistryApi {
