@@ -10,6 +10,14 @@ afterEach(() => {
 
 function createDom(html: string): JSDOM {
   const dom = new JSDOM(html, { pretendToBeVisual: true })
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'getClientRects', {
+    configurable: true,
+    value() { return [{ x: 0, y: 0, left: 0, top: 0, right: 120, bottom: 32, width: 120, height: 32 }] },
+  })
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'getBoundingClientRect', {
+    configurable: true,
+    value() { return { x: 0, y: 0, left: 0, top: 0, right: 120, bottom: 32, width: 120, height: 32 } },
+  })
   doms.push(dom)
   return dom
 }

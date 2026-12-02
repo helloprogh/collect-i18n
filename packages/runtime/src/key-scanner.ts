@@ -8,8 +8,8 @@ export interface KeyRuntimeApi {
   targets(key?: string): KeyTargetSnapshot[]
   getVisibleOccurrences(key?: string): KeyTargetSnapshot[]
   getSnapshot(): KeyTargetSnapshot[]
-  focus(key: string): KeyTargetSnapshot | undefined
-  waitForKey(key: string, timeoutMs?: number): Promise<KeyTargetSnapshot>
+  focus(target: string | { key?: string }): KeyTargetSnapshot | undefined
+  waitForKey(key: string, timeoutMs?: number): Promise<KeyTargetSnapshot>\n  waitForTarget(target: { key: string }, options?: { timeoutMs?: number; requireVisible?: boolean }): Promise<KeyTargetSnapshot>
   setTarget(target: { key: string } | null): void
   rescan(root?: ParentNode): void
   destroy(): void
