@@ -295,10 +295,6 @@ export class StateStore {
     if (!evidenceColumns.some((column) => column.name === "screenshot_sha256")) {
       this.db.exec("ALTER TABLE evidence ADD COLUMN screenshot_sha256 TEXT");
     }
-    const routeStatsColumns = this.db.prepare("PRAGMA table_info(agent_route_stats)").all() as Array<{ name: string }>;
-    if (!routeStatsColumns.some((column) => column.name === "plans")) {
-      this.db.exec("ALTER TABLE agent_route_stats ADD COLUMN plans INTEGER NOT NULL DEFAULT 0");
-    }
     // Screenshot hashes are the canonical evidence identity.
     // Older databases are intentionally not migrated in this development version.
     // Older databases may already contain repeated hashes. Keep the strongest
