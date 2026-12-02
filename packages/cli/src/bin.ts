@@ -552,15 +552,12 @@ program.command("run")
       const driveAttempted = new Set<string>();
       while (executed < maxPlans) {
         if (Date.now() > Date.parse(deadlineAt) - 30_000) break;
-        const saturated = driveStore.saturatedRoutes(sessionId);
         // one-shot picks: nextAgentTask excludes anything already attempted
-        const task = driveStore.nextAgentTask(sessionId, saturated, 48, driveAttempted);
+        const task = driveStore.nextAgentTask(sessionId, [], undefined, driveAttempted);
         if (!task) break;
         driveAttempted.add(String(task.id));
         const planStartedAt = Date.now();
-        const occurrences = ((task as { occurrences?: Array<{ routeHints?: Array<{ path?: string; source?: string }> }> }).occurrences ?? []);
-        const hints = occurrences.flatMap((occurrence) => occurrence.routeHints ?? []);
-        const route = hints.find((hint) => hint.source === "router_config")?.path ?? hints[0]?.path ?? "/";
+        const route = "/";
         const plan = {
           version: 1 as const,
           targetKey: String(task.keyPath),
@@ -571,7 +568,7 @@ program.command("run")
             { type: "waitForKey" as const, key: String(task.keyPath), timeoutMs: 4_000 },
             { type: "capture" as const },
           ],
-          rationale: "run auto-drive: router-hint goto + waitForKey + capture",
+          rationale: "open the configured application entry and wait for the Key marker",
         };
         // Persist the plan for cross-session reuse; savePlan keeps the task
         // needs_agent so the service-side executeAgent can submit (mark
