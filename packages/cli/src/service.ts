@@ -717,7 +717,6 @@ export class LocalService {
     // formatters, transient toasts and imperative dialogs yield evidence
     // even though their final widget never stayed in the DOM.
     if (candidates.some((task) => !handledKeys.has(task.keyPath))) {
-      newlyCaptured += await this.captureMirrorVisible(sessionId, collector, group, handledKeys);
     }
     // Final pass: keys the batches never resolved. The per-key fallback is
     // a short waitForKey (1-2s) cadence bounded per visit: a route with
@@ -953,48 +952,6 @@ export class LocalService {
         continue;
       }
       idleRounds = 0;
-    }
-    return newlyCaptured;
-  }
-
-  /**
-   * R9: evidence-mirror capture pass. The instrumentation records every
-   * translation value offscreen at call time, so keys whose final widget is
-   * a canvas, a transient toast or an imperative dialog still yield B-grade
-   * evidence here. needs_manual keys participate: a key that was created
-   * manual because its source is dynamic gets promoted the moment its
-   * rendered value shows up.
-   */
-  private async captureMirrorVisible(
-    sessionId: string,
-    collector: BrowserCollector,
-    group: readonly TaskPoolEntry[],
-    handledKeys: Set<string>,
-  ): Promise<number> {
-    const store = this.store!;
-    const groupIds = new Set(group.map((task) => task.id));
-    const entries = await collector.mirrorEntries();
-    if (entries.length === 0) return 0;
-    const mirrorKeys = new Set(entries.map((entry) => entry.key));
-    const notYetHandled = store.listTaskSummaries(sessionId, ["pending", "needs_agent", "needs_manual"])
-      .filter((task) => !handledKeys.has(task.keyPath) && mirrorKeys.has(task.keyPath))
-      .slice(0, 60);
-    let newlyCaptured = 0;
-    for (const task of notYetHandled) {
-      if (this.manualActive) return newlyCaptured;
-      try {
-        const evidence = await collector.captureMirrorEvidence(task.keyPath);
-        if (!evidence) continue;
-        handledKeys.add(task.keyPath);
-        store.addEvidence(task.id, evidence);
-        newlyCaptured += 1;
-      } catch (error) {
-        handledKeys.add(task.keyPath);
-        // Mirror-pool tasks were never set running: guard with the unresolved
-        // set instead so the demotion still applies but cannot clobber a
-        // concurrently captured task.
-        if (groupIds.has(task.id)) store.markTask(task.id, "needs_agent", describeFailure(error), ["pending", "needs_agent", "needs_manual"]);
-      }
     }
     return newlyCaptured;
   }
