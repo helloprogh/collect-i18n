@@ -930,7 +930,7 @@ export class StateStore {
       } | undefined;
       if (existing) {
         id = existing.id;
-        // A Key has one evidence record per session. Keep the first successful\n        // screenshot; later sightings do not create duplicate captures.\n      } else {
+        // A Key has one evidence record per session. Keep the first successful screenshot; later sightings do not create duplicate captures.\n      } else {
         this.db.prepare("INSERT INTO evidence(id,session_id,task_id,key_path,source,screenshot_path,screenshot_sha256,route,data_json,captured_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
           .run(id, task.sessionId, taskId, task.keyPath, evidence.source, evidence.screenshotPath, evidence.screenshotSha256, evidence.route, JSON.stringify(evidence), evidence.capturedAt);
       }
