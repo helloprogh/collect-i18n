@@ -307,11 +307,8 @@ export class LocalService {
       plugins: [collectI18nVuePlugin({
         projectRoot: config.projectRoot,
         runtimeImport,
-        manifest: true,
-        // Must mirror the static analyzer's callee list: a wrapper that is
-        // scanned but not instrumented produces static occurrences with zero
-        // runtime evidence, dropping every such key into the Agent queue.
-        translationCallees: config.source.translationCallees,
+        i18nModule: config.i18n.module,
+        i18nExport: config.i18n.exportName,
       })],
       server: {
         host: appUrl.hostname,
