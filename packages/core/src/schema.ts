@@ -140,18 +140,6 @@ export const ProjectConfigSchema = z
 
 export type ProjectConfig = z.infer<typeof ProjectConfigSchema>
 
-export const SourceLocationSchema = z
-  .object({
-    file: z.string().min(1),
-    line: z.number().int().positive(),
-    column: z.number().int().nonnegative(),
-    endLine: z.number().int().positive().optional(),
-    endColumn: z.number().int().nonnegative().optional(),
-  })
-  .strict()
-
-export type SourceLocation = z.infer<typeof SourceLocationSchema>
-
 export const LocaleKeySchema = z
   .object({
     id: z.string().min(1),
@@ -168,18 +156,6 @@ export const LocaleKeySchema = z
 
 export type LocaleKey = z.infer<typeof LocaleKeySchema>
 
-export const RouteHintSchema = z
-  .object({
-    path: z.string().min(1),
-    source: z.enum(['router_config', 'navigation_call', 'filename', 'agent']),
-    confidence: z.number().min(0).max(1),
-    params: z.record(z.string(), z.string()).optional(),
-    location: SourceLocationSchema.optional(),
-  })
-  .strict()
-
-export type RouteHint = z.infer<typeof RouteHintSchema>
-
 export const ActionKindSchema = z.enum([
   'navigate',
   'click',
@@ -192,21 +168,6 @@ export const ActionKindSchema = z.enum([
   'wait',
   'custom',
 ])
-
-export const ActionHintSchema = z
-  .object({
-    kind: ActionKindSchema,
-    selector: z.string().min(1).optional(),
-    label: z.string().min(1).optional(),
-    value: z.string().optional(),
-    event: z.string().min(1).optional(),
-    source: z.enum(['template', 'script', 'validation_rule', 'agent']),
-    confidence: z.number().min(0).max(1),
-    location: SourceLocationSchema.optional(),
-  })
-  .strict()
-
-export type ActionHint = z.infer<typeof ActionHintSchema>
 
 export const MockRuleSchema = z
   .object({
@@ -223,34 +184,6 @@ export const MockRuleSchema = z
 
 export type MockRule = z.infer<typeof MockRuleSchema>
 export type MockRuleInput = z.input<typeof MockRuleSchema>
-
-export const OccurrenceKindSchema = z.enum([
-  'native_dom',
-  'text_range',
-  'component_prop',
-  'imperative_service',
-])
-
-export const OccurrenceSchema = z
-  .object({
-    id: z.string().min(1),
-    keyPath: z.string().min(1),
-    kind: OccurrenceKindSchema,
-    location: SourceLocationSchema,
-    expression: z.string().min(1),
-    component: z.string().min(1).optional(),
-    property: z.string().min(1).optional(),
-    service: z.string().min(1).optional(),
-    serviceMethod: z.string().min(1).optional(),
-    teleported: z.boolean().default(false),
-    dynamic: z.boolean().default(false),
-    confidence: z.number().min(0).max(1),
-    routeHints: z.array(RouteHintSchema).default([]),
-    actionHints: z.array(ActionHintSchema).default([]),
-  })
-  .strict()
-
-export type Occurrence = z.infer<typeof OccurrenceSchema>
 
 export const BoundingBoxSchema = z
   .object({
@@ -361,7 +294,6 @@ export const SessionCountsSchema = z
     needs_agent: z.number().int().nonnegative(),
     needs_manual: z.number().int().nonnegative(),
     failed: z.number().int().nonnegative(),
-    skipped: z.number().int().nonnegative(),
   })
   .strict()
 
@@ -387,10 +319,6 @@ export const SessionSummarySchema = z
 export const EvidenceSchema = z
   .object({
     key: z.string().min(1),
-    occurrenceId: z.string().min(1).optional(),
-    binding: z.string().min(1).optional(),
-    evidenceGrade: z.enum(['A', 'B', 'C']),
-    evidenceProof: z.string().min(1),
     text: z.string(),
     route: z.string().min(1),
     rect: BoundingBoxSchema,
@@ -399,14 +327,6 @@ export const EvidenceSchema = z
     capturedAt: z.string().datetime({ offset: true }),
     source: z.enum(['deterministic', 'agent', 'manual']),
     plan: z.unknown().optional(),
-    causalProbe: z
-      .object({
-        verified: z.literal(true),
-        originalGrade: z.literal('B'),
-        originalProof: z.string().min(1).optional(),
-      })
-      .strict()
-      .optional(),
   })
   .strict()
 
@@ -417,7 +337,6 @@ export const TaskStatusSchema = z.enum([
   'needs_agent',
   'needs_manual',
   'failed',
-  'skipped',
 ])
 
 export type TaskStatus = z.infer<typeof TaskStatusSchema>
@@ -432,9 +351,6 @@ export const AgentTaskSchema = z
     sessionId: z.string().min(1),
     key: LocaleKeySchema,
     status: TaskStatusSchema,
-    occurrences: z.array(OccurrenceSchema),
-    routeHints: z.array(RouteHintSchema).default([]),
-    actionHints: z.array(ActionHintSchema).default([]),
     attempts: z.number().int().nonnegative().default(0),
     lastError: z.string().optional(),
   })
