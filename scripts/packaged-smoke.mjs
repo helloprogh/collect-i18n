@@ -200,8 +200,9 @@ try {
   if (!tgzName) fail("pnpm pack produced no tarball");
   if (!tgzName.includes(expectedVersion)) fail(`tarball ${tgzName} does not carry version ${expectedVersion}`);
   const extractedTgz = join(tgzDir, "package");
-  // --force-local: GNU tar reads "C:/..." as a remote host otherwise.
-  run("tar", ["-xzf", join(tgzDir, tgzName), "-C", tgzDir, ...(process.platform === "win32" ? ["--force-local"] : [])]);
+  // A relative archive name avoids GNU tar treating C:/ as a remote host,
+  // without relying on --force-local (unsupported by Windows' BSD tar).
+  run("tar", ["-xzf", tgzName, "-C", tgzDir], { cwd: tgzDir });
   const tgzVersion = JSON.parse(readFileSync(join(extractedTgz, "cli", "package.json"), "utf8")).version;
   if (tgzVersion !== expectedVersion) fail(`tarball engine version ${tgzVersion} != ${expectedVersion}`);
   const tgzDoctor = bootstrap(join(extractedTgz, "cli"), ["doctor"]);
