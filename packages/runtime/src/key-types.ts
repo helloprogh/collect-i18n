@@ -6,6 +6,7 @@ export interface KeyBinding {
   source: 'text' | 'attribute';
   attribute?: string;
   marker: DecodedMarker;
+  text: string;
 }
 export interface KeyEntry {
   key: string;
@@ -19,12 +20,18 @@ export interface KeyTargetSnapshot {
   source: 'text' | 'attribute';
   attribute?: string;
   rect: { x: number; y: number; width: number; height: number };
+  text: string;
+  route: string;
+  evidenceGrade: 'A';
+  evidenceProof: 'key-marker';
+  visible: true;
 }
 export interface KeyRegistryApi {
   register(binding: KeyBinding): void;
   removeElement(element: Element): void;
   get(key: string): KeyEntry | undefined;
   getVisibleTargets(key: string): KeyTargetSnapshot[];
+  getAllVisibleTargets(): KeyTargetSnapshot[];
   getPendingKeys(): string[];
   markCaptured(key: string): void;
   snapshot(): Array<{ key: string; status: 'pending' | 'captured'; bindingCount: number }>;
