@@ -147,7 +147,7 @@ Marker 结构：
 - SQLite 会话、任务和事件管理。
 - 四列 Excel 导出、回稿校验和受限语言包写回。
 
-Agent 任务以 Key、中文原文、路由辅助信息和已尝试状态为核心，不再依赖源码 occurrence、行号、组件名或 Anchor。
+Agent 任务以 Key、中文原文、配置的应用入口和已尝试状态为核心，不再依赖源码路由提示、occurrence、行号、组件名或 Anchor。
 
 ## 9. 明确删除的旧机制
 
