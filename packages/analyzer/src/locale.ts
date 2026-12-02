@@ -280,10 +280,7 @@ export async function buildLocaleCatalog(
       }
 
       keys.push({
-        id: createStableId('key', {
-          relativeFile: sourceFile.relativeFile,
-          keyPath,
-        }),
+        id: createStableId('key', keyPath),
         keyPath,
         namespace: sourceFile.namespace,
         relativeFile: sourceFile.relativeFile,
