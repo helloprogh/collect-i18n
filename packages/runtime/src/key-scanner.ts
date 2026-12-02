@@ -2,7 +2,6 @@ import { extractKeyMarkers, MARKER_ATTRIBUTE_NAMES } from '@collect-i18n/marker'
 import { KeyRegistry } from './key-registry.js';
 import type { KeyRegistryApi } from './key-types.js';
 
-const TEXT_NODE = 4; // NodeFilter.SHOW_TEXT; avoid browser globals during module evaluation.
 const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA']);
 const ATTRIBUTE_NAMES = new Set<string>(MARKER_ATTRIBUTE_NAMES);
 
@@ -71,6 +70,7 @@ export function installKeyCollectorRuntime(documentRef: Document = document): Ke
           }
         }
         for (const added of record.addedNodes) if (added instanceof Element || added instanceof Text) roots.add(added);
+        if (record.target instanceof Element) { registry.removeElement(record.target); roots.add(record.target); }
       } else if (record.type === 'characterData' && record.target instanceof Text) {
         const owner = record.target.parentElement;
         if (owner) { registry.removeElement(owner); roots.add(owner); }
