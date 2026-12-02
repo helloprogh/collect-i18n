@@ -6,12 +6,30 @@ function visibleTarget(binding: KeyBinding): KeyTargetSnapshot | undefined {
   const style = element.ownerDocument.defaultView?.getComputedStyle(element);
   if (style && (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0)) return undefined;
   if (element.closest('[hidden],[inert],[aria-hidden="true"]')) return undefined;
-  const rect = element.getBoundingClientRect();
+
+  let rect: DOMRect | undefined;
+  if (binding.textNode?.isConnected && binding.textStart !== undefined && binding.textEnd !== undefined) {
+    try {
+      const range = element.ownerDocument.createRange();
+      range.setStart(binding.textNode, binding.textStart);
+      range.setEnd(binding.textNode, binding.textEnd);
+      const rangeRect = range.getBoundingClientRect();
+      if (rangeRect.width > 0 && rangeRect.height > 0) rect = rangeRect;
+    } catch { /* Fall back to the host element rectangle. */ }
+  }
+  rect ??= element.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return undefined;
-  return { key: binding.key, source: binding.source, attribute: binding.attribute,
+  return {
+    key: binding.key,
+    source: binding.source,
+    attribute: binding.attribute,
     rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-    text: binding.text, route: element.ownerDocument.defaultView?.location.href ?? '', visible: true };
+    text: binding.text,
+    route: element.ownerDocument.defaultView?.location.href ?? '',
+    visible: true,
+  };
 }
+
 
 export class KeyRegistry implements KeyRegistryApi {
   readonly #entries = new Map<string, KeyEntry>();
