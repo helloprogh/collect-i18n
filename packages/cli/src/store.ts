@@ -42,10 +42,6 @@ function migrateLegacyState(projectRoot: string, stateDirectory: string, databas
   } catch { /* Path rewriting is best-effort; absolute legacy paths stay readable. */ }
 }
 
-function evidenceGradeRank(grade: unknown): number {
-  return grade === "A" ? 3 : grade === "B" ? 2 : grade === "C" ? 1 : 0;
-}
-
 export type EventOrigin = "system" | "deterministic" | "agent" | "manual" | "unknown";
 
 export interface StoredTask {
@@ -358,7 +354,6 @@ export class StateStore {
         source TEXT NOT NULL,
         screenshot_path TEXT NOT NULL,
         screenshot_sha256 TEXT,
-        evidence_grade TEXT,
         route TEXT NOT NULL,
         data_json TEXT NOT NULL,
         captured_at TEXT NOT NULL,
@@ -410,9 +405,6 @@ export class StateStore {
     if (!evidenceColumns.some((column) => column.name === "screenshot_sha256")) {
       this.db.exec("ALTER TABLE evidence ADD COLUMN screenshot_sha256 TEXT");
     }
-    if (!evidenceColumns.some((column) => column.name === "evidence_grade")) {
-      this.db.exec("ALTER TABLE evidence ADD COLUMN evidence_grade TEXT");
-    }
     const taskColumns = this.db.prepare("PRAGMA table_info(tasks)").all() as Array<{ name: string }>;
     if (!taskColumns.some((column) => column.name === "skip_reason")) {
       this.db.exec("ALTER TABLE tasks ADD COLUMN skip_reason TEXT");
@@ -421,16 +413,8 @@ export class StateStore {
     if (!routeStatsColumns.some((column) => column.name === "plans")) {
       this.db.exec("ALTER TABLE agent_route_stats ADD COLUMN plans INTEGER NOT NULL DEFAULT 0");
     }
-    const legacyEvidence = this.db.prepare(
-      "SELECT id,data_json FROM evidence WHERE screenshot_sha256 IS NULL OR evidence_grade IS NULL",
-    ).all() as Array<{ id: string; data_json: string }>;
-    const hydrateEvidence = this.db.prepare(
-      "UPDATE evidence SET screenshot_sha256=?,evidence_grade=? WHERE id=?",
-    );
-    for (const row of legacyEvidence) {
-      const data = parseJson<{ screenshotSha256?: string; evidenceGrade?: string }>(row.data_json, {});
-      hydrateEvidence.run(data.screenshotSha256 ?? null, data.evidenceGrade ?? null, row.id);
-    }
+    // Screenshot hashes are the canonical evidence identity.
+    // Older databases are intentionally not migrated in this development version.
     // Older databases may already contain repeated hashes. Keep the strongest
     // (then newest) row before enforcing content identity for future writes.
     const duplicateGroups = this.db.prepare(`
@@ -441,18 +425,17 @@ export class StateStore {
       HAVING COUNT(*)>1
     `).all() as Array<{ session_id: string; task_id: string; screenshot_sha256: string }>;
     const duplicateRows = this.db.prepare(`
-      SELECT id,evidence_grade,captured_at,rowid
+      SELECT id,captured_at,rowid
       FROM evidence
       WHERE session_id=? AND task_id=? AND screenshot_sha256=?
     `);
     const deleteEvidence = this.db.prepare("DELETE FROM evidence WHERE id=?");
     for (const group of duplicateGroups) {
       const rows = duplicateRows.all(group.session_id, group.task_id, group.screenshot_sha256) as Array<{
-        id: string; evidence_grade: string | null; captured_at: string; rowid: number
+        id: string; captured_at: string; rowid: number
       }>;
       rows.sort((left, right) =>
-        evidenceGradeRank(right.evidence_grade) - evidenceGradeRank(left.evidence_grade)
-        || right.captured_at.localeCompare(left.captured_at)
+        right.captured_at.localeCompare(left.captured_at)
         || right.rowid - left.rowid,
       );
       for (const duplicate of rows.slice(1)) deleteEvidence.run(duplicate.id);
@@ -980,50 +963,22 @@ export class StateStore {
       if (evidence.key !== task.keyPath) {
         throw new Error(`Evidence key ${evidence.key} does not match task key ${task.keyPath}`);
       }
-      const gradeRank = evidenceGradeRank(evidence.evidenceGrade);
-      const requiredRank = evidence.source === "deterministic" ? 3 : evidence.source === "agent" ? 2 : 1;
-      if (gradeRank < requiredRank) {
-        throw new Error(
-          `${evidence.source} evidence for ${task.keyPath} requires grade ${
-            evidence.source === "deterministic" ? "A" : evidence.source === "agent" ? "B" : "C"
-          }, received ${evidence.evidenceGrade ?? "C"}`,
-        );
-      }
       const session = this.session(task.sessionId);
       if (!session || session.status !== "running") throw new Error(`会话已结束，不能写入截图证据：${task.sessionId}`);
       const existing = this.db.prepare(`
-        SELECT id,source,screenshot_path,evidence_grade,data_json,captured_at
+        SELECT id,source,screenshot_path,data_json,captured_at
         FROM evidence
         WHERE session_id=? AND task_id=? AND screenshot_sha256=?
         LIMIT 1
       `).get(task.sessionId, taskId, evidence.screenshotSha256) as {
-        id: string; source: string; screenshot_path: string; evidence_grade: string | null;
-        data_json: string; captured_at: string
+        id: string; source: string; screenshot_path: string; data_json: string; captured_at: string
       } | undefined;
       if (existing) {
         id = existing.id;
-        // Identical pixels are one piece of evidence. Only replace its
-        // provenance when the new observation is at least as strong, so a
-        // later manual observation cannot downgrade deterministic A evidence.
-        if (gradeRank >= evidenceGradeRank(existing.evidence_grade)) {
-          this.db.prepare(`
-            UPDATE evidence
-            SET source=?,screenshot_path=?,screenshot_sha256=?,evidence_grade=?,route=?,data_json=?,captured_at=?
-            WHERE id=?
-          `).run(
-            evidence.source,
-            evidence.screenshotPath,
-            evidence.screenshotSha256,
-            evidence.evidenceGrade ?? "C",
-            evidence.route,
-            JSON.stringify(evidence),
-            evidence.capturedAt,
-            existing.id,
-          );
-        }
+        // Keep the first successful screenshot for this Key; task uniqueness prevents duplicates.
       } else {
-        this.db.prepare("INSERT INTO evidence(id,session_id,task_id,key_path,source,screenshot_path,screenshot_sha256,evidence_grade,route,data_json,captured_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-          .run(id, task.sessionId, taskId, task.keyPath, evidence.source, evidence.screenshotPath, evidence.screenshotSha256, evidence.evidenceGrade ?? "C", evidence.route, JSON.stringify(evidence), evidence.capturedAt);
+        this.db.prepare("INSERT INTO evidence(id,session_id,task_id,key_path,source,screenshot_path,screenshot_sha256,route,data_json,captured_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+          .run(id, task.sessionId, taskId, task.keyPath, evidence.source, evidence.screenshotPath, evidence.screenshotSha256, evidence.route, JSON.stringify(evidence), evidence.capturedAt);
       }
       const now = new Date().toISOString();
       this.db.prepare("UPDATE tasks SET status='captured',last_error=NULL,updated_at=? WHERE id=?").run(now, taskId);
@@ -1183,12 +1138,12 @@ export class StateStore {
   }
 
   listEvidence(sessionId: string, limit = 500): Array<Record<string, unknown>> {
-    return (this.db.prepare("SELECT id,task_id,key_path,source,screenshot_path,screenshot_sha256,evidence_grade,route,data_json,captured_at FROM evidence WHERE session_id=? ORDER BY captured_at DESC LIMIT ?").all(sessionId, Math.max(1, Math.min(limit, 2_000))) as Array<Record<string, unknown>>)
+    return (this.db.prepare("SELECT id,task_id,key_path,source,screenshot_path,screenshot_sha256,route,data_json,captured_at FROM evidence WHERE session_id=? ORDER BY captured_at DESC LIMIT ?").all(sessionId, Math.max(1, Math.min(limit, 2_000))) as Array<Record<string, unknown>>)
       .map((row) => ({ ...row, data: parseJson(row.data_json, {}) }));
   }
 
   evidence(evidenceId: string): Record<string, unknown> | undefined {
-    return this.db.prepare("SELECT id,session_id,task_id,key_path,source,screenshot_path,screenshot_sha256,evidence_grade,route,data_json,captured_at FROM evidence WHERE id=?").get(evidenceId) as Record<string, unknown> | undefined;
+    return this.db.prepare("SELECT id,session_id,task_id,key_path,source,screenshot_path,screenshot_sha256,route,data_json,captured_at FROM evidence WHERE id=?").get(evidenceId) as Record<string, unknown> | undefined;
   }
 
   events(sessionId: string, after = 0): StoredEvent[] {
