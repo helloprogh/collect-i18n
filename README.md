@@ -55,6 +55,9 @@ export const i18n = createI18n({ legacy: false, /* ... */ })
     "module": "src/i18n/index.ts",
     "exportName": "i18n",
     "composer": "global"
+  },
+  "app": {
+    "routerMode": "history"
   }
 }
 ```
