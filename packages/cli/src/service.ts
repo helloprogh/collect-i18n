@@ -1013,14 +1013,11 @@ export class LocalService {
     const store = this.store!;
     const collector = collectorOverride ?? await this.collector(sessionId);
     const inspection = await collector.inspectRuntime(2_000);
-    const gradeRank = (grade: string | undefined): number =>
-      grade === "A" ? 3 : grade === "B" ? 2 : 1;
     const eligibleKeys = new Set(
       inspection.snapshots
         .filter((snapshot) =>
           snapshot.key &&
           snapshot.key !== primaryKey &&
-          gradeRank(snapshot.evidenceGrade) >= 2 &&
           snapshot.connected !== false &&
           Boolean(snapshot.rect && snapshot.rect.width > 0 && snapshot.rect.height > 0),
         )
