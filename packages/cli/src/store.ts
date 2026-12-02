@@ -52,41 +52,24 @@ export interface StoredTask {
   stage: "deterministic" | "agent" | "manual";
   chinese: string;
   relativeFile: string;
-  routeHints: unknown[];
-  actionHints: unknown[];
   attempts: number;
   lastError?: string;
-  /** ISO datetime of the last task update; used by fair next-task ordering. */
   updatedAt?: string;
   plan?: unknown;
 }
 
-interface AgentRouteHint {
-  path: string
-  confidence: number
-  source: string | undefined
-}
-
 export interface AgentRouteBatch {
-  route?: string
-  total: number
-  returned: number
-  truncated: boolean
-  sourceFiles: string[]
-  sections: Array<{ name: string; count: number }>
-  countsByKind: Record<string, number>
-  countsByService: Record<string, number>
+  route?: string;
+  total: number;
+  returned: number;
+  truncated: boolean;
   tasks: Array<{
-    id: string
-    keyPath: string
-    chinese: string
-    relativeFile: string
-    attempts: number
-    kinds: string[]
-    services: string[]
-    locations: Array<{ file?: string; line?: number }>
-    actionHints: unknown[]
-  }>
+    id: string;
+    keyPath: string;
+    chinese: string;
+    relativeFile: string;
+    attempts: number;
+  }>;
 }
 
 export function representativeRouteTasks(
@@ -95,79 +78,17 @@ export function representativeRouteTasks(
   limit = 12,
 ): StoredTask[] {
   const bounded = Math.max(1, Math.trunc(limit));
-  const ordered = [anchor, ...candidates.filter((task) => task.id !== anchor.id)]
-    .sort((left, right) => {
-      if (left.id === anchor.id) return -1;
-      if (right.id === anchor.id) return 1;
-      return agentTaskPriority(right) - agentTaskPriority(left) || left.keyPath.localeCompare(right.keyPath);
-    });
-  const selected: StoredTask[] = [];
-  const signatures = new Set<string>();
-  for (const task of ordered) {
-    const section = task.keyPath.split(".").slice(0, 2).join(".");
-    const kinds = 'key';
-    const signature = `${section}|${kinds}`;
-    if (task.id !== anchor.id && signatures.has(signature)) continue;
-    signatures.add(signature);
-    selected.push(task);
-    if (selected.length >= bounded) return selected;
-  }
-  for (const task of ordered) {
-    if (selected.some((item) => item.id === task.id)) continue;
-    selected.push(task);
-    if (selected.length >= bounded) break;
-  }
-  return selected;
+  return [anchor, ...candidates.filter(task => task.id !== anchor.id)
+    .sort((left, right) => left.attempts - right.attempts || left.keyPath.localeCompare(right.keyPath))]
+    .slice(0, bounded);
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null
-    ? value as Record<string, unknown>
-    : undefined;
-}
-
-
-export function preferredAgentRoute(task: StoredTask): string | undefined {
-  const hints = task.routeHints
-    .map(asRecord)
-    .filter((hint): hint is Record<string, unknown> => Boolean(hint))
-    .map((hint) => ({
-      path: typeof hint.path === "string" ? hint.path : "",
-      confidence: Number(hint.confidence ?? 0),
-      source: typeof hint.source === "string" ? hint.source : undefined,
-    }))
-    .filter((hint): hint is AgentRouteHint => hint.path.startsWith("/"))
-    .sort((left, right) =>
-      (right.source === "router_config" ? 1 : 0) - (left.source === "router_config" ? 1 : 0)
-      || right.confidence - left.confidence
-      || left.path.localeCompare(right.path),
-    );
-  return hints[0]?.path;
-}
-
-/** Interaction potential of a task: how much a plan for this key can
- * drive new visible states (dialogs, form validation, pagination, messages). */
-export function agentActionScore(task: StoredTask): number {
-  const actionableHints = task.actionHints.filter(
-    (hint) => typeof hint === "object" && hint !== null,
-  ).length;
-  return Math.min(actionableHints, 5) * 2_000;
+export function preferredAgentRoute(_task: StoredTask): string | undefined {
+  return undefined;
 }
 
 export function agentTaskPriority(task: StoredTask): number {
-  const reliableRoutes = task.routeHints.filter(
-    (hint) =>
-      typeof hint === "object" &&
-      hint !== null &&
-      "confidence" in hint &&
-      Number((hint as { confidence?: unknown }).confidence) >= 0.8,
-  ).length;
-  return (
-    (task.attempts > 0 ? 100_000 : 0) +
-    agentActionScore(task) +
-    Math.min(reliableRoutes, 2) * 300 +
-    0
-  );
+  return task.attempts > 0 ? 100_000 : 0;
 }
 
 export interface TaskPage {
@@ -769,47 +690,20 @@ export class StateStore {
   }
 
   agentRouteBatch(sessionId: string, anchor: StoredTask, limit = 12): AgentRouteBatch {
-    const route = preferredAgentRoute(anchor);
-    // Cursor-paginated so the route census covers queues beyond the
-    // interactive 2_000-row cap.
     const candidates = this.listAllTasks(sessionId, ["needs_agent"])
-      .filter((task) => route ? preferredAgentRoute(task) === route : task.relativeFile === anchor.relativeFile);
+      .filter(task => task.relativeFile === anchor.relativeFile);
     const selected = representativeRouteTasks(candidates, anchor, limit);
-    const sourceFiles = new Set<string>();
-    const sections = new Map<string, number>();
-    const countsByKind = new Map<string, number>();
-    const countsByService = new Map<string, number>();
-    for (const task of candidates) {
-      const section = task.keyPath.split(".").slice(0, 2).join(".");
-      sections.set(section, (sections.get(section) ?? 0) + 1);
-
-    }
-    const tasks = selected.map((task) => {
-      const kinds = new Set<string>();
-      const services = new Set<string>();
-      const locations: Array<{ file?: string; line?: number }> = [];
-
-      return {
-        id: task.id,
-        keyPath: task.keyPath,
-        chinese: task.chinese,
-        relativeFile: task.relativeFile,
-        attempts: task.attempts,
-        kinds: [...kinds],
-        services: [...services],
-        locations,
-        actionHints: task.actionHints.slice(0, 5),
-      };
-    });
+    const tasks = selected.map(task => ({
+      id: task.id,
+      keyPath: task.keyPath,
+      chinese: task.chinese,
+      relativeFile: task.relativeFile,
+      attempts: task.attempts,
+    }));
     return {
-      route,
       total: candidates.length,
       returned: tasks.length,
       truncated: candidates.length > tasks.length,
-      sourceFiles: [...sourceFiles].sort(),
-      sections: [...sections].map(([name, count]) => ({ name, count })).sort((left, right) => right.count - left.count || left.name.localeCompare(right.name)),
-      countsByKind: Object.fromEntries([...countsByKind].sort()),
-      countsByService: Object.fromEntries([...countsByService].sort()),
       tasks,
     };
   }
@@ -823,8 +717,6 @@ export class StateStore {
       stage: row.stage as StoredTask["stage"],
       chinese: row.chinese as string,
       relativeFile: row.relative_file as string,
-      routeHints: [],
-      actionHints: [],
       attempts: Number(row.attempts),
       updatedAt: typeof row.updated_at === "string" ? row.updated_at : undefined,
       lastError: typeof row.last_error === "string" ? row.last_error : undefined,
