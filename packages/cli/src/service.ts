@@ -1027,8 +1027,6 @@ export class LocalService {
       keyPath,
       chinese: task.chinese,
       sourceFile: task.relativeFile,
-      routeHints: task.routeHints,
-      actionHints: task.actionHints,
       listening: true,
       generation,
       appUrl: this.options.config.app.baseUrl,
