@@ -358,10 +358,6 @@ export const SessionSummarySchema = z
 export const EvidenceSchema = z
   .object({
     key: z.string().min(1),
-    occurrenceId: z.string().min(1).optional(),
-    binding: z.string().min(1).optional(),
-    evidenceGrade: z.enum(['A', 'B', 'C']),
-    evidenceProof: z.string().min(1),
     text: z.string(),
     route: z.string().min(1),
     rect: BoundingBoxSchema,
@@ -370,14 +366,6 @@ export const EvidenceSchema = z
     capturedAt: z.string().datetime({ offset: true }),
     source: z.enum(['deterministic', 'agent', 'manual']),
     plan: z.unknown().optional(),
-    causalProbe: z
-      .object({
-        verified: z.literal(true),
-        originalGrade: z.literal('B'),
-        originalProof: z.string().min(1).optional(),
-      })
-      .strict()
-      .optional(),
   })
   .strict()
 

@@ -10,8 +10,6 @@ export interface KeyBinding {
 export interface KeyTargetSnapshot {
   key: string
   kind: 'marker'
-  evidenceGrade: 'A'
-  evidenceProof: 'key-marker'
   text: string
   visible: boolean
   rect?: { x: number; y: number; width: number; height: number }
@@ -47,8 +45,6 @@ function snapshot(binding: KeyBinding): KeyTargetSnapshot {
   return {
     key: binding.key,
     kind: 'marker',
-    evidenceGrade: 'A',
-    evidenceProof: 'key-marker',
     text: textFor(binding),
     visible: isVisible(binding.element),
     rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
