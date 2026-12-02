@@ -509,12 +509,7 @@ export class LocalService {
       )
       .sort((left, right) => Number(right.confidence) - Number(left.confidence))[0]?.path;
     if (hinted) return hinted;
-    const appOccurrence = task.occurrences.some((occurrence) =>
-      typeof occurrence === "object" && occurrence !== null &&
-      "location" in occurrence && typeof occurrence.location === "object" && occurrence.location !== null &&
-      "file" in occurrence.location && /(?:^|\/)src\/App\.vue$/i.test(String((occurrence.location as { file?: unknown }).file)),
-    );
-    return appOccurrence ? "/" : undefined;
+    return undefined;
   }
 
   private async runDeterministicQueue(sessionId: string): Promise<void> {    if (this.deterministicRunning || this.stopping) return;
@@ -563,7 +558,7 @@ export class LocalService {
       let sweepCaptured = 0;
       for (;;) {
         if (this.manualActive) break;
-        // Route grouping needs route hints (derived from occurrences), so this
+        // Route grouping uses available route hints; Keys without route hints are
         // pass must be complete: use the cursor-paginated listing instead of
         // the interactive LIMIT caps, which silently dropped the tail beyond
         // 500 pending keys on large projects.
@@ -797,15 +792,12 @@ export class LocalService {
   }
 
   private inspectionMountedKeys(inspection: {
-    snapshots: Array<{ key?: string; evidenceGrade?: string; connected?: unknown; rect?: { width: number; height: number } | null }>;
+    snapshots: Array<{ key?: string; connected?: unknown; rect?: { width: number; height: number } | null }>;
   }): Set<string> {
-    const gradeRank = (grade: string | undefined): number =>
-      grade === "A" ? 3 : grade === "B" ? 2 : 1;
     return new Set(
       inspection.snapshots
         .filter((snapshot) =>
           snapshot.key &&
-          gradeRank(snapshot.evidenceGrade) >= 2 &&
           snapshot.connected !== false &&
           Boolean(snapshot.rect && snapshot.rect.width > 0 && snapshot.rect.height > 0),
         )
@@ -1077,7 +1069,6 @@ export class LocalService {
         .filter((snapshot) =>
           snapshot.key &&
           snapshot.key !== primaryKey &&
-          gradeRank(snapshot.evidenceGrade) >= 2 &&
           snapshot.connected !== false &&
           Boolean(snapshot.rect && snapshot.rect.width > 0 && snapshot.rect.height > 0),
         )
