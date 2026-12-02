@@ -720,8 +720,6 @@ export class StateStore {
    */
   nextAgentTask(sessionId: string, excludedRoutes: string[] = [], maxAnchorsPerRoute = MAX_AGENT_ANCHORS_PER_ROUTE, excludeTaskIds: ReadonlySet<string> = new Set()): StoredTask | undefined {
     const excluded = new Set(excludedRoutes);
-    // Zero-occurrence keys are confirmed non-renderable and belong to
-    // finalize's skippedNoSource; never hand them to an Agent as an anchor.
     // excludedTaskIds lets a caller (run auto-drive) enforce one-shot picks.
     // The listing is cursor-paginated: a hard 2_000-row cap silently hid the
     // tail of very large agent queues from anchor selection.
@@ -917,10 +915,7 @@ export class StateStore {
       afterKey = page.nextAfterKey ?? undefined;
     }
     const result: FinalizeUnresolvedResult = {
-      skippedNoSource: [],
-      skippedNonVisual: [],
       needsManual: unresolved.map(task => task.keyPath),
-      deadKeys: [],
     };
 
     this.transaction(() => {
@@ -1051,7 +1046,7 @@ export class StateStore {
    * Every task with the given statuses, fully hydrated, walked with the
    * key_path cursor so results are complete regardless of the interactive
    * LIMIT caps. The route-grouping pass needs route hints (derived from
-   * occurrences), so it must use this instead of the truncated listTasks.
+   * tasks), so it must use this instead of the truncated listTasks.
    */
   listAllTasks(sessionId: string, statuses?: TaskStatus[]): StoredTask[] {
     const tasks: StoredTask[] = [];
@@ -1066,7 +1061,7 @@ export class StateStore {
   }
 
   /**
-   * Every task with the given statuses as a lightweight row (no occurrence
+   * Every task with the given statuses as a lightweight row (no source metadata
    * hydration), walked with the same cursor. The sweep passes only join by
    * key path and mark by id, so loading occurrences for thousands of tasks
    * per scroll step would be pure overhead.
