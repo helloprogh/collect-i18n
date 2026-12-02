@@ -399,3 +399,5 @@ export function registerTextRange(
   else range.setEndAfter(end)
   return registry.registerRange({ ...descriptor, kind: 'text' }, range, evidence)
 }
+
+export * from './key-centric.js';
