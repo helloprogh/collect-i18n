@@ -1,331 +1,376 @@
-import { appendInlineProvenance, CollectorRegistry, createDerivedOccurrenceId, } from './registry.js';
-export * from './element-plus.js';
-export * from './registry.js';
-export * from './types.js';
-const activeImperativeInvocations = [];
-let imperativeInvocationSequence = 0;
-const vnodeScopeDisposers = new WeakMap();
-export const CAUSAL_PROBE_STORAGE_KEY = '__collect_i18n_causal_probe_v1';
-/**
- * Library-agnostic evidence mirror. Every translation value that flows through
- * the instrumentation — canvas formatters, transient toasts, imperative
- * dialogs — is appended here as rendered text, so the collector can capture
- * evidence for keys whose final widget never enters the DOM. The strip lives
- * offscreen; the collector toggles it visible only while screenshotting an
- * entry. No component-library knowledge involved: this records at the i18n
- * value layer, which every rendering path passes through.
- */
-const MIRROR_ELEMENT_ID = '__collect_i18n_evidence_mirror';
-const mirrorEntryByKey = new Map();
-function ensureEvidenceMirror() {
-    if (typeof document === 'undefined')
-        return undefined;
-    let mirror = document.getElementById(MIRROR_ELEMENT_ID);
-    if (!mirror) {
-        mirror = document.createElement('div');
-        mirror.id = MIRROR_ELEMENT_ID;
-        mirror.setAttribute('aria-hidden', 'true');
-        mirror.setAttribute('data-collect-i18n-mirror', 'true');
-        mirror.style.cssText =
-            'position:fixed;left:-99999px;top:0;z-index:2147483647;' +
-                'background:#fff;color:#111;font:14px/1.6 sans-serif;padding:8px;white-space:nowrap;';
-        document.body.appendChild(mirror);
-    }
-    return mirror;
+// ../marker/dist/index.js
+var MARKER_VERSION = 1;
+var MARKER_BOUNDARY = "\u2064";
+var MARKER_DIGITS = ["\u2060", "\u2061", "\u2062", "\u2063"];
+var MAX_KEY_BYTES = 4096;
+function checksum(bytes) {
+  let value = 2166136261;
+  for (const byte of bytes) {
+    value ^= byte;
+    value = Math.imul(value, 16777619) >>> 0;
+  }
+  return value;
 }
-function recordEvidenceMirror(key, text) {
-    try {
-        const mirror = ensureEvidenceMirror();
-        if (!mirror || !key)
-            return;
-        const existing = mirrorEntryByKey.get(key);
-        if (existing && existing.textContent === text)
-            return;
-        if (existing)
-            existing.remove();
-        const entry = document.createElement('div');
-        entry.setAttribute('data-collect-i18n-mirror-key', key);
-        entry.textContent = text;
-        mirror.appendChild(entry);
-        mirrorEntryByKey.set(key, entry);
-    }
-    catch {
-        /* The mirror must never break application rendering. */
-    }
+function byteToDigits(value) {
+  return MARKER_DIGITS[value >>> 6 & 3] + MARKER_DIGITS[value >>> 4 & 3] + MARKER_DIGITS[value >>> 2 & 3] + MARKER_DIGITS[value & 3];
 }
-function isRuntimeVNode(value) {
-    return typeof value === 'object' && value !== null;
+function uint32Bytes(value) {
+  return [value >>> 24 & 255, value >>> 16 & 255, value >>> 8 & 255, value & 255];
 }
-function vnodeScopeIdentity(vnode) {
-    if (vnode.component && typeof vnode.component === 'object')
-        return vnode.component;
-    if (typeof Node !== 'undefined' && vnode.el instanceof Node)
-        return vnode.el;
-    return vnode;
+function encodeKeyMarker(key) {
+  if (typeof key !== "string" || !key) throw new TypeError("i18n key must be a non-empty string");
+  if (key.length > MAX_KEY_BYTES) throw new RangeError("i18n key is too long");
+  const keyBytes = new TextEncoder().encode(key);
+  if (keyBytes.length > MAX_KEY_BYTES) throw new RangeError("i18n key is too long");
+  if (new TextDecoder("utf-8", { ignoreBOM: true }).decode(keyBytes) !== key) {
+    throw new TypeError("i18n key must be a well-formed string");
+  }
+  const payload = [
+    MARKER_VERSION,
+    keyBytes.length >>> 8 & 255,
+    keyBytes.length & 255,
+    ...keyBytes
+  ];
+  const digest = checksum(Uint8Array.from(payload));
+  payload.push(...uint32Bytes(digest));
+  return MARKER_BOUNDARY + payload.map(byteToDigits).join("") + MARKER_BOUNDARY;
 }
-function collectVNodeHostRoots(value, roots, visited) {
-    if (Array.isArray(value)) {
-        for (const child of value)
-            collectVNodeHostRoots(child, roots, visited);
-        return;
+function appendKeyMarker(text, key) {
+  return text + encodeKeyMarker(key);
+}
+var digitValues = new Map(MARKER_DIGITS.map((digit, index) => [digit, index]));
+var markerPattern = /(?=\u2064([\u2060-\u2063]+)\u2064)/gu;
+function decodeByte(digits) {
+  if (digits.length !== 4) return void 0;
+  let value = 0;
+  for (const digit of digits) {
+    const part = digitValues.get(digit);
+    if (part === void 0) return void 0;
+    value = value << 2 | part;
+  }
+  return value;
+}
+function checksum2(bytes) {
+  let value = 2166136261;
+  for (const byte of bytes) {
+    value ^= byte;
+    value = Math.imul(value, 16777619) >>> 0;
+  }
+  return value;
+}
+function uint32(bytes) {
+  return (bytes[0] << 24 >>> 0 | bytes[1] << 16 | bytes[2] << 8 | bytes[3]) >>> 0;
+}
+function decodePayload(encoded) {
+  if (encoded.length % 4 !== 0 || encoded.length < 32 || encoded.length > (MAX_KEY_BYTES + 7) * 4) return void 0;
+  const bytes = [];
+  for (let index = 0; index < encoded.length; index += 4) {
+    const byte = decodeByte(encoded.slice(index, index + 4));
+    if (byte === void 0) return void 0;
+    bytes.push(byte);
+  }
+  if (bytes[0] !== MARKER_VERSION) return void 0;
+  const length = bytes[1] << 8 | bytes[2];
+  if (length < 1 || length > MAX_KEY_BYTES || bytes.length !== 3 + length + 4) return void 0;
+  const content = bytes.slice(0, 3 + length);
+  const expected = uint32(bytes.slice(3 + length));
+  if (checksum2(Uint8Array.from(content)) !== expected) return void 0;
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(bytes.slice(3, 3 + length)));
+  } catch {
+    return void 0;
+  }
+}
+function decodeKeyMarkers(value) {
+  const keys = [];
+  let text = "";
+  let cursor = 0;
+  for (const match of value.matchAll(markerPattern)) {
+    const index = match.index ?? 0;
+    const key = decodePayload(match[1]);
+    if (key === void 0) continue;
+    text += value.slice(cursor, index);
+    keys.push(key);
+    cursor = index + match[1].length + 2;
+  }
+  text += value.slice(cursor);
+  return { text, keys: [...new Set(keys)] };
+}
+
+// src/key-registry.ts
+function isVisible(element) {
+  if (!element.isConnected || element.closest('[hidden],[aria-hidden="true"]')) return false;
+  const view = element.ownerDocument.defaultView;
+  if (!view) return false;
+  const style = view.getComputedStyle(element);
+  if (style.visibility === "hidden" || style.visibility === "collapse") return false;
+  for (let current = element; current; current = current.parentElement) {
+    const ancestorStyle = view.getComputedStyle(current);
+    if (ancestorStyle.display === "none" || ancestorStyle.contentVisibility === "hidden" || ancestorStyle.opacity !== "" && Number(ancestorStyle.opacity) === 0) return false;
+  }
+  return [...element.getClientRects()].some((rect) => rect.width > 0 && rect.height > 0);
+}
+function valueFor(binding) {
+  if (binding.source === "attribute" && binding.attribute) {
+    return binding.element.getAttribute(binding.attribute) ?? "";
+  }
+  if (binding.source === "value" && "value" in binding.element) {
+    return String(binding.element.value ?? "");
+  }
+  return [...binding.element.childNodes].map((node) => node.nodeType === 3 ? node.nodeValue ?? "" : "\0").join("");
+}
+function isCurrent(binding) {
+  return binding.element.isConnected && !binding.element.closest("script,style,noscript,template") && decodeKeyMarkers(valueFor(binding)).keys.includes(binding.key);
+}
+function textFor(binding) {
+  return decodeKeyMarkers(valueFor(binding)).text.replaceAll("\0", "");
+}
+function snapshot(binding) {
+  const rect = binding.element.getBoundingClientRect();
+  return {
+    key: binding.key,
+    kind: "marker",
+    text: textFor(binding),
+    visible: isVisible(binding.element),
+    rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+  };
+}
+var KeyRegistry = class {
+  #bindings = /* @__PURE__ */ new Map();
+  #captured = /* @__PURE__ */ new Set();
+  register(binding) {
+    let entries = this.#bindings.get(binding.key);
+    if (!entries) this.#bindings.set(binding.key, entries = /* @__PURE__ */ new Set());
+    for (const current of entries) {
+      if (current.element === binding.element && current.source === binding.source && current.attribute === binding.attribute) return;
     }
-    if (!isRuntimeVNode(value) || visited.has(value))
-        return;
-    visited.add(value);
-    if (value.component?.subTree) {
-        collectVNodeHostRoots(value.component.subTree, roots, visited);
-        return;
+    entries.add(binding);
+  }
+  removeElement(element) {
+    for (const [key, bindings] of this.#bindings) {
+      for (const binding of bindings) if (binding.element === element) bindings.delete(binding);
+      if (bindings.size === 0) this.#bindings.delete(key);
     }
-    if (value.suspense?.activeBranch || value.suspense?.pendingBranch) {
-        collectVNodeHostRoots(value.suspense.activeBranch ?? value.suspense.pendingBranch, roots, visited);
-        return;
+  }
+  pruneDisconnected() {
+    for (const [key, bindings] of this.#bindings) {
+      for (const binding of bindings) if (!binding.element.isConnected) bindings.delete(binding);
+      if (bindings.size === 0) this.#bindings.delete(key);
     }
-    if (typeof Element !== 'undefined' && value.el instanceof Element) {
-        roots.add(value.el);
-        return;
+  }
+  get(key) {
+    const bindings = new Set([...this.#bindings.get(key) ?? []].filter(isCurrent));
+    return bindings.size ? { key, bindings, captured: this.#captured.has(key) } : void 0;
+  }
+  getVisibleTargets(key) {
+    return [...this.#bindings.get(key) ?? []].filter((binding) => isCurrent(binding) && isVisible(binding.element)).map(snapshot);
+  }
+  getAllVisibleTargets() {
+    return [...this.#bindings.values()].flatMap(
+      (bindings) => [...bindings].filter((binding) => isCurrent(binding) && isVisible(binding.element)).map(snapshot)
+    );
+  }
+  getSnapshot() {
+    return [...this.#bindings.values()].flatMap((bindings) => [...bindings].filter(isCurrent).map(snapshot));
+  }
+  getPendingKeys() {
+    return [...this.#bindings.keys()].filter((key) => !this.#captured.has(key));
+  }
+  markCaptured(key) {
+    this.#captured.add(key);
+  }
+  isCaptured(key) {
+    return this.#captured.has(key);
+  }
+  destroy() {
+    this.#bindings.clear();
+    this.#captured.clear();
+  }
+};
+
+// src/key-scanner.ts
+var SKIPPED_SELECTOR = "script,style,noscript,template";
+var TEXT_ATTRIBUTES = /* @__PURE__ */ new Set(["title", "placeholder", "alt", "aria-label", "label"]);
+function registerValue(registry, element, value, source, attribute) {
+  for (const key of decodeKeyMarkers(value).keys) registry.register({ key, element, source, attribute });
+}
+function scanElement(registry, element) {
+  if (element.closest(SKIPPED_SELECTOR)) return;
+  for (const attribute of element.attributes) {
+    if (TEXT_ATTRIBUTES.has(attribute.name)) {
+      registerValue(registry, element, attribute.value, "attribute", attribute.name);
     }
-    collectVNodeHostRoots(value.children, roots, visited);
+  }
+  const tag = element.tagName.toUpperCase();
+  const input = element;
+  if (tag === "TEXTAREA" || tag === "INPUT" && !["hidden", "password", "checkbox", "radio", "file"].includes(input.type)) {
+    registerValue(registry, element, input.value, "value", "value");
+  }
+  if (tag === "TEXTAREA" || tag === "INPUT") return;
+  let text = "";
+  const flush = () => {
+    if (text) registerValue(registry, element, text, "text");
+    text = "";
+  };
+  for (const node of element.childNodes) {
+    if (node.nodeType === 3) text += node.nodeValue ?? "";
+    else flush();
+  }
+  flush();
 }
-function disposeVNodeScope(identity) {
-    for (const dispose of vnodeScopeDisposers.get(identity) ?? [])
-        dispose();
-    vnodeScopeDisposers.delete(identity);
-}
-// activeCausalProbe runs on EVERY rendered translation value; reparsing the
-// same sessionStorage payload per render measurably costs on dense pages. The
-// payload only changes when a new canary session writes a different token, so
-// caching keyed by the raw string is safe.
-let probeCacheRaw;
-let probeCacheParsed;
-function activeCausalProbe(occurrenceId) {
-    try {
-        const raw = window.sessionStorage.getItem(CAUSAL_PROBE_STORAGE_KEY);
-        if (!raw)
-            return undefined;
-        if (raw !== probeCacheRaw) {
-            probeCacheRaw = raw;
-            probeCacheParsed = JSON.parse(raw);
-        }
-        const parsed = probeCacheParsed;
-        if (!parsed)
-            return undefined;
-        // Batched canary: a map of occurrenceId -> token lets one isolated probe
-        // page verify many keys on the same route with a single navigation.
-        if (parsed.tokens && typeof parsed.tokens === 'object') {
-            const token = parsed.tokens[occurrenceId];
-            if (typeof token !== 'string' || token.length < 8)
-                return undefined;
-            return { occurrenceId, token };
-        }
-        // Legacy single-probe shape, kept for backward compatibility.
-        if (parsed.occurrenceId !== occurrenceId ||
-            typeof parsed.token !== 'string' ||
-            parsed.token.length < 8) {
-            return undefined;
-        }
-        return { occurrenceId: parsed.occurrenceId, token: parsed.token };
-    }
-    catch {
-        return undefined;
-    }
-}
-function bindVNodeScope(vnodeValue, occurrenceIds) {
-    if (typeof window === 'undefined' || !isRuntimeVNode(vnodeValue))
-        return;
-    const registry = window.__COLLECT_I18N__;
-    if (!registry)
-        return;
-    const identity = vnodeScopeIdentity(vnodeValue);
-    disposeVNodeScope(identity);
-    const roots = new Set();
-    collectVNodeHostRoots(vnodeValue.component?.subTree ?? vnodeValue, roots, new Set());
-    const disposers = [];
-    for (const occurrenceId of new Set(occurrenceIds)) {
-        const baseDescriptor = registry.getOccurrence(occurrenceId);
-        const descriptors = [
-            ...(baseDescriptor ? [baseDescriptor] : []),
-            ...registry.getDerivedOccurrences(occurrenceId),
-        ];
-        for (const descriptor of descriptors) {
-            for (const root of roots) {
-                disposers.push(registry.registerOwner(descriptor, root, { grade: 'B', proof: 'compiler-vnode-provenance' }));
-            }
-        }
-    }
-    if (disposers.length > 0)
-        vnodeScopeDisposers.set(identity, disposers);
-}
-/**
- * Vite-injected VNode lifecycle hooks keep compiler provenance attached to
- * component host roots even when attrs do not fall through (fragments,
- * inheritAttrs:false, Teleport, or library components).
- */
-export function vnodeProvenanceMounted(vnode, occurrenceIds) {
-    bindVNodeScope(vnode, occurrenceIds);
-}
-export function vnodeProvenanceUpdated(vnode, occurrenceIds) {
-    bindVNodeScope(vnode, occurrenceIds);
-}
-export function vnodeProvenanceBeforeUnmount(vnode) {
-    if (!isRuntimeVNode(vnode))
-        return;
-    disposeVNodeScope(vnodeScopeIdentity(vnode));
-}
-export function installGlobalCollector(options = {}) {
-    const targetWindow = options.document?.defaultView ?? globalThis.window;
-    if (!targetWindow)
-        throw new Error('collect-i18n runtime can only be installed in a browser');
-    if (targetWindow.__COLLECT_I18N__)
-        return targetWindow.__COLLECT_I18N__;
-    const registry = new CollectorRegistry({ ...options, document: options.document ?? targetWindow.document });
-    targetWindow.__COLLECT_I18N__ = registry;
-    for (const descriptor of targetWindow.__COLLECT_I18N_PENDING__ ?? []) {
-        registry.registerVirtual(descriptor, 'compiled descriptor awaiting a DOM anchor');
-    }
-    targetWindow.__COLLECT_I18N_PENDING__ = [];
-    return registry;
-}
-/** Stable public factory used by the Vite adapter and the CLI-injected bootstrap. */
-export const installCollectorRuntime = installGlobalCollector;
-export function uninstallGlobalCollector(targetWindow = globalThis.window) {
-    targetWindow.__COLLECT_I18N__?.destroy();
-    delete targetWindow.__COLLECT_I18N__;
-}
-export function enqueueDescriptors(descriptors) {
-    if (typeof window === 'undefined')
-        return;
-    const registry = window.__COLLECT_I18N__;
-    if (registry) {
-        for (const descriptor of descriptors) {
-            registry.registerVirtual(descriptor, 'compiled descriptor awaiting a DOM anchor');
-        }
-        return;
-    }
-    const pending = (window.__COLLECT_I18N_PENDING__ ??= []);
-    const byId = new Map(pending.map((descriptor) => [descriptor.occurrenceId, descriptor]));
-    for (const descriptor of descriptors)
-        byId.set(descriptor.occurrenceId, descriptor);
-    window.__COLLECT_I18N_PENDING__ = [...byId.values()];
-}
-/**
- * Preserve a rendered Vue expression while teaching the runtime its current text.
- * The Vite adapter injects this helper only in collector mode.
- */
-export function recordRenderedValue(value, occurrenceId, actualKey) {
-    if (typeof window === 'undefined')
-        return value;
-    const registry = window.__COLLECT_I18N__;
-    const snapshot = registry?.getOccurrence(occurrenceId);
-    const dynamicOccurrenceId = actualKey && snapshot?.keyExpression
-        ? createDerivedOccurrenceId(occurrenceId, actualKey)
-        : undefined;
-    const probe = activeCausalProbe(dynamicOccurrenceId ?? occurrenceId);
-    const canSubstitute = probe &&
-        (snapshot?.metadata?.canarySafe === true || Boolean(dynamicOccurrenceId)) &&
-        (typeof value === 'string' || typeof value === 'number');
-    const renderedValue = canSubstitute ? probe.token : value;
-    registry?.recordRenderedValue(occurrenceId, renderedValue, actualKey);
-    const mirrorKey = actualKey ?? snapshot?.keyExpression;
-    if (typeof mirrorKey === 'string' &&
-        (typeof renderedValue === 'string' || typeof renderedValue === 'number')) {
-        recordEvidenceMirror(mirrorKey, String(renderedValue));
-    }
-    const invocation = [...activeImperativeInvocations]
-        .reverse()
-        .find((candidate) => candidate.occurrenceIds.has(occurrenceId));
-    const invocationOccurrenceId = dynamicOccurrenceId ?? occurrenceId;
-    if (registry &&
-        invocation?.occurrenceIds.has(occurrenceId) &&
-        !invocation.registered.has(invocationOccurrenceId)) {
-        const snapshot = registry.getOccurrence(invocationOccurrenceId);
-        if (snapshot) {
-            invocation.registered.add(invocationOccurrenceId);
-            registry.registerImperativeInvocation({
-                invocationId: invocation.invocationId,
-                descriptor: {
-                    ...snapshot,
-                    kind: 'imperative-service',
-                    service: invocation.service,
-                    metadata: {
-                        ...snapshot.metadata,
-                        invocationId: invocation.invocationId,
-                    },
-                },
-                text: typeof renderedValue === 'string' || typeof renderedValue === 'number'
-                    ? String(renderedValue)
-                    : undefined,
-                invokedAt: invocation.invokedAt,
-            });
-        }
-    }
-    if (snapshot?.metadata?.inlineTransport === true &&
-        (typeof renderedValue === 'string' || typeof renderedValue === 'number')) {
-        return appendInlineProvenance(String(renderedValue), invocationOccurrenceId);
-    }
-    return renderedValue;
-}
-/**
- * Establish an invocation identity before Element Plus evaluates translated
- * arguments. The wrapped call remains synchronous and receives/returns the
- * exact same values as the original expression.
- */
-/**
- * Upper bound for how long a promise-returning imperative invocation stays
- * registered when its promise never settles (a swallowed dialog promise, a
- * hung request). Stale invocations would otherwise match later
- * recordRenderedValue calls forever. Generous enough that a dialog awaiting a
- * human decision is not disposed early.
- */
-const IMPERATIVE_INVOCATION_SAFETY_TIMEOUT_MS = 10 * 60_000;
-export function runImperativeInvocation(service, occurrenceIds, invoke) {
-    if (typeof window === 'undefined')
-        return invoke();
-    const invocation = {
-        invocationId: `invocation:${service}:${Date.now()}:${++imperativeInvocationSequence}`,
-        service,
-        occurrenceIds: new Set(occurrenceIds),
-        registered: new Set(),
-        invokedAt: Date.now(),
+function createKeyScanner(options = {}) {
+  const documentRef = options.document ?? globalThis.document;
+  if (!documentRef) throw new Error("Key scanner requires a browser Document");
+  const Observer = documentRef.defaultView?.MutationObserver;
+  if (!Observer) throw new Error("Key scanner requires MutationObserver");
+  const registry = new KeyRegistry();
+  let destroyed = false;
+  const pending = /* @__PURE__ */ new Set();
+  const scan = (root = documentRef) => {
+    if (destroyed) return;
+    registry.pruneDisconnected();
+    const visit = (element) => {
+      registry.removeElement(element);
+      if (element.isConnected) scanElement(registry, element);
     };
-    activeImperativeInvocations.push(invocation);
-    const safetyTimer = setTimeout(dispose, IMPERATIVE_INVOCATION_SAFETY_TIMEOUT_MS);
-    function dispose() {
-        clearTimeout(safetyTimer);
-        const index = activeImperativeInvocations.lastIndexOf(invocation);
-        if (index >= 0)
-            activeImperativeInvocations.splice(index, 1);
-    }
-    try {
-        const result = invoke();
-        if (typeof result === 'object' &&
-            result !== null &&
-            'then' in result &&
-            typeof result.then === 'function') {
-            void Promise.resolve(result).then(dispose, dispose);
+    if (root.nodeType === 1) visit(root);
+    for (const element of root.querySelectorAll("*")) visit(element);
+  };
+  const find = (key, requireVisible = true) => requireVisible ? registry.getVisibleTargets(key)[0] : registry.getSnapshot().find((target) => target.key === key);
+  const waitForTarget = (target, options2 = {}) => {
+    if (destroyed) return Promise.reject(new Error("Key scanner has been destroyed"));
+    const { timeoutMs = 6e4, requireVisible = true } = options2;
+    scan();
+    const current = find(target.key, requireVisible);
+    if (current) return Promise.resolve(current);
+    return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        clearInterval(poll);
+        clearTimeout(timer);
+        pending.delete(cancel);
+      };
+      const cancel = () => {
+        cleanup();
+        reject(new Error("Key scanner has been destroyed"));
+      };
+      const poll = setInterval(() => {
+        scan();
+        const found = find(target.key, requireVisible);
+        if (found) {
+          cleanup();
+          resolve(found);
         }
-        else {
-            dispose();
-        }
-        return result;
+      }, 50);
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error(`Timed out waiting for i18n key: ${target.key}`));
+      }, timeoutMs);
+      pending.add(cancel);
+    });
+  };
+  scan();
+  const observer = new Observer((records) => {
+    const roots = /* @__PURE__ */ new Set();
+    for (const record of records) {
+      const element = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      if (element) roots.add(element);
     }
-    catch (error) {
-        dispose();
+    registry.pruneDisconnected();
+    for (const root of roots) {
+      if ([...roots].some((other) => other !== root && other.contains(root))) continue;
+      scan(root);
+    }
+  });
+  observer.observe(documentRef, { subtree: true, childList: true, characterData: true, attributes: true });
+  const onInput = (event) => {
+    if (event.target && event.target.nodeType === 1) scan(event.target);
+  };
+  documentRef.addEventListener("input", onInput, true);
+  documentRef.addEventListener("change", onInput, true);
+  const api = {
+    targets: (key) => key === void 0 ? registry.getAllVisibleTargets() : registry.getVisibleTargets(key),
+    getSnapshot: () => registry.getSnapshot(),
+    focus(target) {
+      const key = typeof target === "string" ? target : target.key ?? "";
+      const binding = [...registry.get(key)?.bindings ?? []].find((item) => isVisible(item.element));
+      if (!binding) return void 0;
+      binding.element.scrollIntoView?.({ block: "center", inline: "nearest" });
+      return find(key);
+    },
+    waitForKey: (key, timeoutMs) => waitForTarget({ key }, { timeoutMs }),
+    waitForTarget,
+    setTarget() {
+    },
+    rescan: scan,
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      observer.disconnect();
+      documentRef.removeEventListener("input", onInput, true);
+      documentRef.removeEventListener("change", onInput, true);
+      for (const cancel of pending) cancel();
+      registry.destroy();
+      const targetWindow2 = documentRef.defaultView;
+      if (targetWindow2?.__COLLECT_I18N__ === api) delete targetWindow2.__COLLECT_I18N__;
+    }
+  };
+  const targetWindow = documentRef.defaultView;
+  if (targetWindow) targetWindow.__COLLECT_I18N__ = api;
+  return { registry, api, scan, destroy: api.destroy };
+}
+
+// src/key-capture.ts
+var installed = /* @__PURE__ */ new WeakMap();
+function installI18nKeyCapture(composer) {
+  const identity = composer;
+  let installation = installed.get(identity);
+  if (!installation) {
+    const previous = composer.getPostTranslationHandler();
+    const handler = (translated, key) => {
+      const result = previous ? previous(translated, key) : translated;
+      if (typeof result !== "string" || typeof key !== "string") return result;
+      try {
+        return appendKeyMarker(result, key);
+      } catch (error) {
+        if (error instanceof TypeError || error instanceof RangeError) return result;
         throw error;
-    }
+      }
+    };
+    composer.setPostTranslationHandler(handler);
+    installation = {
+      references: 0,
+      restore: () => {
+        if (composer.getPostTranslationHandler() === handler) composer.setPostTranslationHandler(previous);
+      }
+    };
+    installed.set(identity, installation);
+  }
+  const active = installation;
+  active.references++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (--active.references !== 0) return;
+    active.restore();
+    installed.delete(identity);
+  };
 }
-export function registerTextRange(descriptor, start, end = start, evidence = { grade: 'A', proof: 'compiler-text-sink' }) {
-    if (typeof window === 'undefined')
-        return () => undefined;
-    const registry = window.__COLLECT_I18N__ ?? installGlobalCollector();
-    const range = window.document.createRange();
-    if (start.nodeType === 3)
-        range.setStart(start, 0);
-    else
-        range.setStartBefore(start);
-    if (end.nodeType === 3)
-        range.setEnd(end, end.nodeValue?.length ?? 0);
-    else
-        range.setEndAfter(end);
-    return registry.registerRange({ ...descriptor, kind: 'text' }, range, evidence);
+function installKeyCapture(composer, documentRef = document) {
+  const uninstallI18n = installI18nKeyCapture(composer);
+  try {
+    const scanner = createKeyScanner({ document: documentRef });
+    return { scanner, uninstallI18n };
+  } catch (error) {
+    uninstallI18n();
+    throw error;
+  }
 }
+export {
+  KeyRegistry,
+  createKeyScanner,
+  installI18nKeyCapture,
+  installKeyCapture,
+  isVisible
+};
 //# sourceMappingURL=index.js.map

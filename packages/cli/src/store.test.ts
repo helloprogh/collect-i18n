@@ -7,7 +7,6 @@ import type { ProjectAnalysis } from "@collect-i18n/analyzer";
 import type { CollectedEvidence } from "@collect-i18n/runner";
 import { EvidenceSchema, SessionCountsSchema, SessionSummarySchema } from "@collect-i18n/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { resolveStateRoot } from "./state-root.js";
 import { agentActionScore, agentTaskPriority, preferredAgentRoute, representativeRouteTasks, StateStore, type StoredTask } from "./store.js";
 
 const temporaryRoots: string[] = [];
@@ -48,26 +47,20 @@ function analysis(chinese = "保存", duplicate = false): ProjectAnalysis {
   return {
     catalog: { keys: duplicate ? [key, { ...key, id: "duplicate" }] : [key], files: [], diagnostics: [] },
     source: {
-      occurrences: [{
-        id: "occ_form_save",
-        keyPath: "form.save",
-        kind: "text_range",
-        location: { file: "src/views/JobsView.vue", line: 1, column: 0 },
-        expression: "t('form.save')",
-        teleported: false,
-        dynamic: false,
-        confidence: 0.99,
-        routeHints: [],
-        actionHints: [],
-      }],
       routeHints: [],
       actionHints: [],
       diagnostics: [],
       scannedFiles: [],
     },
-    unusedKeys: [key],
+    unusedKeys: [],
     unknownKeys: [],
   };
+}
+
+function createAgentSession(store: StateStore, projectId: string, baseUrl: string): string {
+  const id = store.createSession(projectId, baseUrl);
+  for (const task of store.listAllTasks(id)) store.markTask(task.id, "needs_agent");
+  return id;
 }
 
 function database(store: StateStore): DatabaseSync {
@@ -85,145 +78,7 @@ function analysisForKeys(keyPaths: string[]): ProjectAnalysis {
     jsonPath: keyPath.split("."),
     sourceText: `text-${index}`,
   }));
-  return { ...seed, catalog: { ...seed.catalog, keys }, unusedKeys: keys };
-}
-
-function analysisWithOccurrence(
-  kind: "native_dom" | "text_range" | "component_prop" | "imperative_service",
-  routeConfidence?: number,
-): ProjectAnalysis {
-  const seed = analysis()
-  const key = seed.catalog.keys[0]!
-  return {
-    ...seed,
-    source: {
-      ...seed.source,
-      occurrences: [{
-        id: "occ_fixture",
-        keyPath: key.keyPath,
-        kind,
-        location: { file: "src/views/JobsView.vue", line: 1, column: 0 },
-        expression: "t('form.save')",
-        component: kind === "component_prop" ? "el-table-column" : undefined,
-        property: kind === "component_prop" ? "label" : undefined,
-        teleported: kind === "imperative_service",
-        dynamic: false,
-        confidence: 0.99,
-        routeHints: routeConfidence === undefined ? [] : [{ path: "/jobs", source: "router_config", confidence: routeConfidence }],
-        actionHints: [],
-      }],
-    },
-  }
-}
-
-function analysisForAgentQueue(): ProjectAnalysis {
-  const seed = analysisForKeys([
-    "static.title",
-    "static.chart",
-    "users.form.submit",
-    "users.table.delete",
-    "orders.form.save",
-  ]);
-  return {
-    ...seed,
-    source: {
-      ...seed.source,
-      occurrences: [
-        {
-          id: "occ_users_submit",
-          keyPath: "users.form.submit",
-          kind: "imperative_service",
-          location: { file: "src/views/UsersView.vue", line: 1, column: 0 },
-          expression: "t('users.form.submit')",
-          teleported: true,
-          dynamic: false,
-          confidence: 0.99,
-          routeHints: [{ path: "/users", source: "router_config", confidence: 0.99 }],
-          actionHints: [{ kind: "click", selector: "[data-testid=users-submit]", source: "template", confidence: 0.99 }],
-        },
-        {
-          id: "occ_users_delete",
-          keyPath: "users.table.delete",
-          kind: "imperative_service",
-          location: { file: "src/views/UsersView.vue", line: 2, column: 0 },
-          expression: "t('users.table.delete')",
-          teleported: true,
-          dynamic: false,
-          confidence: 0.99,
-          routeHints: [{ path: "/users", source: "router_config", confidence: 0.99 }],
-          actionHints: [],
-        },
-        {
-          id: "occ_orders_save",
-          keyPath: "orders.form.save",
-          kind: "component_prop",
-          location: { file: "src/views/OrdersView.vue", line: 1, column: 0 },
-          expression: "t('orders.form.save')",
-          component: "el-button",
-          property: "label",
-          teleported: false,
-          dynamic: false,
-          confidence: 0.99,
-          routeHints: [{ path: "/orders", source: "router_config", confidence: 0.99 }],
-          actionHints: [{ kind: "click", source: "template", confidence: 0.99 }],
-        },
-      ],
-    },
-  };
-}
-function analysisForFinalize(): ProjectAnalysis {
-  const seed = analysisForKeys([
-    "fixture.unused",
-    "fixture.accessible",
-    "fixture.nativeTitle",
-    "fixture.visible",
-  ]);
-  return {
-    ...seed,
-    source: {
-      ...seed.source,
-      occurrences: [
-        {
-          id: "occ_accessible",
-          keyPath: "fixture.accessible",
-          kind: "native_dom",
-          location: { file: "src/views/FixtureView.vue", line: 1, column: 0 },
-          expression: "t('fixture.accessible')",
-          property: "aria-label",
-          teleported: false,
-          dynamic: false,
-          confidence: 0.99,
-          routeHints: [],
-          actionHints: [],
-        },
-        {
-          id: "occ_native_title",
-          keyPath: "fixture.nativeTitle",
-          kind: "native_dom",
-          location: { file: "src/views/FixtureView.vue", line: 2, column: 0 },
-          expression: "t('fixture.nativeTitle')",
-          property: "title",
-          teleported: false,
-          dynamic: false,
-          confidence: 0.99,
-          routeHints: [],
-          actionHints: [],
-        },
-        {
-          id: "occ_visible",
-          keyPath: "fixture.visible",
-          kind: "text_range",
-          location: { file: "src/views/FixtureView.vue", line: 3, column: 0 },
-          expression: "t('fixture.visible')",
-          teleported: false,
-          dynamic: false,
-          confidence: 0.99,
-          routeHints: [],
-          actionHints: [],
-        },
-      ],
-    },
-  };
+  return { ...seed, catalog: { ...seed.catalog, keys }, unusedKeys: [] };
 }
 
 function evidence(source: CollectedEvidence["source"] = "deterministic"): CollectedEvidence {
@@ -236,13 +91,6 @@ function evidence(source: CollectedEvidence["source"] = "deterministic"): Collec
     screenshotSha256: "0".repeat(64),
     capturedAt: new Date().toISOString(),
     source,
-    evidenceGrade: source === "deterministic" ? "A" : source === "agent" ? "B" : "C",
-    evidenceProof:
-      source === "deterministic"
-        ? "compiler-text-sink"
-        : source === "agent"
-          ? "compiler-component-scope"
-          : "text-heuristic",
   };
 }
 
@@ -256,14 +104,12 @@ describe("StateStore transactions", () => {
       stage: "agent",
       chinese: "Body",
       relativeFile: "dialog.json",
-      occurrences: [],
       routeHints: [],
       actionHints: [],
       attempts: 0,
     };
     const actionable = {
       ...base,
-      occurrences: [{ kind: "text_range" }],
       routeHints: [{ path: "/dialog", confidence: 0.99 }],
       actionHints: [{ kind: "click", selector: "[data-testid=dialog-open]" }],
     };
@@ -283,7 +129,6 @@ describe("StateStore transactions", () => {
       stage: "agent",
       chinese: "Orders",
       relativeFile: "orders.json",
-      occurrences: [],
       routeHints: [
         { path: "/components/OrdersView.vue", source: "component_usage", confidence: 0.9 },
         { path: "/orders", source: "router_config", confidence: 0.8 },
@@ -293,10 +138,11 @@ describe("StateStore transactions", () => {
     } satisfies StoredTask;
 
     expect(preferredAgentRoute(task)).toBe("/orders");
+    expect(preferredAgentRoute({ ...task, plan: { route: "/orders/live" } })).toBe("/orders/live");
   });
 
   it("keeps route planning context small, anchored, and representative", () => {
-    const makeTask = (index: number, section: string, kind: string): StoredTask => ({
+    const makeTask = (index: number, section: string): StoredTask => ({
       id: `task_${index}`,
       sessionId: "session",
       keyPath: `permissions.${section}.key${index}`,
@@ -304,13 +150,12 @@ describe("StateStore transactions", () => {
       stage: "agent",
       chinese: `Text ${index}`,
       relativeFile: "permissions.json",
-      occurrences: [{ kind, service: kind === "imperative_service" ? "ElMessage" : undefined }],
       routeHints: [{ path: "/permissions", source: "router_config", confidence: 0.99 }],
-      actionHints: kind === "imperative_service" ? [{ kind: "click" }] : [],
+      actionHints: index % 4 === 3 ? [{ kind: "click" }] : [],
       attempts: 0,
     });
     const tasks = Array.from({ length: 40 }, (_, index) =>
-      makeTask(index, ["dialog", "members", "tree", "log"][index % 4]!, ["text_range", "component_prop", "native_dom", "imperative_service"][index % 4]!),
+      makeTask(index, ["dialog", "members", "tree", "log"][index % 4]!),
     );
     const anchor = tasks[37]!;
 
@@ -319,14 +164,13 @@ describe("StateStore transactions", () => {
     expect(selected).toHaveLength(12);
     expect(selected[0]).toBe(anchor);
     expect(new Set(selected.map((task) => task.keyPath.split(".")[1])).size).toBeGreaterThan(1);
-    expect(new Set(selected.flatMap((task) => task.occurrences.map((item) => (item as { kind: string }).kind))).size).toBeGreaterThan(1);
   });
 
   it("persists the end-to-end workflow deadline on the session", async () => {
     const projectRoot = root();
     const store = await StateStore.open(projectRoot);
     const projectId = store.syncProject(projectRoot, {}, analysis());
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
+    const sessionId = createAgentSession(store, projectId, "http://127.0.0.1:5173");
     const deadlineAt = "2030-01-02T03:04:05.000Z";
 
     store.setDeadline(sessionId, deadlineAt);
@@ -336,27 +180,13 @@ describe("StateStore transactions", () => {
     store.close();
   });
 
-  it("probes routed component props in the deterministic stage", async () => {
-    const projectRoot = root();
-    const store = await StateStore.open(projectRoot);
-    const routedProject = store.syncProject(projectRoot, {}, analysisWithOccurrence("component_prop", 0.99));
-    const routedSession = store.createSession(routedProject, "http://127.0.0.1:5173");
-    expect(store.taskByKey(routedSession, "form.save")).toMatchObject({ status: "pending", stage: "deterministic" });
-    store.closeSession(routedSession);
-
-    const unroutedProject = store.syncProject(projectRoot, {}, analysisWithOccurrence("component_prop"));
-    const unroutedSession = store.createSession(unroutedProject, "http://127.0.0.1:5173");
-    expect(store.taskByKey(unroutedSession, "form.save")).toMatchObject({ status: "needs_agent", stage: "agent" });
-    store.close();
-  });
-
   it("resumes an interrupted session and recovers in-flight tasks by stage", async () => {
     const projectRoot = root();
     const store = await StateStore.open(projectRoot);
     const deterministicProject = store.syncProject(
       projectRoot,
       {},
-      analysisWithOccurrence("native_dom", 0.99),
+      analysis(),
     );
     const deterministicSession = store.createSession(
       deterministicProject,
@@ -377,7 +207,7 @@ describe("StateStore transactions", () => {
     store.closeSession(deterministicSession);
 
     const agentProject = store.syncProject(projectRoot, {}, analysis());
-    const agentSession = store.createSession(agentProject, "http://127.0.0.1:5173");
+    const agentSession = createAgentSession(store, agentProject, "http://127.0.0.1:5173");
     const agentTask = store.taskByKey(agentSession, "form.save");
     if (!agentTask) throw new Error("missing Agent fixture task");
     store.submitPlan(agentTask.id, { version: 1 });
@@ -401,9 +231,9 @@ describe("StateStore transactions", () => {
     const projectRoot = root();
     const store = await StateStore.open(projectRoot);
     const projectId = store.syncProject(projectRoot, {}, analysis());
-    const firstSession = store.createSession(projectId, "http://127.0.0.1:5173");
+    const firstSession = createAgentSession(store, projectId, "http://127.0.0.1:5173");
     store.closeSession(firstSession);
-    const activeSession = store.createSession(projectId, "http://127.0.0.1:5173");
+    const activeSession = createAgentSession(store, projectId, "http://127.0.0.1:5173");
 
     expect(() => store.resumeSession(firstSession)).toThrow(activeSession);
     store.closeSession(activeSession, "failed");
@@ -415,7 +245,7 @@ describe("StateStore transactions", () => {
     const projectRoot = root();
     const store = await StateStore.open(projectRoot);
     const projectId = store.syncProject(projectRoot, {}, analysis());
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
+    const sessionId = createAgentSession(store, projectId, "http://127.0.0.1:5173");
     expect(() => store.syncProject(projectRoot, {}, analysis("新值"))).toThrow("活动采集会话");
     store.closeSession(sessionId);
     expect(() => store.syncProject(projectRoot, {}, analysis("破坏值", true))).toThrow();
@@ -429,7 +259,7 @@ describe("StateStore transactions", () => {
     const original = analysis("旧文案");
     original.catalog.keys[0]!.targetText = "Old translation";
     const projectId = store.syncProject(projectRoot, {}, original);
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
+    const sessionId = createAgentSession(store, projectId, "http://127.0.0.1:5173");
     const task = store.nextTask(sessionId, ["needs_agent"]);
     if (!task) throw new Error("missing fixture task");
     store.closeSession(sessionId);
@@ -452,7 +282,7 @@ describe("StateStore transactions", () => {
       }),
     ]);
 
-    const newSessionId = store.createSession(projectId, "http://127.0.0.1:5173");
+    const newSessionId = createAgentSession(store, projectId, "http://127.0.0.1:5173");
     expect(store.nextTask(newSessionId, ["needs_agent"])).toMatchObject({ chinese: "新文案", relativeFile: "renamed.json" });
     store.close();
   });
@@ -461,7 +291,7 @@ describe("StateStore transactions", () => {
     const projectRoot = root();
     const legacyStore = await StateStore.open(projectRoot);
     const projectId = legacyStore.syncProject(projectRoot, {}, analysis("历史文案"));
-    const sessionId = legacyStore.createSession(projectId, "http://127.0.0.1:5173");
+    const sessionId = createAgentSession(legacyStore, projectId, "http://127.0.0.1:5173");
     const taskId = legacyStore.taskByKey(sessionId, "form.save")?.id;
     if (!taskId) throw new Error("missing fixture task");
     legacyStore.closeSession(sessionId);
@@ -476,99 +306,11 @@ describe("StateStore transactions", () => {
     migratedStore.close();
   });
 
-  it("migrates legacy evidence identity columns and removes repeated hashes", async () => {
-    const projectRoot = root();
-    const legacyStore = await StateStore.open(projectRoot);
-    const projectId = legacyStore.syncProject(projectRoot, {}, analysis());
-    const sessionId = legacyStore.createSession(projectId, "http://127.0.0.1:5173");
-    const task = legacyStore.nextTask(sessionId, ["needs_agent"]);
-    if (!task) throw new Error("missing fixture task");
-    legacyStore.addEvidence(task.id, evidence("agent"));
-    legacyStore.close();
-
-    const legacyDb = new DatabaseSync(join(resolveStateRoot(projectRoot), "state.sqlite"));
-    legacyDb.exec(`
-      DROP INDEX idx_evidence_task_sha;
-      ALTER TABLE evidence DROP COLUMN screenshot_sha256;
-      ALTER TABLE evidence DROP COLUMN evidence_grade;
-      ALTER TABLE projects DROP COLUMN has_unresolved_dynamic;
-    `);
-    legacyDb.prepare(`
-      INSERT INTO evidence(id,session_id,task_id,key_path,source,screenshot_path,route,data_json,captured_at)
-      VALUES(?,?,?,?,?,?,?,?,?)
-    `).run(
-      "evidence_legacy_duplicate",
-      sessionId,
-      task.id,
-      task.keyPath,
-      "manual",
-      "D:/evidence/legacy-duplicate.png",
-      "http://127.0.0.1:5173/form",
-      JSON.stringify(evidence("manual")),
-      new Date().toISOString(),
-    );
-    legacyDb.close();
-
-    const migratedStore = await StateStore.open(projectRoot);
-    expect(migratedStore.listEvidence(sessionId)).toEqual([
-      expect.objectContaining({
-        source: "agent",
-        screenshot_sha256: "0".repeat(64),
-        evidence_grade: "B",
-      }),
-    ]);
-    expect(database(migratedStore).prepare("SELECT has_unresolved_dynamic FROM projects WHERE id=?")
-      .get(projectId)).toEqual({ has_unresolved_dynamic: 0 });
-    migratedStore.close();
-  });
-
-  it("selects agent anchors across queues beyond the interactive 2_000-row cap", async () => {
-    const projectRoot = root();
-    const store = await StateStore.open(projectRoot);
-    const keyPaths = Array.from({ length: 2_101 }, (_, index) => `agent.key_${String(index).padStart(4, "0")}`);
-    // Occurrences without a high-confidence route hint: each key lands in the
-    // needs_agent queue (stage agent) instead of the deterministic one.
-    const seed = analysis();
-    const keys = keyPaths.map((keyPath, index) => ({
-      ...seed.catalog.keys[0]!,
-      id: `locale_${index}`,
-      keyPath,
-      relativeFile: "agent.json",
-      jsonPath: keyPath.split("."),
-    }));
-    const occurrences = keyPaths.map((keyPath, index) => ({
-      ...seed.source.occurrences[0]!,
-      id: `occ_${index}`,
-      keyPath,
-      routeHints: [],
-    }));
-    const bulkAnalysis: ProjectAnalysis = {
-      ...seed,
-      catalog: { ...seed.catalog, keys },
-      source: { ...seed.source, occurrences },
-      unusedKeys: keys,
-    };
-    const projectId = store.syncProject(projectRoot, {}, bulkAnalysis);
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
-    expect(store.status(sessionId).counts).toMatchObject({ needs_agent: 2_101 });
-
-    // Completeness proof in one pick: exclude every anchor except the
-    // key_path-order tail. A truncated candidate listing (the old 2_000-row
-    // cap) would never see the tail and return undefined.
-    const all = store.listAllTasks(sessionId, ["needs_agent"]);
-    expect(all).toHaveLength(2_101);
-    const tail = all[2_100]!;
-    const excluded = new Set(all.filter((task) => task.id !== tail.id).map((task) => task.id));
-    const picked = store.nextAgentTask(sessionId, [], 48, excluded);
-    expect(picked?.id).toBe(tail.id);
-    store.close();
-  });
-
   it("keeps status() output and evidence rows valid against the core protocol schemas", async () => {
     const projectRoot = root();
     const store = await StateStore.open(projectRoot);
     const projectId = store.syncProject(projectRoot, {}, analysis());
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
+    const sessionId = createAgentSession(store, projectId, "http://127.0.0.1:5173");
     const task = store.nextTask(sessionId, ["needs_agent"]);
     if (!task) throw new Error("missing fixture task");
     const evidenceId = store.addEvidence(task.id, evidence("agent"));
@@ -595,7 +337,7 @@ describe("StateStore transactions", () => {
     const projectRoot = root();
     const store = await StateStore.open(projectRoot);
     const projectId = store.syncProject(projectRoot, {}, analysis());
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
+    const sessionId = createAgentSession(store, projectId, "http://127.0.0.1:5173");
     const task = store.nextTask(sessionId, ["needs_agent"]);
     if (!task) throw new Error("missing fixture task");
 
@@ -619,7 +361,7 @@ describe("StateStore transactions", () => {
     const store = await StateStore.open(projectRoot);
     const projectId = store.syncProject(projectRoot, {}, analysis());
     database(store).exec("CREATE TRIGGER reject_task BEFORE INSERT ON tasks BEGIN SELECT RAISE(FAIL, 'reject task'); END;");
-    expect(() => store.createSession(projectId, "http://127.0.0.1:5173")).toThrow("reject task");
+    expect(() => createAgentSession(store, projectId, "http://127.0.0.1:5173")).toThrow("reject task");
     expect(store.latestSession()).toBeUndefined();
     store.close();
   });
@@ -628,7 +370,7 @@ describe("StateStore transactions", () => {
     const projectRoot = root();
     const store = await StateStore.open(projectRoot);
     const projectId = store.syncProject(projectRoot, {}, analysis());
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
+    const sessionId = createAgentSession(store, projectId, "http://127.0.0.1:5173");
     const task = store.nextTask(sessionId, ["needs_agent"]);
     if (!task) throw new Error("missing fixture task");
     database(store).exec("CREATE TRIGGER reject_capture BEFORE UPDATE OF status ON tasks WHEN NEW.status='captured' BEGIN SELECT RAISE(FAIL, 'reject capture'); END;");
@@ -642,7 +384,7 @@ describe("StateStore transactions", () => {
     const projectRoot = root();
     const store = await StateStore.open(projectRoot);
     const projectId = store.syncProject(projectRoot, {}, analysis());
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
+    const sessionId = createAgentSession(store, projectId, "http://127.0.0.1:5173");
     const task = store.nextTask(sessionId, ["needs_agent"]);
     if (!task) throw new Error("missing fixture task");
 
@@ -654,46 +396,11 @@ describe("StateStore transactions", () => {
     store.close();
   });
 
-  it("selects the newest evidence for the exact task and breaks timestamp ties by insertion order", async () => {
-    const projectRoot = root();
-    const store = await StateStore.open(projectRoot);
-    const projectId = store.syncProject(projectRoot, {}, analysis());
-    const firstSessionId = store.createSession(projectId, "http://127.0.0.1:5173");
-    const firstTask = store.nextTask(firstSessionId, ["needs_agent"]);
-    if (!firstTask) throw new Error("missing fixture task");
-    const capturedAt = "2026-07-21T00:00:00.000Z";
-    store.addEvidence(firstTask.id, { ...evidence(), screenshotPath: "D:/evidence/first.png", capturedAt });
-    store.addEvidence(firstTask.id, { ...evidence(), screenshotPath: "D:/evidence/second.png", capturedAt });
-    store.closeSession(firstSessionId);
-
-    const secondSessionId = store.createSession(projectId, "http://127.0.0.1:5173");
-    const secondTask = store.nextTask(secondSessionId, ["needs_agent"]);
-    if (!secondTask) throw new Error("missing second fixture task");
-    database(store).prepare(`
-      INSERT INTO evidence(id,session_id,task_id,key_path,source,screenshot_path,route,data_json,captured_at)
-      VALUES(?,?,?,?,?,?,?,?,?)
-    `).run(
-      "evidence_cross_task",
-      firstSessionId,
-      secondTask.id,
-      firstTask.keyPath,
-      "agent",
-      "D:/evidence/wrong-task.png",
-      "http://127.0.0.1:5173/form",
-      JSON.stringify(evidence("agent")),
-      "2026-07-22T00:00:00.000Z",
-    );
-
-    expect(store.localeCatalog(firstSessionId, join(projectRoot, "en-us"))[0]?.screenshotPath)
-      .toBe("D:/evidence/second.png");
-    store.close();
-  });
-
   it("clears a stale error when manual listening restarts", async () => {
     const projectRoot = root();
     const store = await StateStore.open(projectRoot);
     const projectId = store.syncProject(projectRoot, {}, analysis());
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
+    const sessionId = createAgentSession(store, projectId, "http://127.0.0.1:5173");
     const task = store.nextTask(sessionId, ["needs_agent"]);
     if (!task) throw new Error("missing fixture task");
 
@@ -708,146 +415,11 @@ describe("StateStore transactions", () => {
     store.close();
   });
 
-  it("pre-classifies no-source and non-visual-only keys as skipped when the session is created", async () => {
-    const projectRoot = root();
-    const store = await StateStore.open(projectRoot);
-    const projectId = store.syncProject(projectRoot, {}, analysisForFinalize());
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
-
-    expect(store.taskByKey(sessionId, "fixture.unused")).toMatchObject({ status: "skipped" });
-    expect(store.taskByKey(sessionId, "fixture.accessible")).toMatchObject({ status: "skipped" });
-    expect(store.taskByKey(sessionId, "fixture.nativeTitle")).toMatchObject({ status: "skipped" });
-    expect(store.taskByKey(sessionId, "fixture.visible")).toMatchObject({ status: "needs_agent" });
-    expect(store.status(sessionId)).toMatchObject({
-      counts: { total: 4, skipped: 3, needs_agent: 1, pending: 0 },
-      exportReady: true,
-    });
-    const skipReasons = store.events(sessionId)
-      .filter((event) => event.type === "task.skipped")
-      .map((event) => (event.data as { reason?: string })?.reason)
-      .sort();
-    expect(skipReasons).toEqual(["no_source_occurrence", "non_visual_source_only", "non_visual_source_only"]);
-    store.close();
-  });
-
-  it("annotates the locale catalog with deprecated and non-visual screenshot notes", async () => {
-    const projectRoot = root();
-    const store = await StateStore.open(projectRoot);
-    const projectId = store.syncProject(projectRoot, {}, analysisForFinalize());
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
-
-    const catalog = store.localeCatalog(sessionId, join(projectRoot, "en-us"));
-    const byKey = new Map(catalog.map((row) => [row.keyPath, row]));
-    expect(byKey.get("fixture.unused")?.deprecated).toBe(true);
-    expect(byKey.get("fixture.unused")?.nonVisual).toBe(false);
-    expect(byKey.get("fixture.accessible")?.deprecated).toBe(false);
-    expect(byKey.get("fixture.accessible")?.nonVisual).toBe(true);
-    expect(byKey.get("fixture.nativeTitle")?.nonVisual).toBe(true);
-    expect(byKey.get("fixture.visible")?.deprecated).toBe(false);
-    expect(byKey.get("fixture.visible")?.nonVisual).toBe(false);
-    store.close();
-  });
-
-  it("keeps no-source keys for manual confirmation when unresolved dynamic calls exist", async () => {
-    const projectRoot = root();
-    const store = await StateStore.open(projectRoot);
-    const input = analysisForKeys(["dynamic.possible", "static.known"]);
-    input.source.occurrences = input.source.occurrences.filter(
-      (occurrence) => occurrence.keyPath === "static.known",
-    );
-    input.source.diagnostics.push({
-      code: "dynamic_translation_key",
-      severity: "warning",
-      message: "dynamic",
-    });
-    const projectId = store.syncProject(projectRoot, {}, input);
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
-
-    expect(store.taskByKey(sessionId, "dynamic.possible")).toMatchObject({
-      status: "needs_manual",
-      stage: "manual",
-      lastError: expect.stringContaining("动态 i18n"),
-    });
-    expect(store.events(sessionId)).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        type: "task.needs_manual",
-        data: expect.objectContaining({ reason: "unresolved_dynamic_source" }),
-      }),
-    ]));
-    store.close();
-  });
-
-  it("finalizes unresolved keys without inventing screenshots for non-visual content", async () => {
-    const projectRoot = root();
-    const store = await StateStore.open(projectRoot);
-    const projectId = store.syncProject(projectRoot, {}, analysisForFinalize());
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
-
-    for (const keyPath of [
-      "fixture.unused",
-      "fixture.accessible",
-      "fixture.nativeTitle",
-      "fixture.visible",
-    ]) {
-      const task = store.taskByKey(sessionId, keyPath);
-      if (!task) throw new Error(`missing fixture task: ${keyPath}`);
-      store.markTask(task.id, "needs_agent");
-    }
-
-    expect(store.finalizeUnresolved(sessionId)).toEqual({
-      skippedNoSource: ["fixture.unused"],
-      skippedNonVisual: ["fixture.accessible", "fixture.nativeTitle"],
-      needsManual: ["fixture.visible"],
-      deadKeys: [{ keyPath: "fixture.unused", file: "fixture.json" }],
-    });
-    expect(store.status(sessionId)).toMatchObject({
-      counts: {
-        skipped: 3,
-        needs_manual: 1,
-        needs_agent: 0,
-      },
-      manualPercent: 25,
-      exportReady: true,
-    });
-    expect(store.taskByKey(sessionId, "fixture.unused")).toMatchObject({
-      status: "skipped",
-      skipReason: "no_source_occurrence",
-    });
-    expect(store.taskByKey(sessionId, "fixture.accessible")).toMatchObject({
-      status: "skipped",
-      skipReason: "non_visual_source_only",
-    });
-    expect(store.taskByKey(sessionId, "fixture.visible")).toMatchObject({
-      status: "needs_manual",
-      skipReason: null,
-    });
-    expect(store.events(sessionId).filter((event) =>
-      event.data && typeof event.data === "object" && "reason" in event.data
-    )).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        type: "task.skipped",
-        origin: "system",
-        data: expect.objectContaining({ reason: "no_source_occurrence" }),
-      }),
-      expect.objectContaining({
-        type: "task.skipped",
-        origin: "system",
-        data: expect.objectContaining({ reason: "non_visual_source_only" }),
-      }),
-      expect.objectContaining({
-        type: "task.needs_manual",
-        origin: "system",
-        data: expect.objectContaining({ reason: "assisted_manual_fallback" }),
-      }),
-    ]));
-    store.close();
-  });
-
   it("records the execution stage and evidence source on task events", async () => {
     const projectRoot = root();
     const store = await StateStore.open(projectRoot);
     const projectId = store.syncProject(projectRoot, {}, analysis());
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
+    const sessionId = createAgentSession(store, projectId, "http://127.0.0.1:5173");
     const task = store.nextTask(sessionId, ["needs_agent"]);
     if (!task) throw new Error("missing fixture task");
 
@@ -875,7 +447,7 @@ describe("StateStore transactions", () => {
     const projectRoot = root();
     const store = await StateStore.open(projectRoot);
     const projectId = store.syncProject(projectRoot, {}, analysis());
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
+    const sessionId = createAgentSession(store, projectId, "http://127.0.0.1:5173");
     const task = store.nextTask(sessionId, ["needs_agent"]);
     if (!task) throw new Error("missing fixture task");
 
@@ -890,93 +462,11 @@ describe("StateStore transactions", () => {
     store.close();
   });
 
-  it("deduplicates identical screenshot content and keeps distinct pixels as separate evidence", async () => {
-    const projectRoot = root();
-    const store = await StateStore.open(projectRoot);
-    const projectId = store.syncProject(projectRoot, {}, analysis());
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
-    const task = store.nextTask(sessionId, ["needs_agent"]);
-    if (!task) throw new Error("missing fixture task");
-
-    const firstId = store.addEvidence(task.id, evidence("agent"));
-    const dedupedId = store.addEvidence(task.id, { ...evidence("agent"), screenshotPath: "D:/evidence/form.save-latest.png" });
-    expect(dedupedId).toBe(firstId);
-    expect(store.status(sessionId)).toMatchObject({
-      screenshotCount: 1,
-      uniqueScreenshotCount: 1,
-      duplicateEvidenceCount: 0,
-      evidenceCount: 1,
-      capturedKeyCount: 1,
-      historicalEvidenceCount: 0,
-      duplicateHashCount: 0,
-      coveragePercent: 100,
-      manualPercent: 0,
-      exportReady: true,
-      automatic: {
-        phase: "complete",
-        processed: 1,
-        total: 1,
-        percent: 100,
-        captured: 1,
-        deferred: 0,
-        failed: 0,
-      },
-    });
-
-    store.addEvidence(task.id, { ...evidence("agent"), screenshotPath: "D:/evidence/form.save-other.png", screenshotSha256: "1".repeat(64) });
-    expect(store.status(sessionId)).toMatchObject({
-      screenshotCount: 2,
-      uniqueScreenshotCount: 1,
-      duplicateEvidenceCount: 0,
-      evidenceCount: 2,
-      capturedKeyCount: 1,
-      historicalEvidenceCount: 1,
-      duplicateHashCount: 0,
-    });
-
-    const repeatedFirstId = store.addEvidence(task.id, {
-      ...evidence("manual"),
-      screenshotPath: "D:/evidence/form.save-first-again.png",
-    });
-    expect(repeatedFirstId).toBe(firstId);
-    expect(store.status(sessionId)).toMatchObject({
-      evidenceCount: 2,
-      historicalEvidenceCount: 1,
-      duplicateHashCount: 0,
-    });
-    const retained = store.listEvidence(sessionId).find((item) => item.id === firstId);
-    expect(retained).toMatchObject({ source: "agent", evidence_grade: "B" });
-    store.close();
-  });
-
-  it("rejects evidence below the minimum grade for its automatic stage", async () => {
-    const projectRoot = root();
-    const store = await StateStore.open(projectRoot);
-    const projectId = store.syncProject(projectRoot, {}, analysisWithOccurrence("native_dom", 0.99));
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
-    const task = store.nextTask(sessionId, ["pending"]);
-    if (!task) throw new Error("missing deterministic fixture task");
-
-    expect(() => store.addEvidence(task.id, {
-      ...evidence("deterministic"),
-      evidenceGrade: "B",
-      evidenceProof: "compiler-component-scope",
-    })).toThrow("requires grade A");
-
-    store.markTask(task.id, "needs_agent");
-    expect(() => store.addEvidence(task.id, {
-      ...evidence("agent"),
-      evidenceGrade: "C",
-      evidenceProof: "text-heuristic",
-    })).toThrow("requires grade B");
-    store.close();
-  });
-
   it("pages tasks by a stable key cursor and applies status filters", async () => {
     const projectRoot = root();
     const store = await StateStore.open(projectRoot);
     const projectId = store.syncProject(projectRoot, {}, analysisForKeys(["z.last", "a.first", "m.middle"]));
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
+    const sessionId = createAgentSession(store, projectId, "http://127.0.0.1:5173");
     store.markTask(store.taskByKey(sessionId, "z.last")!.id, "needs_manual");
 
     const first = store.taskPage(sessionId, undefined, undefined, 2);
@@ -996,81 +486,11 @@ describe("StateStore transactions", () => {
     store.close();
   });
 
-  it("enumerates more than two thousand tasks without truncation", async () => {
-    const projectRoot = root();
-    const store = await StateStore.open(projectRoot);
-    const keyPaths = Array.from({ length: 2_101 }, (_, index) => `bulk.key_${String(index).padStart(4, "0")}`);
-    const projectId = store.syncProject(projectRoot, {}, analysisForKeys(keyPaths));
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
-    const collected: string[] = [];
-    let afterKey: string | undefined;
-
-    for (;;) {
-      const page = store.taskPage(sessionId, undefined, afterKey, 137);
-      collected.push(...page.items.map((task) => task.keyPath));
-      if (!page.hasMore) break;
-      afterKey = page.nextAfterKey ?? undefined;
-    }
-
-    expect(collected).toEqual(keyPaths);
-    expect(new Set(collected).size).toBe(2_101);
-    expect(store.status(sessionId).counts).toMatchObject({
-      needs_agent: 0,
-      skipped: 2_101,
-      total: 2_101,
-    });
-    // No-source keys are pre-classified at session creation, so finalize
-    // finds nothing left to classify.
-    expect(store.finalizeUnresolved(sessionId).skippedNoSource).toHaveLength(0);
-    expect(store.finalizeUnresolved(sessionId).deadKeys).toHaveLength(0);
-    store.close();
-  });
-
-  it("lists every unresolved task beyond the interactive 500-row cap (route grouping and sweep pools)", async () => {
-    const projectRoot = root();
-    const store = await StateStore.open(projectRoot);
-    const keyPaths = Array.from({ length: 601 }, (_, index) => `bulk.key_${String(index).padStart(4, "0")}`);
-    // Every key carries a high-confidence router hint so the session
-    // pre-classifies it into the deterministic queue instead of skipping it.
-    const seed = analysis();
-    const keys = keyPaths.map((keyPath, index) => ({
-      ...seed.catalog.keys[0]!,
-      id: `locale_${index}`,
-      keyPath,
-      relativeFile: "bulk.json",
-      jsonPath: keyPath.split("."),
-    }));
-    const occurrences = keyPaths.map((keyPath, index) => ({
-      ...seed.source.occurrences[0]!,
-      id: `occ_${index}`,
-      keyPath,
-      routeHints: [{ path: `/route-${index}`, source: "router_config" as const, confidence: 0.99 }],
-    }));
-    const bulkAnalysis: ProjectAnalysis = {
-      ...seed,
-      catalog: { ...seed.catalog, keys },
-      source: { ...seed.source, occurrences },
-      unusedKeys: keys,
-    };
-    const projectId = store.syncProject(projectRoot, {}, bulkAnalysis);
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
-
-    const all = store.listAllTasks(sessionId, ["pending"]);
-    expect(all).toHaveLength(601);
-    expect(all.every((task) => task.routeHints.length > 0)).toBe(true);
-
-    const summaries = store.listTaskSummaries(sessionId, ["pending"]);
-    expect(summaries).toHaveLength(601);
-    expect(summaries.every((task) => typeof task.chinese === "string" && task.chinese.length > 0)).toBe(true);
-    expect(store.listTaskSummaries(sessionId, ["captured"])).toHaveLength(0);
-    store.close();
-  });
-
   it("pages events and maps only safe legacy namespaces to an origin", async () => {
     const projectRoot = root();
     const store = await StateStore.open(projectRoot);
     const projectId = store.syncProject(projectRoot, {}, analysis());
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
+    const sessionId = createAgentSession(store, projectId, "http://127.0.0.1:5173");
     const insert = database(store).prepare("INSERT INTO events(session_id,type,data_json,created_at) VALUES(?,?,?,?)");
     const now = new Date().toISOString();
     insert.run(sessionId, "agent.legacy", "{}", now);
@@ -1098,7 +518,7 @@ describe("StateStore transactions", () => {
   });
 });
 
-  it("scores interaction potential from action and imperative-service hints", () => {
+  it("scores interaction potential from bounded action hints", () => {
     const base: StoredTask = {
       id: "task",
       sessionId: "session",
@@ -1107,151 +527,18 @@ describe("StateStore transactions", () => {
       stage: "agent",
       chinese: "Body",
       relativeFile: "dialog.json",
-      occurrences: [],
       routeHints: [],
       actionHints: [],
       attempts: 0,
     };
     expect(agentActionScore(base)).toBe(0);
     expect(agentActionScore({ ...base, actionHints: [{ kind: "click" }, { kind: "click" }] })).toBe(4_000);
-    expect(agentActionScore({
-      ...base,
-      occurrences: [
-        { kind: "imperative_service" },
-        { kind: "text_range" },
-        { kind: "imperative_service" },
-      ],
-    })).toBe(1_600);
-  });
-
-  it("excludes zero-occurrence keys from the Agent anchor queue", async () => {
-    const projectRoot = root();
-    const store = await StateStore.open(projectRoot);
-    const projectId = store.syncProject(projectRoot, {}, analysisForAgentQueue());
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
-    for (const keyPath of [
-      "static.title",
-      "static.chart",
-      "users.form.submit",
-      "users.table.delete",
-      "orders.form.save",
-    ]) {
-      const task = store.taskByKey(sessionId, keyPath);
-      if (!task) throw new Error(`missing fixture task: ${keyPath}`);
-      store.markTask(task.id, "needs_agent");
-    }
-
-    const selected: string[] = [];
-    for (let i = 0; i < 3; i++) {
-      const task = store.nextAgentTask(sessionId);
-      if (!task) break;
-      selected.push(task.keyPath);
-      store.markTask(task.id, "captured");
-    }
-    expect(selected).toHaveLength(3);
-    expect(selected).not.toContain("static.title");
-    expect(selected).not.toContain("static.chart");
-    expect(selected.sort()).toEqual(["orders.form.save", "users.form.submit", "users.table.delete"]);
-    store.close();
-  });
-
-  it("prefers static-literal anchors over dynamic-only interpolation keys", async () => {
-    const projectRoot = root();
-    const store = await StateStore.open(projectRoot);
-    const seed = analysisForKeys([
-      "users.form.submit",
-      "dashboard.chart.axis.month",
-      "orders.rows.1.amount",
-    ]);
-    const projectId = store.syncProject(projectRoot, {}, {
-      ...seed,
-      source: {
-        ...seed.source,
-        occurrences: [
-          {
-            id: "occ_users_submit",
-            keyPath: "users.form.submit",
-            kind: "imperative_service",
-            location: { file: "src/views/UsersView.vue", line: 1, column: 0 },
-            expression: "t('users.form.submit')",
-            teleported: true,
-            dynamic: false,
-            confidence: 0.99,
-            routeHints: [{ path: "/users", source: "router_config", confidence: 0.99 }],
-            actionHints: [],
-          },
-          {
-            id: "occ_dashboard_axis",
-            keyPath: "dashboard.chart.axis.month",
-            kind: "text_range",
-            location: { file: "src/views/DashboardView.vue", line: 1, column: 0 },
-            expression: "t(`dashboard.${section}.${name}`)",
-            teleported: false,
-            dynamic: true,
-            confidence: 0.82,
-            routeHints: [{ path: "/dashboard", source: "router_config", confidence: 0.99 }],
-            actionHints: [],
-          },
-          {
-            id: "occ_orders_row",
-            keyPath: "orders.rows.1.amount",
-            kind: "text_range",
-            location: { file: "src/views/OrdersView.vue", line: 1, column: 0 },
-            expression: "t(`orders.rows.${index}.amount`)",
-            teleported: false,
-            dynamic: true,
-            confidence: 0.82,
-            routeHints: [{ path: "/orders", source: "router_config", confidence: 0.99 }],
-            actionHints: [],
-          },
-        ],
-      },
-    });
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
-    for (const keyPath of ["users.form.submit", "dashboard.chart.axis.month", "orders.rows.1.amount"]) {
-      const task = store.taskByKey(sessionId, keyPath);
-      if (!task) throw new Error(`missing fixture task: ${keyPath}`);
-      store.markTask(task.id, "needs_agent");
-    }
-
-    const first = store.nextAgentTask(sessionId);
-    expect(first?.keyPath).toBe("users.form.submit");
-    store.markTask(first!.id, "captured");
-
-    const second = store.nextAgentTask(sessionId);
-    expect(["dashboard.chart.axis.month", "orders.rows.1.amount"]).toContain(second?.keyPath);
-    store.close();
-  });
-
-  it("skips saturated routes when selecting the next Agent anchor", async () => {
-    const projectRoot = root();
-    const store = await StateStore.open(projectRoot);
-    const projectId = store.syncProject(projectRoot, {}, analysisForAgentQueue());
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
-    for (const keyPath of [
-      "static.title",
-      "static.chart",
-      "users.form.submit",
-      "users.table.delete",
-      "orders.form.save",
-    ]) {
-      const task = store.taskByKey(sessionId, keyPath);
-      if (!task) throw new Error(`missing fixture task: ${keyPath}`);
-      store.markTask(task.id, "needs_agent");
-    }
-
-    store.recordRouteCapture(sessionId, "/users", 0);
-    store.recordRouteCapture(sessionId, "/users", 0);
-    expect(store.saturatedRoutes(sessionId)).toContain("/users");
-
-    const task = store.nextAgentTask(sessionId, store.saturatedRoutes(sessionId));
-    expect(task?.keyPath).toBe("orders.form.save");
-    store.close();
+    expect(agentActionScore({ ...base, actionHints: Array(10).fill({ kind: "click" }) })).toBe(10_000);
   });
 
   it("tracks consecutive low-yield capture rounds per route", async () => {
     const store = await StateStore.open(root());
-    const sessionId = store.createSession(store.syncProject(root(), {}, analysis()), "http://127.0.0.1:5173");
+    const sessionId = createAgentSession(store, store.syncProject(root(), {}, analysis()), "http://127.0.0.1:5173");
     store.recordRouteCapture(sessionId, "/dashboard", 5);
     expect(store.saturatedRoutes(sessionId)).toEqual([]);
     store.recordRouteCapture(sessionId, "/dashboard", 0);
@@ -1263,64 +550,134 @@ describe("StateStore transactions", () => {
     store.close();
   });
 
-describe("StateStore Agent anchor hardening (R4)", () => {
-  it("returns no anchor when every candidate route is saturated", async () => {
-    const store = await StateStore.open(root());
-    const projectId = store.syncProject(root(), {}, analysisForAgentQueue());
+describe("StateStore Key-centric migration", () => {
+  it("starts every catalog Key pending without occurrence-based skipping", async () => {
+    const projectRoot = root();
+    const store = await StateStore.open(projectRoot);
+    const projectId = store.syncProject(projectRoot, {}, analysisForKeys(["unused.title", "dynamic.label", "aria.label"]));
     const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
-    for (const keyPath of ["users.form.submit", "users.table.delete", "orders.form.save"]) {
-      const task = store.taskByKey(sessionId, keyPath);
-      if (!task) throw new Error(`missing fixture task: ${keyPath}`);
-      store.markTask(task.id, "needs_agent");
-    }
-    store.recordRouteCapture(sessionId, "/users", 0);
-    store.recordRouteCapture(sessionId, "/users", 0);
-    store.recordRouteCapture(sessionId, "/orders", 0);
-    store.recordRouteCapture(sessionId, "/orders", 0);
-    expect(store.saturatedRoutes(sessionId).sort()).toEqual(["/orders", "/users"]);
-
-    expect(store.nextAgentTask(sessionId)).toBeUndefined();
+    expect(store.listAllTasks(sessionId)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ keyPath: "unused.title", status: "pending", stage: "deterministic", routeHints: [], actionHints: [] }),
+      expect.objectContaining({ keyPath: "dynamic.label", status: "pending", stage: "deterministic" }),
+      expect.objectContaining({ keyPath: "aria.label", status: "pending", stage: "deterministic" }),
+    ]));
+    expect(store.status(sessionId)).toMatchObject({ counts: { total: 3, pending: 3, skipped: 0 }, exportReady: false });
+    expect(() => store.finalizeUnresolved(sessionId)).toThrow("仍在运行");
+    expect(store.events(sessionId).some((event) => event.type === "task.skipped")).toBe(false);
     store.close();
   });
 
-  it("budgets Agent anchors per route and relaxes only when every route is over budget", async () => {
+  it("finalizes all unresolved Keys to manual without inventing dead/non-visual classifications", async () => {
     const store = await StateStore.open(root());
-    const sessionId = store.createSession(store.syncProject(root(), {}, analysisForAgentQueue()), "http://127.0.0.1:5173");
-    for (const keyPath of ["users.form.submit", "users.table.delete", "orders.form.save"]) {
-      const task = store.taskByKey(sessionId, keyPath);
-      if (!task) throw new Error(`missing fixture task: ${keyPath}`);
-      store.markTask(task.id, "needs_agent");
-    }
-
-    // /users exhausts its 5-plan session budget; anchors move to /orders.
-    for (let i = 0; i < 5; i += 1) store.recordRoutePlan(sessionId, "/users");
-    expect(store.routePlanCounts(sessionId).get("/users")).toBe(5);
-    const next = store.nextAgentTask(sessionId);
-    expect(next?.keyPath).toBe("orders.form.save");
-
-    // Every unsaturated route is now over budget: the budget relaxes and a
-    // healthy (non-saturated) route provides the anchor again.
-    for (let i = 0; i < 5; i += 1) store.recordRoutePlan(sessionId, "/orders");
-    const relaxed = store.nextAgentTask(sessionId);
-    expect(relaxed).toBeDefined();
-    expect(preferredAgentRoute(relaxed!)).toBe("/users");
-    store.close();
-  });
-
-  it("submitPlan counts the route anchor budget", async () => {
-    const store = await StateStore.open(root());
-    const projectId = store.syncProject(root(), {}, analysisForAgentQueue());
-    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
-    const task = store.taskByKey(sessionId, "users.form.submit");
-    if (!task) throw new Error("missing fixture task");
-    store.markTask(task.id, "needs_agent");
-    store.submitPlan(task.id, {
-      version: 1,
-      targetKey: "users.form.submit",
-      route: "/users",
-      steps: [{ type: "wait", milliseconds: 50 }],
+    const sessionId = createAgentSession(store, store.syncProject(root(), {}, analysisForKeys(["aria.label", "unused.title"])), "http://127.0.0.1:5173");
+    expect(store.finalizeUnresolved(sessionId)).toEqual({
+      skippedNoSource: [], skippedNonVisual: [], deadKeys: [], needsManual: ["aria.label", "unused.title"],
     });
+    expect(store.finalizeUnresolved(sessionId).needsManual).toEqual([]);
+    expect(store.status(sessionId)).toMatchObject({ counts: { needs_manual: 2, skipped: 0 }, manualPercent: 100, exportReady: true });
+    expect(store.localeCatalog(sessionId, root()).every((key) => key.manualReason === "no_visible_key_marker" && key.deprecated === undefined && key.nonVisual === undefined)).toBe(true);
+    expect(store.events(sessionId).filter((event) => event.type === "task.needs_manual")).toHaveLength(2);
+    store.close();
+  });
+
+  it("keeps the first successful screenshot per Key even when later captures have different pixels", async () => {
+    const store = await StateStore.open(root());
+    const sessionId = createAgentSession(store, store.syncProject(root(), {}, analysis()), "http://127.0.0.1:5173");
+    const task = store.taskByKey(sessionId, "form.save")!;
+    const first = evidence("agent");
+    const id = store.addEvidence(task.id, first);
+    expect(store.addEvidence(task.id, { ...evidence("manual"), screenshotPath: "D:/later.png", screenshotSha256: "1".repeat(64) })).toBe(id);
+    expect(store.listEvidence(sessionId)).toEqual([expect.objectContaining({ id, screenshot_path: first.screenshotPath, source: "agent" })]);
+    expect(store.localeCatalog(sessionId, root())[0]).toMatchObject({ screenshotPath: first.screenshotPath, screenshotSha256: first.screenshotSha256 });
+    expect(store.status(sessionId)).toMatchObject({ evidenceCount: 1, capturedKeyCount: 1, historicalEvidenceCount: 0, duplicateHashCount: 0 });
+    store.closeSession(sessionId);
+    expect(() => store.addEvidence(task.id, evidence())).toThrow("会话已结束");
+    store.close();
+  });
+
+  it("migrates the old hash index, duplicate Keys and missing columns atomically and idempotently", async () => {
+    const projectRoot = root();
+    const store = await StateStore.open(projectRoot);
+    const sessionId = createAgentSession(store, store.syncProject(projectRoot, {}, analysis()), "http://127.0.0.1:5173");
+    const task = store.taskByKey(sessionId, "form.save")!;
+    const first = { ...evidence("agent"), capturedAt: "2026-01-01T00:00:00.000Z" };
+    const firstId = store.addEvidence(task.id, first);
+    const db = database(store);
+    db.exec(`
+      DROP INDEX idx_evidence_session_key_unique;
+      ALTER TABLE tasks DROP COLUMN skip_reason;
+      ALTER TABLE agent_route_stats DROP COLUMN plans;
+      ALTER TABLE evidence DROP COLUMN screenshot_sha256;
+    `);
+    db.prepare(`INSERT INTO evidence(id,session_id,task_id,key_path,source,screenshot_path,route,data_json,captured_at) VALUES(?,?,?,?,?,?,?,?,?)`)
+      .run("later", sessionId, task.id, task.keyPath, "manual", "D:/later.png", first.route, JSON.stringify({ ...first, screenshotSha256: "1".repeat(64) }), first.capturedAt);
+    // Recreate the pre-v0.9 hash identity after introducing the old column.
+    db.exec(`ALTER TABLE evidence ADD COLUMN screenshot_sha256 TEXT;
+      CREATE UNIQUE INDEX idx_evidence_task_sha ON evidence(session_id,task_id,screenshot_sha256) WHERE screenshot_sha256 IS NOT NULL;`);
+    store.close();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const reopened = await StateStore.open(projectRoot);
+      expect(reopened.listEvidence(sessionId)).toEqual([expect.objectContaining({ id: firstId, screenshot_sha256: first.screenshotSha256 })]);
+      expect(reopened.task(task.id)?.skipReason).toBeNull();
+      reopened.recordRoutePlan(sessionId, "/form");
+      const columns = database(reopened).prepare("PRAGMA index_info('idx_evidence_session_key_unique')").all() as Array<{ name: string }>;
+      expect(columns.map((column) => column.name)).toEqual(["session_id", "key_path"]);
+      reopened.close();
+    }
+  });
+
+  it("repairs evidence databases predating the screenshot hash column", async () => {
+    const projectRoot = root();
+    const store = await StateStore.open(projectRoot);
+    const sessionId = createAgentSession(store, store.syncProject(projectRoot, {}, analysis()), "http://127.0.0.1:5173");
+    const task = store.taskByKey(sessionId, "form.save")!;
+    store.addEvidence(task.id, evidence());
+    database(store).exec("ALTER TABLE evidence DROP COLUMN screenshot_sha256");
+    store.close();
+    const reopened = await StateStore.open(projectRoot);
+    expect(reopened.listEvidence(sessionId)[0]?.screenshot_sha256).toBe("0".repeat(64));
+    reopened.close();
+  });
+
+  it("enumerates, batches, and selects Keys beyond the interactive 2,000-row limit without occurrences", async () => {
+    const store = await StateStore.open(root());
+    const keys = Array.from({ length: 2_101 }, (_, index) => `bulk.section${index % 4}.key_${String(index).padStart(4, "0")}`);
+    const sessionId = createAgentSession(store, store.syncProject(root(), {}, analysisForKeys(keys)), "http://127.0.0.1:5173");
+    const all = store.listAllTasks(sessionId, ["needs_agent"]);
+    expect(all).toHaveLength(keys.length);
+    expect(store.listTaskSummaries(sessionId, ["needs_agent"])).toHaveLength(keys.length);
+    const tail = all.at(-1)!;
+    const excluded = new Set(all.slice(0, -1).map((task) => task.id));
+    expect(store.nextAgentTask(sessionId, [], 5, excluded)?.id).toBe(tail.id);
+    const batch = store.agentRouteBatch(sessionId, tail);
+    expect(batch).toMatchObject({ total: keys.length, returned: 12, truncated: true, sourceFiles: [], countsByKind: {}, countsByService: {} });
+    expect(batch.tasks[0]).toMatchObject({ id: tail.id, kinds: [], services: [], locations: [] });
+    expect(batch.sections).toHaveLength(4);
+    store.close();
+  });
+
+  it("counts explicit plan routes and preserves saturation/budget rules without static route discovery", async () => {
+    const store = await StateStore.open(root());
+    const sessionId = createAgentSession(store, store.syncProject(root(), {}, analysisForKeys(["users.one", "users.two", "orders.one", "unknown.one"])), "http://127.0.0.1:5173");
+    for (const key of ["users.one", "users.two", "orders.one"]) {
+      const task = store.taskByKey(sessionId, key)!;
+      store.savePlan(task.id, { route: key.startsWith("users") ? "/users" : "/orders" });
+    }
+    const user = store.taskByKey(sessionId, "users.one")!;
+    store.submitPlan(user.id, { route: "/users" });
     expect(store.routePlanCounts(sessionId).get("/users")).toBe(1);
+    store.markTask(user.id, "needs_agent");
+    for (let i = 1; i < 5; i += 1) store.recordRoutePlan(sessionId, "/users");
+    expect(store.nextAgentTask(sessionId)?.keyPath).toBe("orders.one");
+    for (let i = 0; i < 5; i += 1) store.recordRoutePlan(sessionId, "/orders");
+    expect(preferredAgentRoute(store.nextAgentTask(sessionId)!)).toBe("/users");
+    for (const route of ["/users", "/orders"]) {
+      store.recordRouteCapture(sessionId, route, 0);
+      store.recordRouteCapture(sessionId, route, 0);
+    }
+    expect(store.nextAgentTask(sessionId)?.keyPath).toBe("unknown.one");
+    store.markTask(store.taskByKey(sessionId, "unknown.one")!.id, "captured");
+    expect(store.nextAgentTask(sessionId)).toBeUndefined();
     store.close();
   });
 });

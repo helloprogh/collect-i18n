@@ -1,11 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { BrowserContext, Locator, Page, Route } from "playwright-core";
 import { parseTriggerPlan, mockRuleSchema, type MockRule, type ParsedTriggerPlan, type PlanLocator, type TriggerPlan } from "./plan.js";
-import { pickExactTextMatch } from "./textMatch.js";
-
-export type RuntimeEvidenceGrade = "A" | "B" | "C";
 
 export interface BrowserCollectorOptions {
   baseUrl: string;
@@ -53,17 +50,13 @@ export interface BrowserCollectorOptions {
   /** Extra dialog selectors (browser.controls.dialogSelector) appended to the
    * built-in ambiguity-resolution dialog list. */
   extraDialogSelectors?: string[];
-  /** Extra toast/notification host selectors (browser.controls.toastHostSelector)
-   * appended to the built-in exact-text fallback hosts. */
+  /** @deprecated Ignored. Key-only capture never discovers evidence by toast text/hosts. */
   extraToastHostSelectors?: string[];
 }
 
 export interface RuntimeTargetSnapshot {
   key: string;
-  occurrenceId?: string;
   binding?: string;
-  evidenceGrade?: RuntimeEvidenceGrade;
-  evidenceProof?: string;
   text: string;
   route: string;
   rect: { x: number; y: number; width: number; height: number };
@@ -75,11 +68,6 @@ export interface CollectedEvidence extends RuntimeTargetSnapshot {
   capturedAt: string;
   source: "deterministic" | "agent" | "manual";
   plan?: ParsedTriggerPlan;
-  causalProbe?: {
-    verified: true;
-    originalGrade: "B";
-    originalProof?: string;
-  };
 }
 
 /**
@@ -165,10 +153,7 @@ export interface RuntimeInspection {
   pendingDescriptors: number;
   snapshots: Array<{
     key?: string;
-    occurrenceId?: string;
     kind?: string;
-    evidenceGrade?: RuntimeEvidenceGrade;
-    evidenceProof?: string;
     connected?: boolean;
     visible?: boolean;
     anchorType?: string;
@@ -192,31 +177,32 @@ export function captureMarkerSpec(
   };
 }
 
+interface RuntimeMarkerTarget {
+  key: string;
+  kind: "marker";
+  text: string;
+  visible: boolean;
+  rect?: RuntimeTargetSnapshot["rect"];
+}
+
 type RuntimeWindow = Window & {
   __COLLECT_I18N__?: {
-    targets?: (key?: string) => RuntimeTargetSnapshot[];
-    getVisibleOccurrences?: (key?: string) => RuntimeTargetSnapshot[];
+    targets?: (key?: string) => RuntimeMarkerTarget[];
     getSnapshot?: () => Array<{
       key?: string;
-      occurrenceId?: string;
       kind?: string;
-      evidenceGrade?: RuntimeEvidenceGrade;
-      evidenceProof?: string;
       text?: string;
       visible?: boolean;
       rect?: { x: number; y: number; width: number; height: number };
     }>;
-    focus?: (target: string | { key?: string; occurrenceId?: string }) => {
+    focus?: (target: string) => {
       key?: string;
-      occurrenceId?: string;
       kind?: string;
-      evidenceGrade?: RuntimeEvidenceGrade;
-      evidenceProof?: string;
       text?: string;
       visible?: boolean;
       rect?: { x: number; y: number; width: number; height: number };
     } | undefined;
-    waitForKey?: (key: string, timeoutMs?: number) => Promise<RuntimeTargetSnapshot>;
+    waitForKey?: (key: string, timeoutMs?: number) => Promise<RuntimeMarkerTarget>;
     setTarget?: (target: { key: string } | null) => void;
     rescan?: (root?: ParentNode) => void;
     waitForTarget?: (
@@ -224,39 +210,21 @@ type RuntimeWindow = Window & {
       options?: { timeoutMs?: number; requireVisible?: boolean },
     ) => Promise<{
       key?: string;
-      occurrenceId?: string;
       kind?: string;
-      evidenceGrade?: RuntimeEvidenceGrade;
-      evidenceProof?: string;
       text?: string;
       visible?: boolean;
       rect?: { x: number; y: number; width: number; height: number };
     }>;
   };
-  __I18N_COLLECTOR__?: RuntimeWindow["__COLLECT_I18N__"];
 };
 
-const CAUSAL_PROBE_STORAGE_KEY = "__collect_i18n_causal_probe_v1";
-const SAFE_CAUSAL_PROBE_STEPS = new Set([
-  "goto",
-  "hover",
-  "wait",
-  "waitForKey",
-  "waitForText",
-  "reload",
-]);
-
-export function isCausalProbeSafe(plan?: ParsedTriggerPlan): boolean {
-  return !plan || plan.steps.every((step) => SAFE_CAUSAL_PROBE_STEPS.has(step.type));
-}
-
 /**
- * Runtime-invisible provenance markers (U+2060-U+2063) appended after
+ * Runtime-invisible provenance markers (U+2060-U+2064) appended after
  * translated text pollute accessible names and exact text matches.
  */
-const RUNTIME_MARKER_CHAR_RANGE = "\u2060-\u2063";
+const RUNTIME_MARKER_CHAR_RANGE = "\u2060-\u2064";
 const RUNTIME_MARKER_PATTERN = /\u2063[\u2060-\u2062]+\u2063/gu;
-const RUNTIME_MARKER_CHARS = /[\u2060-\u2063]/gu;
+const RUNTIME_MARKER_CHARS = /[\u2060-\u2064]/gu;
 
 export function stripInlineMarkers(value: string): string {
   return value.replace(RUNTIME_MARKER_PATTERN, "").replace(RUNTIME_MARKER_CHARS, "");
@@ -477,7 +445,7 @@ export type CollectorErrorCode =
   | "loading_overlay_race"
   | "capture_timeout"
   | "plan_deadline"
-  | "deterministic_b_rejected"
+  | "target_changed"
   | "login_timeout";
 
 /**
@@ -659,7 +627,6 @@ export class BrowserCollector {
   /** Resolved interaction-layer selectors: built-ins plus browser.controls extras. */
   private readonly dropdownOptionSelectors: string;
   private readonly dialogSelectors: string;
-  private readonly toastHostSelectors: string;
 
   constructor(private readonly options: BrowserCollectorOptions) {
     this.loadingSelectorList = mergedLoadingSelectors(options.extraLoadingSelectors);
@@ -668,7 +635,6 @@ export class BrowserCollector {
     this.loadingClearWaitMs = options.loadingClearWaitMs ?? 5_000;
     this.dropdownOptionSelectors = mergedDropdownOptionSelectors(options.extraDropdownOptionSelectors).join(", ");
     this.dialogSelectors = mergedDialogSelectors(options.extraDialogSelectors).join(", ");
-    this.toastHostSelectors = mergedToastHostSelectors(options.extraToastHostSelectors).join(",");
   }
 
   private async createFreshPage(restoredPages: Page[] = []): Promise<Page> {
@@ -963,145 +929,6 @@ export class BrowserCollector {
     }
   }
 
-  private async replaySafeProbePlan(
-    plan: ParsedTriggerPlan | undefined,
-    fallbackRoute: string,
-    page: Page,
-  ): Promise<void> {
-    if (plan?.route) await this.open(plan.route, page);
-    else await this.open(fallbackRoute, page);
-    for (const step of plan?.steps ?? []) {
-      switch (step.type) {
-        case "goto": await this.open(step.path, page); break;
-        case "hover": await this.buildLocator(page, step.locator).hover({ timeout: step.timeoutMs }); break;
-        case "wait": await page.waitForTimeout(step.milliseconds); break;
-        case "waitForKey": await this.waitForKey(step.key, step.timeoutMs, "C", page); break;
-        case "waitForText": await page.getByText(stripInlineMarkers(step.text)).first().waitFor({ state: "visible", timeout: step.timeoutMs }); break;
-        case "reload": await this.open(page.url(), page); break;
-        default: throw new Error(`Unsafe causal probe step: ${step.type}`);
-      }
-      this.assertSameOrigin(page);
-    }
-  }
-
-  private async verifyCausalBinding(
-    target: RuntimeTargetSnapshot,
-    plan?: ParsedTriggerPlan,
-  ): Promise<boolean> {
-    if (
-      target.evidenceGrade !== "B" ||
-      !target.occurrenceId ||
-      !isCausalProbeSafe(plan) ||
-      !this.context
-    ) {
-      return false;
-    }
-
-    const originalPage = this.activePage;
-    const probePage = await this.context.newPage();
-    await probePage.route("**/*", (route) => this.routeRequest(route));
-    const token = `__COLLECT_CANARY_${Date.now()}_${Math.random().toString(36).slice(2)}__`;
-    const origin = new URL(this.options.baseUrl).origin;
-    await probePage.addInitScript(
-      ({ expectedOrigin, storageKey, value }) => {
-        if (location.origin === expectedOrigin) {
-          sessionStorage.setItem(storageKey, JSON.stringify(value));
-        }
-      },
-      {
-        expectedOrigin: origin,
-        storageKey: CAUSAL_PROBE_STORAGE_KEY,
-        value: { occurrenceId: target.occurrenceId, token },
-      },
-    );
-
-    // The probe runs on an explicit page instead of swapping this.page: a
-    // concurrently scheduled operation (plan deadline timer, ensureHealthy)
-    // must never land on the throwaway probe page.
-    const savedRules = [...this.rules.values()];
-    try {
-      this.setMockRules(plan?.mocks ?? []);
-      await this.replaySafeProbePlan(plan, target.route, probePage);
-      const probed = await this.waitForKey(target.key, 15_000, "B", probePage);
-      return probed.occurrenceId === target.occurrenceId && probed.text === token;
-    } catch {
-      return false;
-    } finally {
-      // Restore the caller's mock rules: the probe would otherwise leave the
-      // plan's (or an empty) rule set behind and silently rewrite the mock
-      // semantics of later requests.
-      this.setMockRules(savedRules);
-      await probePage.close().catch(() => undefined);
-      await originalPage.bringToFront().catch(() => undefined);
-    }
-  }
-
-  /**
-   * Isolated causal canary for many B-grade targets on the same route at
-   * once: a single probe page navigation carries one token per occurrence, so
-   * the per-key newPage+replay cost collapses into one replay. Per-key
-   * semantics are unchanged from verifyCausalBinding: a key is verified only
-   * when its probed occurrence id matches the original target and its
-   * rendered text equals its token.
-   */
-  private async verifyCausalBindings(targets: RuntimeTargetSnapshot[]): Promise<Map<string, boolean>> {
-    const verified = new Map<string, boolean>();
-    for (const target of targets) verified.set(target.key, false);
-    const probeable = targets.filter((target) =>
-      target.evidenceGrade === "B" &&
-      Boolean(target.occurrenceId) &&
-      isCausalProbeSafe(undefined) &&
-      Boolean(this.context),
-    );
-    if (probeable.length === 0 || !this.context) return verified;
-
-    const originalPage = this.activePage;
-    const probePage = await this.context.newPage();
-    await probePage.route("**/*", (route) => this.routeRequest(route));
-    const tokens = new Map<string, string>();
-    for (const target of probeable) {
-      const occurrenceId = target.occurrenceId!;
-      if (!tokens.has(occurrenceId)) {
-        tokens.set(occurrenceId, "__COLLECT_CANARY_" + Date.now() + "_" + Math.random().toString(36).slice(2) + "__");
-      }
-    }
-    const origin = new URL(this.options.baseUrl).origin;
-    await probePage.addInitScript(
-      ({ expectedOrigin, storageKey, entries }) => {
-        if (location.origin === expectedOrigin) {
-          sessionStorage.setItem(storageKey, JSON.stringify({ tokens: Object.fromEntries(entries) }));
-        }
-      },
-      {
-        expectedOrigin: origin,
-        storageKey: CAUSAL_PROBE_STORAGE_KEY,
-        entries: [...tokens.entries()],
-      },
-    );
-
-    const savedRules = [...this.rules.values()];
-    try {
-      this.setMockRules([]);
-      await this.replaySafeProbePlan(undefined, probeable[0]!.route, probePage);
-      const probed = await this.captureVisibleTargets(probeable.map((target) => target.key), "B", probePage);
-      for (const probe of probed) {
-        const target = probeable.find((candidate) => candidate.key === probe.key);
-        if (!target) continue;
-        const token = target.occurrenceId ? tokens.get(target.occurrenceId) : undefined;
-        if (token && probe.occurrenceId === target.occurrenceId && probe.text === token) {
-          verified.set(probe.key, true);
-        }
-      }
-      return verified;
-    } catch {
-      return verified;
-    } finally {
-      this.setMockRules(savedRules);
-      await probePage.close().catch(() => undefined);
-      await originalPage.bringToFront().catch(() => undefined);
-    }
-  }
-
   async executePlan(
     rawPlan: TriggerPlan,
     source: CollectedEvidence["source"] = "agent",
@@ -1139,7 +966,7 @@ export class BrowserCollector {
         this.assertSameOrigin();
       }
 
-      const target = await this.waitForKey(plan.targetKey, 10_000, "B");
+      const target = await this.waitForKey(plan.targetKey, 10_000);
       return this.capture(target, source, plan);
     })();
     // When the deadline wins the race the losing execution keeps running in
@@ -1282,7 +1109,7 @@ export class BrowserCollector {
     while (Date.now() - startedAt < readinessTimeout) {
       const ready = await bounded(page.evaluate(() => {
         const view = window as RuntimeWindow;
-        return document.readyState !== "loading" && Boolean(view.__COLLECT_I18N__ ?? view.__I18N_COLLECTOR__);
+        return document.readyState !== "loading" && Boolean(view.__COLLECT_I18N__);
       }), 2_000, "Page became unresponsive during collector readiness check").catch(() => false);
       if (ready) {
         // Route components are frequently lazy-loaded (component: () =>
@@ -1487,18 +1314,19 @@ export class BrowserCollector {
    * will capture.
    */
   private async drawMarkerAndSample(
-    rect: { x: number; y: number; width: number; height: number },
+    target: RuntimeTargetSnapshot,
     marker: CaptureMarkerSpec,
   ): Promise<FrameLoadingSample> {
+    const { rect } = target;
     const viewport = this.activePage.viewportSize();
     const points = viewport
       ? loadingSamplePoints(rect, viewport)
       : [{ x: Math.max(0, Math.round(rect.x + rect.width / 2)), y: Math.max(0, Math.round(rect.y + rect.height / 2)) }];
     const { loadingSelectorList, loadingSelectors } = this;
     const sample = await bounded(
-      this.activePage.evaluate(async ({ selectorsList, selectorsJoined, points, marker }) => {
+      this.activePage.evaluate(async ({ selectorsList, selectorsJoined, points, marker, target }) => {
         const runtimeWindow = window as RuntimeWindow;
-        const collector = runtimeWindow.__COLLECT_I18N__ ?? runtimeWindow.__I18N_COLLECTOR__;
+        const collector = runtimeWindow.__COLLECT_I18N__;
         collector?.setTarget?.(null);
         const markerElement = document.createElement("div");
         markerElement.id = marker.id;
@@ -1512,6 +1340,13 @@ export class BrowserCollector {
         await new Promise<void>((resolveFrame) => {
           requestAnimationFrame(() => requestAnimationFrame(() => resolveFrame()));
         });
+        const live = (collector?.targets?.(target.key) ?? []).some(candidate => {
+          const box = candidate.rect;
+          return candidate.key === target.key && candidate.kind === "marker" && candidate.visible === true && box &&
+            Math.abs(box.x - target.rect.x) <= 1 && Math.abs(box.y - target.rect.y) <= 1 &&
+            Math.abs(box.width - target.rect.width) <= 1 && Math.abs(box.height - target.rect.height) <= 1;
+        });
+        if (!live || location.href !== target.route) throw new Error("Live key marker changed before capture");
         const isLoadingAt = (element: Element | null): boolean => {
           if (!element) return false;
           const hit = element.matches(selectorsJoined)
@@ -1544,7 +1379,7 @@ export class BrowserCollector {
           frameBlocked: overlayRects.length > 0,
           overlayRects: overlayRects.slice(0, 64),
         };
-      }, { selectorsList: loadingSelectorList, selectorsJoined: loadingSelectors, points, marker }),
+      }, { selectorsList: loadingSelectorList, selectorsJoined: loadingSelectors, points, marker, target }),
       3_000,
       "Page became unresponsive while highlighting the capture marker",
     );
@@ -1561,13 +1396,10 @@ export class BrowserCollector {
     await this.settleNavigation();
     return bounded(this.activePage.evaluate((maximum) => {
       const runtimeWindow = window as RuntimeWindow & { __COLLECT_I18N_PENDING__?: unknown[] };
-      const collector = runtimeWindow.__COLLECT_I18N__ ?? runtimeWindow.__I18N_COLLECTOR__;
+      const collector = runtimeWindow.__COLLECT_I18N__;
       const snapshots = collector?.getSnapshot?.().slice(0, maximum).map((item) => ({
         key: item.key,
-        occurrenceId: item.occurrenceId,
         kind: item.kind,
-        evidenceGrade: item.evidenceGrade,
-        evidenceProof: item.evidenceProof,
         connected: "connected" in item ? Boolean(item.connected) : undefined,
         visible: item.visible,
         anchorType: "anchorType" in item ? String(item.anchorType) : undefined,
@@ -1577,7 +1409,7 @@ export class BrowserCollector {
       return {
         url: location.href,
         collectorInstalled: Boolean(collector),
-        markedElements: document.querySelectorAll("[data-collect-i18n-sink],[data-i18n-key],[data-collect-i18n-bindings]").length,
+        markedElements: document.querySelectorAll("[data-collect-i18n-key-marker]").length,
         pendingDescriptors: runtimeWindow.__COLLECT_I18N_PENDING__?.length ?? 0,
         snapshots,
       };
@@ -1602,7 +1434,7 @@ export class BrowserCollector {
           Boolean(snapshot.rect && snapshot.rect.width > 0 && snapshot.rect.height > 0),
         )
         .map((snapshot) =>
-          `${snapshot.occurrenceId ?? ""}:${snapshot.key}:${snapshot.evidenceGrade ?? ""}:${snapshot.visible ? 1 : 0}`,
+         `${snapshot.key}:${snapshot.visible ? 1 : 0}`,
         )
         .sort()
         .join("|");
@@ -1624,378 +1456,130 @@ export class BrowserCollector {
   async waitForKey(
     key: string,
     timeoutMs = 60_000,
-    minimumGrade: RuntimeEvidenceGrade = "C",
     page: Page = this.activePage,
   ): Promise<RuntimeTargetSnapshot> {
-    const startedAt = Date.now();
-    let first = true;
-    let lastUrl = "";
+    const startedAt = Date.now()
+    let first = true
+    let lastUrl = ''
     while (Date.now() - startedAt < timeoutMs) {
-      this.assertSameOrigin(page);
-      const currentUrl = page.url();
-      if (currentUrl !== lastUrl) first = true;
-      const evaluation = page.evaluate(({ targetKey, initialize, minGrade }) => {
-        const runtimeWindow = window as RuntimeWindow;
-        const collector = runtimeWindow.__COLLECT_I18N__ ?? runtimeWindow.__I18N_COLLECTOR__;
+      this.assertSameOrigin(page)
+      const currentUrl = page.url()
+      if (currentUrl !== lastUrl) first = true
+      const evaluation = page.evaluate(({ targetKey, initialize }) => {
+        const collector = (window as RuntimeWindow).__COLLECT_I18N__
         if (initialize) {
-          collector?.rescan?.(document);
-          collector?.setTarget?.({ key: targetKey });
-          collector?.focus?.(targetKey);
+          collector?.rescan?.(document)
+          collector?.focus?.(targetKey)
         }
-        const intersectsViewport = (rect: { x: number; y: number; width: number; height: number }): boolean =>
+        const intersectsViewport = (rect: { x: number; y: number; width: number; height: number }) =>
           rect.width > 0 && rect.height > 0 && rect.x < innerWidth && rect.y < innerHeight &&
-          rect.x + rect.width > 0 && rect.y + rect.height > 0;
-        const gradeRank = (grade: RuntimeEvidenceGrade | undefined): number =>
-          grade === "A" ? 3 : grade === "B" ? 2 : 1;
-        const normalizeRuntimeTarget = (candidate: {
-          key?: string;
-          occurrenceId?: string;
-          kind?: string;
-          evidenceGrade?: RuntimeEvidenceGrade;
-          evidenceProof?: string;
-          text?: string;
-          rect?: { x: number; y: number; width: number; height: number };
-        }): RuntimeTargetSnapshot | undefined => {
-          if (!candidate.rect || !intersectsViewport(candidate.rect)) return undefined;
-          if (gradeRank(candidate.evidenceGrade) < gradeRank(minGrade)) {
-            return undefined;
-          }
+          rect.x + rect.width > 0 && rect.y + rect.height > 0
+        const candidates = collector?.targets?.(targetKey) ?? []
+        for (const candidate of candidates) {
+          if (!candidate.rect || candidate.key !== targetKey || candidate.kind !== "marker" || candidate.visible !== true || !intersectsViewport(candidate.rect)) continue
           return {
             key: candidate.key ?? targetKey,
-            occurrenceId: candidate.occurrenceId,
             binding: candidate.kind,
-            evidenceGrade: candidate.evidenceGrade,
-            evidenceProof: candidate.evidenceProof,
-            text: candidate.text ?? "",
+            text: candidate.text ?? '',
             route: location.href,
-            rect: {
-              x: candidate.rect.x,
-              y: candidate.rect.y,
-              width: candidate.rect.width,
-              height: candidate.rect.height,
-            },
-          };
-        };
-        const runtimeTargets = collector?.targets?.(targetKey) ?? collector?.getVisibleOccurrences?.(targetKey) ?? [];
-        const valid = runtimeTargets
-          .filter((candidate) => candidate.rect && intersectsViewport(candidate.rect))
-          .sort((left, right) =>
-            gradeRank(right.evidenceGrade) - gradeRank(left.evidenceGrade))
-          .find((candidate) =>
-            gradeRank(candidate.evidenceGrade) >= gradeRank(minGrade));
-        if (valid) return normalizeRuntimeTarget(valid);
-        const registryTarget = collector?.getSnapshot?.().find((candidate) => candidate.key === targetKey && candidate.visible);
-        if (registryTarget) {
-          const normalized = normalizeRuntimeTarget(registryTarget);
-          if (normalized) return normalized;
-        }
-        const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(targetKey) : targetKey.replace(/["\\]/g, "\\$&");
-        const element = document.querySelector<HTMLElement>(`[data-i18n-key~="${escaped}"]`);
-        if (!element) return undefined;
-        if (initialize) element.scrollIntoView({ block: "center", inline: "nearest" });
-        const rect = element.getBoundingClientRect();
-        if (!intersectsViewport(rect)) return undefined;
-        return {
-          key: targetKey,
-          occurrenceId: element.dataset.i18nOccurrence ?? element.dataset.i18nOcc,
-          binding: "native_dom",
-          evidenceGrade: "A" as const,
-          evidenceProof: "compiler-native-sink",
-          text: element.innerText || element.getAttribute("placeholder") || element.getAttribute("aria-label") || "",
-          route: location.href,
-          rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-        };
-      }, { targetKey: key, initialize: first, minGrade: minimumGrade });
-      let snapshot: RuntimeTargetSnapshot | undefined;
-      try {
-        snapshot = await bounded(evaluation, 2_000, `Page became unresponsive while locating i18n key: ${key}`);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (/execution context|context.*destroyed|navigation|most likely because of a navigation/i.test(message)) {
-          first = true;
-          await new Promise((done) => setTimeout(done, 125));
-          continue;
-        }
-        throw error;
-      }
-      if (!snapshot) {
-        // Transient imperative toasts (ElMessage/ElNotification/ElMessageBox)
-        // carry key+text in the runtime registry but no attributed DOM rect.
-        // The exact-text decision runs on the Node side via textMatch — the
-        // playwright evaluate boundary serializes callbacks, so bundled
-        // module identifiers are unavailable in the page.
-        snapshot = await this.resolveExactTextFallback(key, minimumGrade, page);
-      }
-      if (snapshot) return snapshot;
-      first = false;
-      lastUrl = currentUrl;
-      await new Promise((done) => setTimeout(done, 125));
-    }
-    throw new CollectorError("key_not_found", `Timed out waiting for i18n key: ${key}`, { key });
-  }
-
-  /**
-   * Exact-text fallback for transient imperative anchors (R-toast): read the
-   * runtime registry texts and harvest candidate leaf geometry in the page,
-   * then decide the match on the Node side with the same isExactTextMatch /
-   * pickExactTextRows helpers the unit tests exercise. Harvesting prefers
-   * leaves inside imperative hosts (toasts teleport there) so a same-text
-   * static element cannot shadow the real anchor, and reads textContent
-   * before attribute fallbacks (textContent does not force a reflow).
-   */
-  private async resolveExactTextFallback(
-    key: string,
-    minimumGrade: RuntimeEvidenceGrade,
-    page: Page = this.activePage,
-  ): Promise<RuntimeTargetSnapshot | undefined> {
-    const registeredTexts = await bounded(
-      page.evaluate((targetKey) => {
-        const runtimeWindow = window as RuntimeWindow;
-        const collector = runtimeWindow.__COLLECT_I18N__ ?? runtimeWindow.__I18N_COLLECTOR__;
-        return (collector?.getSnapshot?.() ?? [])
-          .filter((entry) => entry.key === targetKey && typeof entry.text === "string" && entry.text.trim().length > 0)
-          .map((entry) => ({ text: entry.text as string, grade: entry.evidenceGrade, proof: entry.evidenceProof, binding: entry.kind }));
-      }, key),
-      2_000,
-      "Page became unresponsive while reading the i18n registry",
-    );
-    if (registeredTexts.length === 0) return undefined;
-    const leafHits = await bounded(
-      page.evaluate((hostSelectors) => {
-        const intersectsViewport = (rect: { x: number; y: number; width: number; height: number }): boolean =>
-          rect.width > 0 && rect.height > 0 && rect.x < innerWidth && rect.y < innerHeight &&
-          rect.x + rect.width > 0 && rect.y + rect.height > 0;
-        const hosts = new Set<HTMLElement>();
-        // Imperative hosts across the common Vue component libraries (plus
-        // any browser.controls extras): their teleported leaves are preferred
-        // over page-body matches.
-        for (const host of document.querySelectorAll<HTMLElement>(hostSelectors)) {
-          let current: HTMLElement | null = host;
-          while (current) {
-            hosts.add(current);
-            current = current.parentElement;
+            rect: { x: candidate.rect.x, y: candidate.rect.y, width: candidate.rect.width, height: candidate.rect.height },
           }
         }
-        const leaves = Array.from(document.querySelectorAll<HTMLElement>("p,span,div,li,td,dt,dd,button,a,h1,h2,h3,h4,label"));
-        leaves.sort((left, right) => Number(hosts.has(right)) - Number(hosts.has(left)));
-        const hits: Array<{ needle: string; x: number; y: number; width: number; height: number }> = [];
-        for (const element of leaves) {
-          if (hits.length >= 300) break;
-          if (element.childElementCount > 0) continue;
-          const raw = element.textContent && element.textContent.trim().length > 0
-            ? element.textContent
-            : element.getAttribute("placeholder") || element.getAttribute("aria-label") || "";
-          const needle = (raw ?? "").trim();
-          if (!needle) continue;
-          const rect = element.getBoundingClientRect();
-          if (!intersectsViewport(rect)) continue;
-          hits.push({ needle, x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+        return undefined
+      }, { targetKey: key, initialize: first })
+      let snapshot: RuntimeTargetSnapshot | undefined
+      try {
+        snapshot = await bounded(evaluation, 2_000, `Page became unresponsive while locating i18n key: ${key}`)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (/execution context|context.*destroyed|navigation|most likely because of a navigation/i.test(message)) {
+          first = true
+          await new Promise((done) => setTimeout(done, 125))
+          continue
         }
-        return hits;
-      }, this.toastHostSelectors),
-      2_000,
-      "Page became unresponsive while scanning exact-text leaves",
-    );
-    const gradeRank = (grade: RuntimeEvidenceGrade | undefined): number =>
-      grade === "A" ? 3 : grade === "B" ? 2 : 1;
-    const decision = pickExactTextMatch(registeredTexts, leafHits);
-    if (!decision) return undefined;
-    const { row: matched, hit } = decision;
-    if (gradeRank(matched.grade) < gradeRank(minimumGrade)) return undefined;
-    return {
-      key,
-      occurrenceId: undefined,
-      binding: matched.binding ?? "imperative-service",
-      evidenceGrade: matched.grade ?? "B",
-      evidenceProof: matched.proof ?? "imperative-text-scan",
-      text: hit.needle,
-      route: page.url(),
-      rect: { x: hit.x, y: hit.y, width: hit.width, height: hit.height },
-    };
-  }
-
-  async capture(
-    target: RuntimeTargetSnapshot,
-    source: CollectedEvidence["source"],
-    plan?: ParsedTriggerPlan,
-  ): Promise<CollectedEvidence> {
-    const page = this.activePage;
-    const minimumGrade = target.evidenceGrade ?? "C";
-    let resolvedTarget = await this.waitForKey(target.key, 5_000, minimumGrade);
-    // A slow mock or lazy chunk can leave a v-loading/skeleton overlay on the
-    // page. Wait for it to clear so the screenshot shows the translated UI
-    // instead of a spinner.
-    await this.waitForLoadingCleared();
-    // Validation messages, dialogs and Teleports often animate into place.
-    // Require two near-identical layout samples before drawing the marker.
-    for (let sample = 0; sample < 6; sample += 1) {
-      await page.waitForTimeout(100);
-      const next = await this.waitForKey(target.key, 2_000, minimumGrade);
-      if (await this.targetBlockedByLoading(next.rect)) {
-        resolvedTarget = next;
-        continue;
+        throw error
       }
-      const delta = Math.max(
-        Math.abs(next.rect.x - resolvedTarget.rect.x),
-        Math.abs(next.rect.y - resolvedTarget.rect.y),
-        Math.abs(next.rect.width - resolvedTarget.rect.width),
-        Math.abs(next.rect.height - resolvedTarget.rect.height),
-      );
-      resolvedTarget = next;
-      if (delta < 0.5) break;
+      if (snapshot) return snapshot
+      first = false
+      lastUrl = currentUrl
+      await new Promise((done) => setTimeout(done, 125))
     }
-    const shouldProbe =
-      resolvedTarget.evidenceGrade === "B" &&
-      (source === "deterministic" || (source === "agent" && Boolean(plan)));
-    const causalVerified = shouldProbe
-      ? await this.verifyCausalBinding(resolvedTarget, plan)
-      : false;
-    if (
-      source === "deterministic" &&
-      resolvedTarget.evidenceGrade === "B" &&
-      !causalVerified
-    ) {
-      throw new CollectorError(
-        "deterministic_b_rejected",
-        `Deterministic B evidence for ${resolvedTarget.key} did not pass the isolated causal canary`,
-        { key: resolvedTarget.key },
-      );
-    }
-    if (causalVerified) {
-      resolvedTarget = await this.waitForKey(target.key, 5_000, "B");
-    }
-    return this.screenshotEvidence(resolvedTarget, source, plan, causalVerified);
+    throw new CollectorError('key_not_found', `Timed out waiting for i18n key: ${key}`, { key })
   }
 
-  /**
-   * Resolve many visible i18n keys in a single page evaluation. Mirrors the
-   * per-key waitForKey fallbacks (runtime targets, snapshot registry, native
-   * DOM) without scrolling or focusing, which would perturb a batch capture.
-   */
   async captureVisibleTargets(
     keys: readonly string[],
-    minimumGrade: RuntimeEvidenceGrade = "B",
     page: Page = this.activePage,
   ): Promise<RuntimeTargetSnapshot[]> {
-    this.assertSameOrigin(page);
-    const targetKeys = [...new Set(keys)].slice(0, 500);
-    if (targetKeys.length === 0) return [];
-    const evaluation = page.evaluate(({ targetKeys, minGrade }) => {
-      const runtimeWindow = window as RuntimeWindow;
-      const collector = runtimeWindow.__COLLECT_I18N__ ?? runtimeWindow.__I18N_COLLECTOR__;
-      const intersectsViewport = (rect: { x: number; y: number; width: number; height: number }): boolean =>
+    this.assertSameOrigin(page)
+    const targetKeys = [...new Set(keys)].slice(0, 500)
+    if (!targetKeys.length) return []
+    const evaluation = page.evaluate(({ targetKeys }) => {
+      const collector = (window as RuntimeWindow).__COLLECT_I18N__
+      collector?.rescan?.(document)
+      const inViewport = (rect: { x: number; y: number; width: number; height: number }) =>
         rect.width > 0 && rect.height > 0 && rect.x < innerWidth && rect.y < innerHeight &&
-        rect.x + rect.width > 0 && rect.y + rect.height > 0;
-      const gradeRank = (grade: RuntimeEvidenceGrade | undefined): number =>
-        grade === "A" ? 3 : grade === "B" ? 2 : 1;
-      const normalizeRuntimeTarget = (candidate: {
-        key?: string;
-        occurrenceId?: string;
-        kind?: string;
-        evidenceGrade?: RuntimeEvidenceGrade;
-        evidenceProof?: string;
-        text?: string;
-        rect?: { x: number; y: number; width: number; height: number };
-      }, fallbackKey: string): RuntimeTargetSnapshot | undefined => {
-        if (!candidate.rect || !intersectsViewport(candidate.rect)) return undefined;
-        if (gradeRank(candidate.evidenceGrade) < gradeRank(minGrade)) return undefined;
-        return {
-          key: candidate.key ?? fallbackKey,
-          occurrenceId: candidate.occurrenceId,
+        rect.x + rect.width > 0 && rect.y + rect.height > 0
+      const result: RuntimeTargetSnapshot[] = []
+      for (const key of targetKeys) {
+        const candidate = (collector?.targets?.(key) ?? []).find(item =>
+          item.key === key && item.kind === "marker" && item.rect && item.visible === true && inViewport(item.rect))
+        if (!candidate?.rect) continue
+        result.push({
+          key,
           binding: candidate.kind,
-          evidenceGrade: candidate.evidenceGrade,
-          evidenceProof: candidate.evidenceProof,
-          text: candidate.text ?? "",
+          text: candidate.text ?? '',
           route: location.href,
-          rect: {
-            x: candidate.rect.x,
-            y: candidate.rect.y,
-            width: candidate.rect.width,
-            height: candidate.rect.height,
-          },
-        };
-      };
-      const collected: RuntimeTargetSnapshot[] = [];
-      for (const targetKey of targetKeys) {
-        const runtimeTargets = collector?.targets?.(targetKey) ?? collector?.getVisibleOccurrences?.(targetKey) ?? [];
-        const valid = runtimeTargets
-          .filter((candidate) => candidate.rect && intersectsViewport(candidate.rect))
-          .sort((left, right) =>
-            gradeRank(right.evidenceGrade) - gradeRank(left.evidenceGrade))
-          .find((candidate) => gradeRank(candidate.evidenceGrade) >= gradeRank(minGrade));
-        if (valid) {
-          const normalized = normalizeRuntimeTarget(valid, targetKey);
-          if (normalized) { collected.push(normalized); continue; }
-        }
-        const registryTarget = collector?.getSnapshot?.().find((candidate) => candidate.key === targetKey && candidate.visible);
-        if (registryTarget) {
-          const normalized = normalizeRuntimeTarget(registryTarget, targetKey);
-          if (normalized) { collected.push(normalized); continue; }
-        }
-        const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(targetKey) : targetKey.replace(/["\\]/g, "\\$&");
-        const element = document.querySelector<HTMLElement>(`[data-i18n-key~="${escaped}"]`);
-        if (!element) continue;
-        const rect = element.getBoundingClientRect();
-        if (!intersectsViewport(rect)) continue;
-        collected.push({
-          key: targetKey,
-          occurrenceId: element.dataset.i18nOccurrence ?? element.dataset.i18nOcc,
-          binding: "native_dom",
-          evidenceGrade: "A" as const,
-          evidenceProof: "compiler-native-sink",
-          text: element.innerText || element.getAttribute("placeholder") || element.getAttribute("aria-label") || "",
-          route: location.href,
-          rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-        });
+          rect: { x: candidate.rect.x, y: candidate.rect.y, width: candidate.rect.width, height: candidate.rect.height },
+        })
       }
-      return collected;
-    }, { targetKeys, minGrade: minimumGrade });
-    return bounded(evaluation, 4_000, "Page became unresponsive while locating i18n keys in batch");
+      return result
+    }, { targetKeys })
+    return bounded(evaluation, 4_000, 'Page became unresponsive while locating i18n keys in batch')
   }
 
-  /**
-   * Capture a set of already-visible keys with a single batched visibility
-   * confirmation instead of one polling round-trip per key. Each surviving
-   * key is re-checked once after a short settle delay, then screenshotted;
-   * keys that animate away mid-batch are skipped without failing the rest.
-   */
+  /** Capture by key only: caller-provided rectangles/text are never evidence. */
+  async capture(
+    target: Pick<RuntimeTargetSnapshot, "key">,
+    source: CollectedEvidence["source"] = "deterministic",
+    plan?: ParsedTriggerPlan,
+  ): Promise<CollectedEvidence> {
+    return this.screenshotEvidence(await this.liveTarget(target.key), source, plan);
+  }
+
+  async captureDeterministic(key: string): Promise<CollectedEvidence> {
+    const target = await this.waitForKey(key);
+    return this.capture(target, "deterministic");
+  }
+
+  /** Snapshot the visible pool once; revalidate every key at screenshot time. */
   async captureBatch(
     keys: readonly string[],
-    source: CollectedEvidence["source"],
+    source: CollectedEvidence["source"] = "deterministic",
   ): Promise<Array<{ key: string; evidence: CollectedEvidence }>> {
-    const targets = [...new Set(keys)].slice(0, 250);
-    if (targets.length === 0) return [];
-    const initial = await this.captureVisibleTargets(targets, "B");
-    if (initial.length === 0) return [];
-    await this.waitForLoadingCleared();
-    await this.activePage.waitForTimeout(100);
-    const settledByKey = new Map(
-      (await this.captureVisibleTargets(initial.map((target) => target.key), "B"))
-        .map((target) => [target.key, target] as const),
-    );
+    const targets = await this.captureVisibleTargets([...new Set(keys)].slice(0, 250));
     const results: Array<{ key: string; evidence: CollectedEvidence }> = [];
-    for (const target of initial) {
-      const latest = settledByKey.get(target.key) ?? target;
+    for (const target of targets) {
       try {
-        const evidence = await this.screenshotEvidence(latest, source);
-        results.push({ key: target.key, evidence });
+        results.push({ key: target.key, evidence: await this.capture(target, source) });
       } catch {
-        // A single key may animate away mid-batch; keep the rest.
+        // Transient keys may disappear between individual screenshots.
       }
     }
     return results;
   }
 
-  /**
-   * Deterministic batch capture for the route queue: resolves a set of
-   * already-mounted keys in one page evaluation, verifies B-grade Vue
-   * evidence through a single batched causal canary probe page, and
-   * screenshots each accepted key with one marker pass. This replaces the
-   * per-key double waitForKey + 6-sample stability loop: the caller already
-   * confirmed mounting via a settled inspection, so stable keys skip every
-   * redundant re-verification. Keys that cannot be resolved or verified are
-   * reported per key so the caller keeps the rest of the batch.
-   */
+  private async liveTarget(key: string, expected?: RuntimeTargetSnapshot): Promise<RuntimeTargetSnapshot> {
+    const [target] = await this.captureVisibleTargets([key]);
+    if (!target) {
+      throw new CollectorError("key_not_found", `No visible live marker for i18n key: ${key}`, { key });
+    }
+    if (expected && (target.route !== expected.route || !sameRectIn(target.rect, [expected.rect]))) {
+      throw new CollectorError("target_changed", `Live marker moved while capturing i18n key: ${key}`, { key });
+    }
+    return target;
+  }
+
   async captureDeterministicBatch(
     keys: readonly string[],
   ): Promise<Array<{ key: string; evidence?: CollectedEvidence; rejected?: string }>> {
@@ -2007,41 +1591,28 @@ export class BrowserCollector {
     await bounded(
       this.activePage.evaluate(() => {
         const runtimeWindow = window as RuntimeWindow;
-        const installed = runtimeWindow.__COLLECT_I18N__ ?? runtimeWindow.__I18N_COLLECTOR__;
+        const installed = runtimeWindow.__COLLECT_I18N__;
         installed?.rescan?.(document);
       }),
       2_000,
       "Page became unresponsive while rescanning for batch capture",
     ).catch(() => undefined);
-    const initial = await this.captureVisibleTargets(targetKeys, "B");
+    const initial = await this.captureVisibleTargets(targetKeys);
     if (initial.length === 0) return [];
     await this.waitForLoadingCleared();
     await this.activePage.waitForTimeout(100);
     const settledByKey = new Map(
-      (await this.captureVisibleTargets(initial.map((target) => target.key), "B"))
+      (await this.captureVisibleTargets(initial.map((target) => target.key)))
         .map((target) => [target.key, target] as const),
     );
-    const bTargets = [...settledByKey.values()].filter((target) => target.evidenceGrade === "B");
-    const verified = bTargets.length > 0
-      ? await this.verifyCausalBindings(bTargets)
-      : new Map<string, boolean>();
     const results: Array<{ key: string; evidence?: CollectedEvidence; rejected?: string }> = [];
     for (const target of initial) {
       const latest = settledByKey.get(target.key) ?? target;
-      if (latest.evidenceGrade === "B" && verified.get(latest.key) !== true) {
-        results.push({
-          key: latest.key,
-          rejected: "[deterministic_b_rejected] Deterministic B evidence for " + latest.key
-            + " did not pass the isolated causal canary",
-        });
-        continue;
-      }
       try {
-        const evidence = await this.screenshotEvidence(
+        const evidence = await this.capture(
           latest,
           "deterministic",
           undefined,
-          latest.evidenceGrade === "B",
         );
         results.push({ key: latest.key, evidence });
       } catch (error) {
@@ -2176,84 +1747,6 @@ export class BrowserCollector {
     }).catch(() => undefined);
   }
 
-  /** Entries of the runtime evidence mirror (key -> rendered text). */
-  async mirrorEntries(): Promise<Array<{ key: string; text: string }>> {
-    return this.activePage.evaluate(() => {
-      const mirror = document.getElementById("__collect_i18n_evidence_mirror");
-      if (!mirror) return [];
-      return [...mirror.querySelectorAll<HTMLElement>("[data-collect-i18n-mirror-key]")]
-        .map((entry) => ({
-          key: entry.getAttribute("data-collect-i18n-mirror-key") ?? "",
-          text: entry.textContent ?? "",
-        }))
-        .filter((entry) => entry.key && entry.text);
-    });
-  }
-
-  /**
-   * Screenshot one mirror entry as B-grade evidence. The strip is brought
-   * on-screen only for the capture and restored afterwards, so regular
-   * widget evidence never shows it.
-   */
-  async captureMirrorEvidence(key: string): Promise<CollectedEvidence | undefined> {
-    this.assertSameOrigin();
-    const page = this.activePage;
-    const locate = await page.evaluate((k) => {
-      const mirror = document.getElementById("__collect_i18n_evidence_mirror");
-      if (!mirror) return undefined;
-      const entry = mirror.querySelector('[data-collect-i18n-mirror-key="' + CSS.escape(k) + '"]');
-      if (!entry) return undefined;
-      mirror.style.left = "12px";
-      mirror.style.top = "12px";
-      mirror.style.maxWidth = "720px";
-      mirror.style.whiteSpace = "normal";
-      mirror.style.boxShadow = "0 0 0 2px #ddd";
-      return { text: entry.textContent ?? "" };
-    }, key);
-    if (!locate) return undefined;
-    let screenshot: Buffer | undefined;
-    try {
-      const handle = await page.evaluateHandle((k) => {
-        const mirror = document.getElementById("__collect_i18n_evidence_mirror");
-        if (!mirror) return null;
-        return mirror.querySelector('[data-collect-i18n-mirror-key="' + CSS.escape(k) + '"]');
-      }, key);
-      const entry = handle.asElement();
-      if (entry) screenshot = await entry.screenshot({ timeout: 15_000 });
-      await handle.dispose().catch(() => undefined);
-    } finally {
-      await page.evaluate(() => {
-        const mirror = document.getElementById("__collect_i18n_evidence_mirror");
-        if (mirror) {
-          mirror.style.left = "-99999px";
-          mirror.style.top = "0";
-          mirror.style.maxWidth = "";
-          mirror.style.whiteSpace = "nowrap";
-          mirror.style.boxShadow = "";
-        }
-      }).catch(() => undefined);
-    }
-    if (!screenshot) return undefined;
-    const screenshotSha256 = createHash("sha256").update(screenshot).digest("hex");
-    const screenshotPath = resolve(this.options.artifactDir, `${safeFilePart(key)}-${screenshotSha256}.png`);
-    await writeFile(screenshotPath, screenshot);
-    const rawUrl = page.url();
-    const hashIndex = rawUrl.indexOf("#");
-    const route = hashIndex >= 0 ? rawUrl.slice(hashIndex + 1) : new URL(rawUrl).pathname;
-    return {
-      key,
-      text: locate.text,
-      route,
-      rect: { x: 0, y: 0, width: 0, height: 0 },
-      evidenceGrade: "B",
-      evidenceProof: "runtime-mirror",
-      screenshotPath,
-      screenshotSha256,
-      capturedAt: new Date().toISOString(),
-      source: "agent",
-    };
-  }
-
   async scrollForCapture(step: number, totalSteps: number): Promise<void> {
     this.assertSameOrigin();
     await bounded(
@@ -2297,9 +1790,9 @@ export class BrowserCollector {
     resolvedTarget: RuntimeTargetSnapshot,
     source: CollectedEvidence["source"],
     plan?: ParsedTriggerPlan,
-    causalVerified = false,
   ): Promise<CollectedEvidence> {
     const page = this.activePage;
+    resolvedTarget = await this.liveTarget(resolvedTarget.key);
     const viewport = page.viewportSize();
     const { rect } = resolvedTarget;
     const inViewport = Boolean(
@@ -2346,12 +1839,13 @@ export class BrowserCollector {
       try {
         // F4: marker painting and the frame gate happen in one evaluation, so
         // the screenshot cannot slip past a check that predates the marker.
-        gate = await this.drawMarkerAndSample(rect, marker);
+        await this.liveTarget(resolvedTarget.key, resolvedTarget);
+        gate = await this.drawMarkerAndSample(resolvedTarget, marker);
       } catch (error) {
         await removeMarker(marker.id);
         if (error instanceof CollectorError) throw error;
         throw new CollectorError(
-          "capture_timeout",
+          error instanceof Error && error.message.includes("Live key marker changed before capture") ? "target_changed" : "capture_timeout",
           error instanceof Error ? error.message : String(error),
           { key: resolvedTarget.key },
         );
@@ -2378,6 +1872,7 @@ export class BrowserCollector {
         `${safeFilePart(resolvedTarget.key)}-${timestamp}-${randomUUID()}.tmp.png`,
       );
       try {
+        await this.liveTarget(resolvedTarget.key, resolvedTarget);
         await bounded(
           page.screenshot(clip
             ? { path: temporaryScreenshotPath, fullPage: false, clip }
@@ -2401,7 +1896,14 @@ export class BrowserCollector {
       // A loading overlay that was absent at gate time and now intersects the
       // captured region means the evidence may show a spinner: discard it and
       // retry once; two consecutive races abort with loading_overlay_race.
-      const after = await this.sampleTargetAndFrame(rect);
+      let after: FrameLoadingSample;
+      try {
+        await this.liveTarget(resolvedTarget.key, resolvedTarget);
+        after = await this.sampleTargetAndFrame(rect);
+      } catch (error) {
+        await rm(temporaryScreenshotPath, { force: true }).catch(() => undefined);
+        throw error;
+      }
       const newOverlayInClip = after.frameBlocked && after.overlayRects.some((overlay) =>
         !sameRectIn(overlay, gate.overlayRects) && (clip ? rectsIntersect(overlay, clip) : true));
       const raced =
@@ -2431,20 +1933,11 @@ export class BrowserCollector {
         }
         return {
           ...resolvedTarget,
-          evidenceGrade: causalVerified ? "A" : resolvedTarget.evidenceGrade,
-          evidenceProof: causalVerified ? "causal-canary" : resolvedTarget.evidenceProof,
           screenshotPath,
           screenshotSha256,
           capturedAt: new Date().toISOString(),
           source,
           plan,
-          causalProbe: causalVerified
-            ? {
-                verified: true,
-                originalGrade: "B",
-                originalProof: resolvedTarget.evidenceProof,
-              }
-            : undefined,
         };
       }
       await rm(temporaryScreenshotPath, { force: true }).catch(() => undefined);
@@ -2457,7 +1950,7 @@ export class BrowserCollector {
   }
 
   async listenAndCapture(key: string, timeoutMs = 30 * 60_000): Promise<CollectedEvidence> {
-    const target = await this.waitForKey(key, timeoutMs, "C");
+    const target = await this.waitForKey(key, timeoutMs);
     return this.capture(target, "manual");
   }
 }

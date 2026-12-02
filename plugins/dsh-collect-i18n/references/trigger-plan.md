@@ -51,9 +51,9 @@ Use zero-based `index` only when the source proves that the same stable locator 
 - `wait`: `milliseconds`, maximum 5000.
 - `waitForKey`: target key and optional timeout, maximum 60000.
 - `waitForText`: exact visible-source text hint and optional timeout.
-- `capture`: `{ "type": "capture" }`; record every currently visible A/B-grade unresolved key before continuing. Use after the initial route state and after each source-proven high-fan-out state. It does not replace the final target capture.
+- `capture`: `{ "type": "capture" }`; record every currently visible unresolved Key Marker before continuing. Use after the initial route state and after each source-proven high-fan-out state. It does not replace the final target capture.
 
-The engine may replay a read-only plan (`goto`, `reload`, `hover`, and bounded waits) in an isolated page to causally verify B-grade component evidence. Plans containing `click`, `fill`, `press`, or `select` are not replayed for this probe, so business side effects are never duplicated by Canary verification.
+The engine does not replay plans for evidence verification. A Key is recognized only by decoding its exact Marker from a real DOM node, and a screenshot is accepted only after the marked element is visible.
 - `reload`: no additional fields.
 
 A plan has at most 40 steps. Use the budget for one coherent route coverage path with checkpoints. Keep the anchor target visible in the final state and end with `waitForKey` for that target.
@@ -92,7 +92,7 @@ Do not invent UI copy in the mock. Use response shape/value evidence from the pr
 - Element Plus message/notification: perform the source-identified command; runtime service binding and document observer locate the Teleport node.
 - HTTP error: install the smallest matching mock, perform the request action, wait for the error key.
 
-Prefer a source-proven route path that reveals several related pending keys at each checkpoint. The service captures visible A/B-grade keys at every `capture` step and after the target succeeds, including custom Vue component props, fragment/slot/Teleport host text, and Element Plus service text. A TriggerPlan still has exactly one `targetKey`; checkpoints may cover related states on the same route, never unrelated pages.
+Prefer a route path that reveals several related pending Keys at each checkpoint. The service captures visible Key Markers at every `capture` step and after the target succeeds, including DOM text rendered through custom components, fragments, slots and Teleport. A TriggerPlan still has exactly one `targetKey`; checkpoints may cover related states on the same route, never unrelated pages.
 
 ## High-fan-out table sweep
 
@@ -122,13 +122,4 @@ Put a `capture` checkpoint after the initial state and after every page turn. En
 
 ## Dynamic keys and renamed render targets
 
-A `dynamic` occurrence (`t(`common.status.${row.status}`)`, `t(`dashboard.${metric.key}`)`) can only render a concrete catalog key when the app state supplies the matching value. Before retrying a timed-out target:
-
-1. Read the occurrence expression from the task's source evidence.
-2. If the mock/table data provably renders a different key (for example the source renders `dashboard.metric.totalUsers` but the catalog key is `dashboard.metric.newUsers`), the key is unreachable; do not loop on it. Stop, and let the finalize/manual queue classify it.
-3. If the data could plausibly render the target with one state change (a status cell, a metric card), make exactly one source-evidenced attempt (for example open the page whose mock data uses that status, or `select` the option that renders it). After that attempt, stop retrying.
-4. Never invent a mock response whose shape is not source-evidenced just to force a key to render.
-
-Repeatedly re-planning the same dead dynamic key is the single largest Agent time sink; one evidence-driven attempt per key is the accuracy-first bound.
-
-Never add a page or phrase to the project to make these patterns succeed.
+Dynamic Key instances are discovered only when the concrete Key Marker appears in a scanned DOM surface. Do not infer a Key from source expressions or matching visible text.

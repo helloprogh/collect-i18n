@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ViteDevServer } from "vite";
 import { discoverLocaleFiles } from "@collect-i18n/analyzer";
-import { collectI18nVuePlugin } from "@collect-i18n/vite-vue";
+import { collectI18nKeyPlugin } from "@collect-i18n/vite-vue";
 import { BrowserCollector, collectorErrorCode, isBrowserGoneError, parseTriggerPlan, type MockRule } from "@collect-i18n/runner";
 import { exportTranslationWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
 import type { ProjectConfig } from "@collect-i18n/core";
@@ -304,14 +304,11 @@ export class LocalService {
       // need the same mode their dev script uses; set
       // COLLECT_I18N_VITE_MODE to match it instead of Vite's default.
       mode: process.env.COLLECT_I18N_VITE_MODE || undefined,
-      plugins: [collectI18nVuePlugin({
+      plugins: [collectI18nKeyPlugin({
         projectRoot: config.projectRoot,
+        i18nModule: config.i18n.module,
+        i18nExport: config.i18n.exportName,
         runtimeImport,
-        manifest: true,
-        // Must mirror the static analyzer's callee list: a wrapper that is
-        // scanned but not instrumented produces static occurrences with zero
-        // runtime evidence, dropping every such key into the Agent queue.
-        translationCallees: config.source.translationCallees,
       })],
       server: {
         host: appUrl.hostname,
@@ -512,15 +509,11 @@ export class LocalService {
       )
       .sort((left, right) => Number(right.confidence) - Number(left.confidence))[0]?.path;
     if (hinted) return hinted;
-    const appOccurrence = task.occurrences.some((occurrence) =>
-      typeof occurrence === "object" && occurrence !== null &&
-      "location" in occurrence && typeof occurrence.location === "object" && occurrence.location !== null &&
-      "file" in occurrence.location && /(?:^|\/)src\/App\.vue$/i.test(String((occurrence.location as { file?: unknown }).file)),
-    );
-    return appOccurrence ? "/" : undefined;
+    return "/";
   }
 
-  private async runDeterministicQueue(sessionId: string): Promise<void> {    if (this.deterministicRunning || this.stopping) return;
+  private async runDeterministicQueue(sessionId: string): Promise<void> {
+    if (this.deterministicRunning || this.stopping) return;
     this.deterministicRunning = true;
     const store = this.store!;
     try {
@@ -566,7 +559,7 @@ export class LocalService {
       let sweepCaptured = 0;
       for (;;) {
         if (this.manualActive) break;
-        // Route grouping needs route hints (derived from occurrences), so this
+        // Route grouping uses available route hints; Keys without route hints are
         // pass must be complete: use the cursor-paginated listing instead of
         // the interactive LIMIT caps, which silently dropped the tail beyond
         // 500 pending keys on large projects.
@@ -720,13 +713,6 @@ export class LocalService {
     if (candidates.some((task) => !handledKeys.has(task.keyPath))) {
       newlyCaptured += await this.captureInteractionSweptVisible(sessionId, collector, group, handledKeys);
     }
-    // R9: runtime evidence mirror — every translation value that flowed
-    // through t() is recorded offscreen by the instrumentation, so canvas
-    // formatters, transient toasts and imperative dialogs yield evidence
-    // even though their final widget never stayed in the DOM.
-    if (candidates.some((task) => !handledKeys.has(task.keyPath))) {
-      newlyCaptured += await this.captureMirrorVisible(sessionId, collector, group, handledKeys);
-    }
     // Final pass: keys the batches never resolved. The per-key fallback is
     // a short waitForKey (1-2s) cadence bounded per visit: a route with
     // hundreds of below-fold rows must not grind the window on individual
@@ -755,7 +741,7 @@ export class LocalService {
       fallbackRemaining -= 1;
       store.markTask(task.id, "running", undefined, ["pending"]);
       try {
-        const target = await collector.waitForKey(task.keyPath, 1_500, "B");
+        const target = await collector.waitForKey(task.keyPath, 1_500);
         const evidence = await collector.capture(target, "deterministic");
         store.addEvidence(task.id, evidence);
         newlyCaptured += 1;
@@ -800,15 +786,12 @@ export class LocalService {
   }
 
   private inspectionMountedKeys(inspection: {
-    snapshots: Array<{ key?: string; evidenceGrade?: string; connected?: unknown; rect?: { width: number; height: number } | null }>;
+    snapshots: Array<{ key?: string; connected?: unknown; rect?: { width: number; height: number } | null }>;
   }): Set<string> {
-    const gradeRank = (grade: string | undefined): number =>
-      grade === "A" ? 3 : grade === "B" ? 2 : 1;
     return new Set(
       inspection.snapshots
         .filter((snapshot) =>
           snapshot.key &&
-          gradeRank(snapshot.evidenceGrade) >= 2 &&
           snapshot.connected !== false &&
           Boolean(snapshot.rect && snapshot.rect.width > 0 && snapshot.rect.height > 0),
         )
@@ -973,40 +956,6 @@ export class LocalService {
    * manual because its source is dynamic gets promoted the moment its
    * rendered value shows up.
    */
-  private async captureMirrorVisible(
-    sessionId: string,
-    collector: BrowserCollector,
-    group: readonly TaskPoolEntry[],
-    handledKeys: Set<string>,
-  ): Promise<number> {
-    const store = this.store!;
-    const groupIds = new Set(group.map((task) => task.id));
-    const entries = await collector.mirrorEntries();
-    if (entries.length === 0) return 0;
-    const mirrorKeys = new Set(entries.map((entry) => entry.key));
-    const notYetHandled = store.listTaskSummaries(sessionId, ["pending", "needs_agent", "needs_manual"])
-      .filter((task) => !handledKeys.has(task.keyPath) && mirrorKeys.has(task.keyPath))
-      .slice(0, 60);
-    let newlyCaptured = 0;
-    for (const task of notYetHandled) {
-      if (this.manualActive) return newlyCaptured;
-      try {
-        const evidence = await collector.captureMirrorEvidence(task.keyPath);
-        if (!evidence) continue;
-        handledKeys.add(task.keyPath);
-        store.addEvidence(task.id, evidence);
-        newlyCaptured += 1;
-      } catch (error) {
-        handledKeys.add(task.keyPath);
-        // Mirror-pool tasks were never set running: guard with the unresolved
-        // set instead so the demotion still applies but cannot clobber a
-        // concurrently captured task.
-        if (groupIds.has(task.id)) store.markTask(task.id, "needs_agent", describeFailure(error), ["pending", "needs_agent", "needs_manual"]);
-      }
-    }
-    return newlyCaptured;
-  }
-
   private async executeAgent(taskId: string, planValue: unknown): Promise<Record<string, unknown>> {
     const store = this.store!;
     const task = store.task(taskId);
@@ -1036,14 +985,8 @@ export class LocalService {
       return { taskId, evidenceId, evidence, additionalEvidence };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      const dynamicOnly = task.occurrences.length > 0 && task.occurrences.every(
-        (occurrence) => typeof occurrence === "object" && occurrence !== null &&
-          "dynamic" in occurrence && (occurrence as { dynamic?: unknown }).dynamic === true,
-      );
-      const next = dynamicOnly || task.attempts >= 1 ? "needs_manual" : "needs_agent";
-      const failure = dynamicOnly
-        ? `动态 Key 已完成唯一一次自动尝试，转人工确认：${describeFailure(error)}`
-        : describeFailure(error);
+      const next = task.attempts >= 1 ? "needs_manual" : "needs_agent";
+      const failure = describeFailure(error);
       store.markTask(taskId, next, failure, ["running"]);
       // Failed plans are the strongest saturation signal: count partial
       // checkpoint captures so a consistently low-yield route is skipped
@@ -1073,14 +1016,11 @@ export class LocalService {
     const store = this.store!;
     const collector = collectorOverride ?? await this.collector(sessionId);
     const inspection = await collector.inspectRuntime(2_000);
-    const gradeRank = (grade: string | undefined): number =>
-      grade === "A" ? 3 : grade === "B" ? 2 : 1;
     const eligibleKeys = new Set(
       inspection.snapshots
         .filter((snapshot) =>
           snapshot.key &&
           snapshot.key !== primaryKey &&
-          gradeRank(snapshot.evidenceGrade) >= 2 &&
           snapshot.connected !== false &&
           Boolean(snapshot.rect && snapshot.rect.width > 0 && snapshot.rect.height > 0),
         )

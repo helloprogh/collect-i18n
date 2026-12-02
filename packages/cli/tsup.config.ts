@@ -30,6 +30,7 @@ export default defineConfig({
   noExternal: [
     "@collect-i18n/analyzer",
     "@collect-i18n/core",
+    "@collect-i18n/marker",
     "@collect-i18n/excel",
     "@collect-i18n/runner",
     "@collect-i18n/runtime",

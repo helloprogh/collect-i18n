@@ -58,6 +58,12 @@ function shellNeeded(command) {
 
 /** Run a command; on failure print captured output and abort. */
 function run(command, args, { capture = false, timeoutMs = 12 * 60 * 1000, cwd = repositoryRoot } = {}) {
+  // pnpm exec exposes the actual package-manager script even on Windows
+  // installations that deliberately have no global pnpm.cmd shim.
+  if (command === "pnpm" && process.env.npm_execpath) {
+    args = [process.env.npm_execpath, ...args];
+    command = process.execPath;
+  }
   const result = spawnSync(command, args, {
     cwd,
     shell: shellNeeded(command),
@@ -113,7 +119,15 @@ try {
   // ---------------------------------------------------------------- install
   const zipBytes = statSync(options.zip).size;
   if (zipBytes < 1_000_000) fail(`skill zip suspiciously small (${zipBytes} bytes)`);
-  run("unzip", ["-q", options.zip, "-d", extractedZip]);
+  if (process.platform === "win32") {
+    const quote = value => "'" + value.replaceAll("'", "''") + "'";
+    run(join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), [
+      "-NoProfile", "-NonInteractive", "-Command",
+      `$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory(${quote(options.zip)}, ${quote(extractedZip)})`,
+    ]);
+  } else {
+    run("unzip", ["-q", options.zip, "-d", extractedZip]);
+  }
   const zipCliDirectory = join(extractedZip, "collect-i18n", "cli");
   const packagedVersion = JSON.parse(readFileSync(join(zipCliDirectory, "package.json"), "utf8")).version;
   if (packagedVersion !== expectedVersion) fail(`packaged engine version ${packagedVersion} != repository version ${expectedVersion}`);
@@ -186,8 +200,9 @@ try {
   if (!tgzName) fail("pnpm pack produced no tarball");
   if (!tgzName.includes(expectedVersion)) fail(`tarball ${tgzName} does not carry version ${expectedVersion}`);
   const extractedTgz = join(tgzDir, "package");
-  // --force-local: GNU tar reads "C:/..." as a remote host otherwise.
-  run("tar", ["-xzf", join(tgzDir, tgzName), "-C", tgzDir, ...(process.platform === "win32" ? ["--force-local"] : [])]);
+  // A relative archive name avoids GNU tar treating C:/ as a remote host,
+  // without relying on --force-local (unsupported by Windows' BSD tar).
+  run("tar", ["-xzf", tgzName, "-C", tgzDir], { cwd: tgzDir });
   const tgzVersion = JSON.parse(readFileSync(join(extractedTgz, "cli", "package.json"), "utf8")).version;
   if (tgzVersion !== expectedVersion) fail(`tarball engine version ${tgzVersion} != ${expectedVersion}`);
   const tgzDoctor = bootstrap(join(extractedTgz, "cli"), ["doctor"]);

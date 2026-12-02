@@ -1,10 +1,4 @@
-import type {
-  ActionHint,
-  LocaleKey,
-  Occurrence,
-  RouteHint,
-  SourceLocation,
-} from '@collect-i18n/core'
+import type { LocaleKey } from '@collect-i18n/core'
 
 export interface LocaleFile {
   locale: 'zh-cn' | 'en-us'
@@ -15,17 +9,9 @@ export interface LocaleFile {
 }
 
 export interface AnalysisDiagnostic {
-  code:
-    | 'invalid_json'
-    | 'invalid_locale_value'
-    | 'duplicate_key'
-    | 'missing_target_file'
-    | 'source_parse_error'
-    | 'dynamic_translation_key'
-    | 'untranslated_ui_literal'
+  code: 'invalid_json' | 'invalid_locale_value' | 'duplicate_key' | 'missing_target_file'
   severity: 'info' | 'warning' | 'error'
   message: string
-  location?: SourceLocation
   details?: Record<string, unknown>
 }
 
@@ -36,19 +22,17 @@ export interface LocaleCatalog {
 }
 
 export interface SourceScanResult {
-  occurrences: Occurrence[]
-  routeHints: RouteHint[]
-  actionHints: ActionHint[]
+  routeHints: []
+  actionHints: []
   diagnostics: AnalysisDiagnostic[]
-  scannedFiles: string[]
-  /** Router history mode detected from vue-router factory calls. */
+  scannedFiles: []
   routerMode?: 'hash' | 'history'
 }
 
 export interface ProjectAnalysis {
   catalog: LocaleCatalog
   source: SourceScanResult
-  unusedKeys: LocaleKey[]
-  unknownKeys: string[]
+  unusedKeys: []
+  unknownKeys: []
   routerMode?: 'hash' | 'history'
 }

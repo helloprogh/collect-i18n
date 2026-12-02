@@ -13,25 +13,11 @@ export const ProjectConfigSchema = z
   .object({
     version: z.literal(1).default(1),
     projectRoot: z.string().min(1),
+    i18n: z.object({
+      module: z.string().min(1).default('src/i18n/index.ts'),
+      exportName: z.string().regex(/^[A-Za-z_$][\w$]*$/u).default('i18n'),
+    }).default({ module: 'src/i18n/index.ts', exportName: 'i18n' }),
     stateDirectory: z.string().min(1).default('.collect-i18n'),
-    source: z
-      .object({
-        include: z
-          .array(z.string().min(1))
-          .default(['src/**/*.{vue,ts,tsx,js,jsx}']),
-        exclude: z
-          .array(z.string().min(1))
-          .default(['**/node_modules/**', '**/dist/**', '**/.git/**']),
-        translationCallees: z
-          .array(z.string().regex(/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/u))
-          .max(50)
-          .default([]),
-      })
-      .default({
-        include: ['src/**/*.{vue,ts,tsx,js,jsx}'],
-        exclude: ['**/node_modules/**', '**/dist/**', '**/.git/**'],
-        translationCallees: [],
-      }),
     locales: z
       .object({
         source: LocaleCodeSchema.default('zh-cn'),
@@ -237,34 +223,6 @@ export const MockRuleSchema = z
 export type MockRule = z.infer<typeof MockRuleSchema>
 export type MockRuleInput = z.input<typeof MockRuleSchema>
 
-export const OccurrenceKindSchema = z.enum([
-  'native_dom',
-  'text_range',
-  'component_prop',
-  'imperative_service',
-])
-
-export const OccurrenceSchema = z
-  .object({
-    id: z.string().min(1),
-    keyPath: z.string().min(1),
-    kind: OccurrenceKindSchema,
-    location: SourceLocationSchema,
-    expression: z.string().min(1),
-    component: z.string().min(1).optional(),
-    property: z.string().min(1).optional(),
-    service: z.string().min(1).optional(),
-    serviceMethod: z.string().min(1).optional(),
-    teleported: z.boolean().default(false),
-    dynamic: z.boolean().default(false),
-    confidence: z.number().min(0).max(1),
-    routeHints: z.array(RouteHintSchema).default([]),
-    actionHints: z.array(ActionHintSchema).default([]),
-  })
-  .strict()
-
-export type Occurrence = z.infer<typeof OccurrenceSchema>
-
 export const BoundingBoxSchema = z
   .object({
     x: z.number(),
@@ -400,10 +358,6 @@ export const SessionSummarySchema = z
 export const EvidenceSchema = z
   .object({
     key: z.string().min(1),
-    occurrenceId: z.string().min(1).optional(),
-    binding: z.string().min(1).optional(),
-    evidenceGrade: z.enum(['A', 'B', 'C']),
-    evidenceProof: z.string().min(1),
     text: z.string(),
     route: z.string().min(1),
     rect: BoundingBoxSchema,
@@ -412,14 +366,6 @@ export const EvidenceSchema = z
     capturedAt: z.string().datetime({ offset: true }),
     source: z.enum(['deterministic', 'agent', 'manual']),
     plan: z.unknown().optional(),
-    causalProbe: z
-      .object({
-        verified: z.literal(true),
-        originalGrade: z.literal('B'),
-        originalProof: z.string().min(1).optional(),
-      })
-      .strict()
-      .optional(),
   })
   .strict()
 
@@ -445,7 +391,6 @@ export const AgentTaskSchema = z
     sessionId: z.string().min(1),
     key: LocaleKeySchema,
     status: TaskStatusSchema,
-    occurrences: z.array(OccurrenceSchema),
     routeHints: z.array(RouteHintSchema).default([]),
     actionHints: z.array(ActionHintSchema).default([]),
     attempts: z.number().int().nonnegative().default(0),

@@ -1,6 +1,6 @@
-import type { Locator } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { describe, expect, it, vi } from "vitest";
-import { LOADING_INDICATOR_SELECTORS, LOADING_INDICATOR_SELECTOR_LIST, DEFAULT_DROPDOWN_OPTION_SELECTORS, DEFAULT_DIALOG_SELECTORS, DEFAULT_SWEEP_SELECTORS, DEFAULT_TOAST_HOST_SELECTORS, CollectorError, captureMarkerSpec, clickResolvedLocator, collectorErrorCode, computeTargetBlocked, cropClipForTarget, isBrowserGoneError, isCausalProbeSafe, isLoadingElement, loadingSamplePoints, markerTolerantRegExp, mergedDialogSelectors, mergedDropdownOptionSelectors, mergedLoadingSelectors, mergedToastHostSelectors, resolveProjectUrl, resolveSweepSelectors, sameRouteUrl, stripInlineMarkers } from "./collector.js";
+import { LOADING_INDICATOR_SELECTORS, LOADING_INDICATOR_SELECTOR_LIST, DEFAULT_DROPDOWN_OPTION_SELECTORS, DEFAULT_DIALOG_SELECTORS, DEFAULT_SWEEP_SELECTORS, DEFAULT_TOAST_HOST_SELECTORS, BrowserCollector, CollectorError, captureMarkerSpec, clickResolvedLocator, collectorErrorCode, computeTargetBlocked, cropClipForTarget, isBrowserGoneError, isLoadingElement, loadingSamplePoints, markerTolerantRegExp, mergedDialogSelectors, mergedDropdownOptionSelectors, mergedLoadingSelectors, mergedToastHostSelectors, resolveProjectUrl, resolveSweepSelectors, sameRouteUrl, stripInlineMarkers } from "./collector.js";
 
 describe("isBrowserGoneError", () => {
   it("detects crashed-browser Playwright errors", () => {
@@ -54,30 +54,6 @@ describe("captureMarkerSpec", () => {
     expect(marker.style).toContain("border:4px solid #ef4444");
     expect(Object.keys(marker)).toEqual(["id", "style"]);
     expect(JSON.stringify(marker)).not.toContain("keyPath");
-  });
-});
-
-describe("isCausalProbeSafe", () => {
-  it("only replays read-only plans in an isolated canary page", () => {
-    expect(isCausalProbeSafe()).toBe(true);
-    expect(isCausalProbeSafe({
-      version: 1,
-      targetKey: "settings.title",
-      mocks: [],
-      steps: [
-        { type: "goto", path: "/settings" },
-        { type: "hover", locator: { kind: "testId", value: "advanced-help" } },
-        { type: "waitForKey", key: "settings.advancedHelp" },
-      ],
-    })).toBe(true);
-    expect(isCausalProbeSafe({
-      version: 1,
-      targetKey: "form.required",
-      mocks: [],
-      steps: [
-        { type: "click", locator: { kind: "testId", value: "submit" } },
-      ],
-    })).toBe(false);
   });
 });
 
@@ -188,6 +164,48 @@ describe("clickResolvedLocator", () => {
     await clickResolvedLocator(locator, 3_000);
 
     expect(directCheck).toHaveBeenCalledWith({ timeout: 3_000, force: true });
+  });
+});
+
+describe("Key-only visible target selection", () => {
+  it("requires the requested live key, marker kind, positive visibility and an intersecting rect", async () => {
+    const rect = { x: 20, y: 30, width: 80, height: 24 };
+    const valid = { key: "wanted", kind: "marker", visible: true, text: "相同文本", rect };
+    const rescan = vi.fn();
+    const collector = new BrowserCollector({ baseUrl: "http://localhost:5173", artifactDir: ".", userDataDir: "." });
+    const page = {
+      url: () => "http://localhost:5173/",
+      evaluate: async (callback: (value: unknown) => unknown, value: unknown) => callback(value),
+    } as unknown as Page;
+    Object.assign(collector, { page });
+    vi.stubGlobal("innerWidth", 1000);
+    vi.stubGlobal("innerHeight", 700);
+    vi.stubGlobal("document", {});
+    vi.stubGlobal("location", { href: "http://localhost:5173/" });
+    const targets = vi.fn(() => [valid]);
+    vi.stubGlobal("window", { __COLLECT_I18N__: { targets, rescan } });
+    try {
+      expect(await collector.captureVisibleTargets(["wanted", "wanted"])).toEqual([
+        { key: "wanted", binding: "marker", text: "相同文本", route: "http://localhost:5173/", rect },
+      ]);
+      expect(rescan).toHaveBeenCalled();
+      const invalid = [
+        { ...valid, key: "other" }, { ...valid, kind: "legacy" },
+        { ...valid, visible: false }, { ...valid, visible: undefined },
+        { ...valid, rect: undefined }, { ...valid, rect: { ...rect, width: 0 } },
+        { ...valid, rect: { ...rect, x: 1000 } }, { ...valid, rect: { ...rect, y: -24 } },
+      ];
+      for (const candidate of invalid) {
+        targets.mockReturnValue([candidate] as typeof valid[]);
+        expect(await collector.captureVisibleTargets(["wanted"])).toEqual([]);
+      }
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("strips current protocol boundaries from action names, not just old inline tokens", () => {
+    const marked = "打开\u2064\u2060\u2063\u2062\u2061\u2064";
+    expect(stripInlineMarkers(marked)).toBe("打开");
+    expect(markerTolerantRegExp("打开").test(marked)).toBe(true);
   });
 });
 

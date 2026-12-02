@@ -54,7 +54,7 @@ collect-i18n doctor
 
 ### `init`
 
-创建或覆盖 `.collect-i18n/config.json`，扫描语言包与源码，并同步本地索引。返回项目 ID、词条数、occurrence、路由/动作提示、未使用/未知 key 与诊断。
+创建或覆盖 `.collect-i18n/config.json`，扫描语言包与源码，并同步本地索引。返回项目 ID、Key 数量、路由线索与诊断。采集任务以 Key 为唯一身份，不以源码调用位置区分任务。
 
 ```text
 collect-i18n init
@@ -84,9 +84,9 @@ collect-i18n run --output <absolute-xlsx-path> --deadline-minutes 120
 
 `nextAction=deterministic_continue` 表示确定性窗口提前结束但会话仍在运行，应继续轮询同一会话 `status` 直至 `pending`/`running` 归零，随后 `export` 刷新工作簿；`--deterministic-timeout-minutes` 默认按词条数自适应 `max(15, ceil(total/60))`。
 
-确定性队列会直接接受 A 级 Host DOM 证据。可靠路由上的 B 级 Vue 组件证据会先在隔离页面执行一次无副作用 Canary；只有目标 occurrence 随 Canary 精确变化后才提升为 A 级并截图。Canary 失败只会把任务转交 Agent，不会使用相似文本生成证据。
+确定性队列通过 vue-i18n 全局 Composer 的 postTranslation Handler 获取 Key，并附加确定性零宽 Marker。DOM Scanner 直接识别文本节点、属性和表单 value；不依赖 VNode Host roots、Occurrence 或 Canary。只有找到可见 Marker 节点并成功截图，任务才标记完成。
 
-确定性阶段还包含四条有界的内容展开通路：R3 滚屏（窗口与页面内滚动容器步进，至多 12 步并带稳定性早退）、R7 控件扫描（树展开图标、分页「下一页」按钮、以及逐轮打开的级联/下拉/日期选择面板等纯客户端控件，每轮至多 6 次点击、每路由至多 8 轮，不触碰任何表单或动作按钮）、R8 通用交互扫描（先点击未展开的 [role=tab]，再点击原生 button/[role=button]，每轮 1 个目标、至多 10 轮，点击后等待瞬态内容挂载、批量截图、Escape 收尾；全部基于 ARIA 语义，不依赖任何组件库选择器）与 R9 运行时证据镜像（插桩在每个 t() 值流经时——包括画布 formatter、瞬态 toast、命令式弹窗——把「键 → 渲染文本」追加到离屏镜像条；扫描结束后把镜像条临时拉回视口，对仍未取证但有镜像记录的键逐条截图为 B 级证据，随后恢复隐藏）。动态拼接来源的 needs_manual 键一旦在 DOM 或镜像中真实实例化即自动转正为 captured；死键永不实例化，留在人工队列。
+确定性阶段还包含四条有界的内容展开通路：R3 滚屏（窗口与页面内滚动容器步进，至多 12 步并带稳定性早退）、R7 控件扫描（树展开图标、分页「下一页」按钮、以及逐轮打开的级联/下拉/日期选择面板等纯客户端控件，每轮至多 6 次点击、每路由至多 8 轮，不触碰任何表单或动作按钮）、R8 通用交互扫描（先点击未展开的 [role=tab]，再点击原生 button/[role=button]，每轮 1 个目标、至多 10 轮，点击后等待瞬态内容挂载、批量截图、Escape 收尾；全部基于 ARIA 语义，不依赖任何组件库选择器）。动态拼接来源的 needs_manual 键一旦在 DOM 或镜像中真实实例化即自动转正为 captured；死键永不实例化，留在人工队列。
 
 **中文界面守卫**：上下文 `addInitScript` 在应用脚本前把常见语言存储键预置为 `browser.locale`（默认 `zh-CN`）；会话首个路由若抽样渲染文本与 zh-cn 原文零匹配（如英文占位界面），自动带 `?locale=zh-CN&lang=zh-CN` 重访一次再继续。
 
@@ -248,10 +248,10 @@ collect-i18n import --session <session-id> --file <absolute-xlsx-path> --apply
   "version": 1,
   "projectRoot": "<absolute-project-root>",
   "stateDirectory": ".collect-i18n",
+  "i18n": { "module": "src/i18n/index.ts", "exportName": "i18n" },
   "source": {
     "include": ["src/**/*.{vue,ts,tsx,js,jsx}"],
-    "exclude": ["**/node_modules/**", "**/dist/**", "**/.git/**"],
-    "translationCallees": ["translate", "i18nBridge.lookup"]
+    "exclude": ["**/node_modules/**", "**/dist/**", "**/.git/**"]
   },
   "locales": {
     "source": "zh-cn",
@@ -284,7 +284,7 @@ collect-i18n import --session <session-id> --file <absolute-xlsx-path> --apply
 }
 ```
 
-`source.translationCallees` 用于登记项目封装的翻译函数，按完整调用名精确匹配；内置的 `t`、`$t` 和常见 i18n 对象调用无需重复配置。未配置的普通业务函数不会被当作翻译调用。
+`i18n.module` 指向项目创建并导出 Vue I18n 实例的模块，`i18n.exportName` 指定具名导出（默认 `i18n`）。采集 Bootstrap 导入同一个 ESM 模块实例，在应用首次挂载前注册全局 Composer Handler；不扫描或改写业务翻译函数。
 
 当前服务以编程方式启动 Vite；`app.devCommand`、`app.workingDirectory` 和 `app.healthPath` 会保存用于项目描述，但不是当前启动器的执行入口。0.1.0 启动器实际消费 `app.baseUrl`、`browser.headless`、`browser.viewport`、`browser.locale`、`browser.cookies`、`browser.localeCookie` 与 `browser.timeoutMs`；`instrumentation.enabled` 必须为 `true`，否则运行时采集会拒绝启动。`instrumentation.devOnly` 当前仅作为版本化配置保留。修改 `baseUrl` 时必须使用回环地址和一个空闲端口。
 

@@ -42,17 +42,6 @@ function migrateLegacyState(projectRoot: string, stateDirectory: string, databas
   } catch { /* Path rewriting is best-effort; absolute legacy paths stay readable. */ }
 }
 
-function evidenceGradeRank(grade: unknown): number {
-  return grade === "A" ? 3 : grade === "B" ? 2 : grade === "C" ? 1 : 0;
-}
-
-function isNonVisualOccurrence(occurrence: unknown): boolean {
-  if (typeof occurrence !== "object" || occurrence === null) return false;
-  const item = occurrence as { property?: unknown; component?: unknown };
-  const property = typeof item.property === "string" ? item.property.toLowerCase() : "";
-  if (property.startsWith("aria-")) return true;
-  return property === "title" && !item.component;
-}
 export type EventOrigin = "system" | "deterministic" | "agent" | "manual" | "unknown";
 
 export interface StoredTask {
@@ -63,14 +52,12 @@ export interface StoredTask {
   stage: "deterministic" | "agent" | "manual";
   chinese: string;
   relativeFile: string;
-  occurrences: unknown[];
   routeHints: unknown[];
   actionHints: unknown[];
   attempts: number;
   lastError?: string;
   /** ISO datetime of the last task update; used by fair next-task ordering. */
   updatedAt?: string;
-  /** Set when the session pre-classified or finalize classified the task as skipped (no_source_occurrence / non_visual_source_only). */
   skipReason?: string | null;
   plan?: unknown;
 }
@@ -119,13 +106,7 @@ export function representativeRouteTasks(
   const signatures = new Set<string>();
   for (const task of ordered) {
     const section = task.keyPath.split(".").slice(0, 2).join(".");
-    const kinds = task.occurrences
-      .map(asRecord)
-      .filter((item): item is Record<string, unknown> => Boolean(item))
-      .map((item) => `${String(item.kind ?? "unknown")}:${String(item.service ?? "")}`)
-      .sort()
-      .join("+");
-    const signature = `${section}|${kinds}`;
+    const signature = section;
     if (task.id !== anchor.id && signatures.has(signature)) continue;
     signatures.add(signature);
     selected.push(task);
@@ -145,15 +126,6 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function isDynamicOccurrence(occurrence: unknown): boolean {
-  return (
-    typeof occurrence === "object" &&
-    occurrence !== null &&
-    "dynamic" in occurrence &&
-    (occurrence as { dynamic?: unknown }).dynamic === true
-  );
-}
-
 export function preferredAgentRoute(task: StoredTask): string | undefined {
   const hints = task.routeHints
     .map(asRecord)
@@ -169,7 +141,8 @@ export function preferredAgentRoute(task: StoredTask): string | undefined {
       || right.confidence - left.confidence
       || left.path.localeCompare(right.path),
     );
-  return hints[0]?.path;
+  const planRoute = asRecord(task.plan)?.route;
+  return (typeof planRoute === "string" && planRoute.startsWith("/") ? planRoute : undefined) ?? hints[0]?.path;
 }
 
 /** Interaction potential of a task: how much a plan for this key can
@@ -178,14 +151,7 @@ export function agentActionScore(task: StoredTask): number {
   const actionableHints = task.actionHints.filter(
     (hint) => typeof hint === "object" && hint !== null,
   ).length;
-  const imperativeOccurrences = task.occurrences.filter(
-    (occurrence) =>
-      typeof occurrence === "object" &&
-      occurrence !== null &&
-      "kind" in occurrence &&
-      String((occurrence as { kind?: unknown }).kind) === "imperative_service",
-  ).length;
-  return Math.min(actionableHints, 5) * 2_000 + Math.min(imperativeOccurrences, 2) * 800;
+  return Math.min(actionableHints, 5) * 2_000;
 }
 
 export function agentTaskPriority(task: StoredTask): number {
@@ -200,7 +166,7 @@ export function agentTaskPriority(task: StoredTask): number {
     (task.attempts > 0 ? 100_000 : 0) +
     agentActionScore(task) +
     Math.min(reliableRoutes, 2) * 300 +
-    (task.occurrences.length > 0 ? 200 : -500)
+    0
   );
 }
 
@@ -236,7 +202,6 @@ export interface FinalizeUnresolvedResult {
   skippedNoSource: string[];
   skippedNonVisual: string[];
   needsManual: string[];
-  /** Deletable dead keys: no source occurrence anywhere in the project. */
   deadKeys: FinalizeDeadKey[];
 }
 
@@ -329,7 +294,6 @@ export class StateStore {
         root TEXT NOT NULL UNIQUE,
         config_json TEXT NOT NULL,
         router_mode TEXT,
-        has_unresolved_dynamic INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -341,15 +305,6 @@ export class StateStore {
         relative_file TEXT NOT NULL,
         json_path TEXT NOT NULL,
         PRIMARY KEY (project_id, key_path),
-        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
-      );
-      CREATE TABLE IF NOT EXISTS occurrences (
-        project_id TEXT NOT NULL,
-        id TEXT NOT NULL,
-        key_path TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        data_json TEXT NOT NULL,
-        PRIMARY KEY (project_id, id),
         FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
       );
       CREATE TABLE IF NOT EXISTS sessions (
@@ -395,7 +350,6 @@ export class StateStore {
         source TEXT NOT NULL,
         screenshot_path TEXT NOT NULL,
         screenshot_sha256 TEXT,
-        evidence_grade TEXT,
         route TEXT NOT NULL,
         data_json TEXT NOT NULL,
         captured_at TEXT NOT NULL,
@@ -440,65 +394,42 @@ export class StateStore {
     if (!projectColumns.some((column) => column.name === "router_mode")) {
       this.db.exec("ALTER TABLE projects ADD COLUMN router_mode TEXT");
     }
-    if (!projectColumns.some((column) => column.name === "has_unresolved_dynamic")) {
-      this.db.exec("ALTER TABLE projects ADD COLUMN has_unresolved_dynamic INTEGER NOT NULL DEFAULT 0");
-    }
     const evidenceColumns = this.db.prepare("PRAGMA table_info(evidence)").all() as Array<{ name: string }>;
     if (!evidenceColumns.some((column) => column.name === "screenshot_sha256")) {
       this.db.exec("ALTER TABLE evidence ADD COLUMN screenshot_sha256 TEXT");
-    }
-    if (!evidenceColumns.some((column) => column.name === "evidence_grade")) {
-      this.db.exec("ALTER TABLE evidence ADD COLUMN evidence_grade TEXT");
     }
     const taskColumns = this.db.prepare("PRAGMA table_info(tasks)").all() as Array<{ name: string }>;
     if (!taskColumns.some((column) => column.name === "skip_reason")) {
       this.db.exec("ALTER TABLE tasks ADD COLUMN skip_reason TEXT");
     }
-    const routeStatsColumns = this.db.prepare("PRAGMA table_info(agent_route_stats)").all() as Array<{ name: string }>;
-    if (!routeStatsColumns.some((column) => column.name === "plans")) {
+    const routeColumns = this.db.prepare("PRAGMA table_info(agent_route_stats)").all() as Array<{ name: string }>;
+    if (!routeColumns.some((column) => column.name === "plans")) {
       this.db.exec("ALTER TABLE agent_route_stats ADD COLUMN plans INTEGER NOT NULL DEFAULT 0");
     }
-    const legacyEvidence = this.db.prepare(
-      "SELECT id,data_json FROM evidence WHERE screenshot_sha256 IS NULL OR evidence_grade IS NULL",
-    ).all() as Array<{ id: string; data_json: string }>;
-    const hydrateEvidence = this.db.prepare(
-      "UPDATE evidence SET screenshot_sha256=?,evidence_grade=? WHERE id=?",
-    );
-    for (const row of legacyEvidence) {
-      const data = parseJson<{ screenshotSha256?: string; evidenceGrade?: string }>(row.data_json, {});
-      hydrateEvidence.run(data.screenshotSha256 ?? null, data.evidenceGrade ?? null, row.id);
-    }
-    // Older databases may already contain repeated hashes. Keep the strongest
-    // (then newest) row before enforcing content identity for future writes.
-    const duplicateGroups = this.db.prepare(`
-      SELECT session_id,task_id,screenshot_sha256
-      FROM evidence
-      WHERE screenshot_sha256 IS NOT NULL
-      GROUP BY session_id,task_id,screenshot_sha256
-      HAVING COUNT(*)>1
-    `).all() as Array<{ session_id: string; task_id: string; screenshot_sha256: string }>;
-    const duplicateRows = this.db.prepare(`
-      SELECT id,evidence_grade,captured_at,rowid
-      FROM evidence
-      WHERE session_id=? AND task_id=? AND screenshot_sha256=?
-    `);
-    const deleteEvidence = this.db.prepare("DELETE FROM evidence WHERE id=?");
-    for (const group of duplicateGroups) {
-      const rows = duplicateRows.all(group.session_id, group.task_id, group.screenshot_sha256) as Array<{
-        id: string; evidence_grade: string | null; captured_at: string; rowid: number
-      }>;
-      rows.sort((left, right) =>
-        evidenceGradeRank(right.evidence_grade) - evidenceGradeRank(left.evidence_grade)
-        || right.captured_at.localeCompare(left.captured_at)
-        || right.rowid - left.rowid,
-      );
-      for (const duplicate of rows.slice(1)) deleteEvidence.run(duplicate.id);
-    }
-    this.db.exec(`
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_evidence_task_sha
-      ON evidence(session_id,task_id,screenshot_sha256)
-      WHERE screenshot_sha256 IS NOT NULL;
-    `);
+    // Pre-v0.9 databases allowed several screenshots per Key. Preserve the
+    // first successful capture (the same rule as addEvidence), then enforce
+    // Key identity with a new index name: idx_evidence_task_sha in older
+    // databases indexed task/hash rather than session/Key.
+    this.transaction(() => {
+      const legacyEvidence = this.db.prepare("SELECT id,data_json FROM evidence WHERE screenshot_sha256 IS NULL")
+        .all() as Array<{ id: string; data_json: string }>;
+      const backfill = this.db.prepare("UPDATE evidence SET screenshot_sha256=? WHERE id=?");
+      for (const row of legacyEvidence) {
+        const data = asRecord(parseJson<unknown>(row.data_json, {}));
+        backfill.run(typeof data?.screenshotSha256 === "string" ? data.screenshotSha256 : null, row.id);
+      }
+      this.db.exec(`
+        DELETE FROM evidence WHERE rowid IN (
+          SELECT rowid FROM (
+            SELECT rowid, ROW_NUMBER() OVER (
+              PARTITION BY session_id,key_path ORDER BY captured_at,rowid
+            ) AS position FROM evidence
+          ) WHERE position>1
+        );
+        DROP INDEX IF EXISTS idx_evidence_task_sha;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_evidence_session_key_unique ON evidence(session_id,key_path);
+      `);
+    });
   }
 
   syncProject(projectRoot: string, config: unknown, analysis: ProjectAnalysis): string {
@@ -508,23 +439,15 @@ export class StateStore {
     this.transaction(() => {
       const active = this.db.prepare("SELECT id FROM sessions WHERE project_id=? AND status='running' LIMIT 1").get(projectId) as { id: string } | undefined;
       if (active) throw new Error(`项目存在活动采集会话，请先停止服务：${active.id}`);
-      const hasUnresolvedDynamic = analysis.source.diagnostics.some(
-        (diagnostic) => diagnostic.code === "dynamic_translation_key",
-      );
-      this.db.prepare("INSERT INTO projects(id, root, config_json, router_mode, has_unresolved_dynamic, created_at, updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET root=excluded.root,config_json=excluded.config_json,router_mode=excluded.router_mode,has_unresolved_dynamic=excluded.has_unresolved_dynamic,updated_at=excluded.updated_at")
-        .run(projectId, root, JSON.stringify(config), analysis.routerMode ?? null, hasUnresolvedDynamic ? 1 : 0, now, now);
+      this.db.prepare("INSERT INTO projects(id, root, config_json, router_mode, created_at, updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET root=excluded.root,config_json=excluded.config_json,router_mode=excluded.router_mode,updated_at=excluded.updated_at")
+        .run(projectId, root, JSON.stringify(config), analysis.routerMode ?? null, now, now);
       // Refreshing the shared catalog while a session is active would make its
       // task-to-key joins observe a half-new snapshot, so the active-session
       // guard and the replacement live in this same write transaction.
       this.db.prepare("DELETE FROM locale_keys WHERE project_id=?").run(projectId);
-      this.db.prepare("DELETE FROM occurrences WHERE project_id=?").run(projectId);
       const insertKey = this.db.prepare("INSERT INTO locale_keys(project_id,key_path,chinese,english,relative_file,json_path) VALUES(?,?,?,?,?,?)");
       for (const key of analysis.catalog.keys) {
         insertKey.run(projectId, key.keyPath, key.sourceText, key.targetText ?? null, key.relativeFile, JSON.stringify(key.jsonPath));
-      }
-      const insertOccurrence = this.db.prepare("INSERT INTO occurrences(project_id,id,key_path,kind,data_json) VALUES(?,?,?,?,?)");
-      for (const occurrence of analysis.source.occurrences) {
-        insertOccurrence.run(projectId, occurrence.id, occurrence.keyPath, occurrence.kind, JSON.stringify(occurrence));
       }
     });
     return projectId;
@@ -546,55 +469,9 @@ export class StateStore {
         WHERE project_id=?
       `).run(id, projectId);
       const keys = this.db.prepare("SELECT key_path FROM session_locale_keys WHERE session_id=? ORDER BY key_path").all(id) as Array<{ key_path: string }>;
-      const occurrenceRows = this.db.prepare(
-        "SELECT key_path,data_json FROM occurrences WHERE project_id=? ORDER BY key_path",
-      ).all(projectId) as Array<{ key_path: string; data_json: string }>;
-      const occurrencesByKey = new Map<string, Array<Record<string, unknown>>>();
-      for (const row of occurrenceRows) {
-        const values = occurrencesByKey.get(row.key_path) ?? [];
-        values.push(parseJson<Record<string, unknown>>(row.data_json, {}));
-        occurrencesByKey.set(row.key_path, values);
-      }
-      const project = this.db.prepare(
-        "SELECT has_unresolved_dynamic FROM projects WHERE id=?",
-      ).get(projectId) as { has_unresolved_dynamic: number } | undefined;
-      const hasUnresolvedDynamic = Number(project?.has_unresolved_dynamic ?? 0) === 1;
       const insertTask = this.db.prepare("INSERT INTO tasks(id,session_id,key_path,status,stage,last_error,skip_reason,updated_at) VALUES(?,?,?,?,?,?,?,?)");
       for (const key of keys) {
-        const parsed = occurrencesByKey.get(key.key_path) ?? [];
-        const noSource = parsed.length === 0;
-        const nonVisualOnly = !noSource && parsed.every(isNonVisualOccurrence);
-        if (noSource && hasUnresolvedDynamic) {
-          const taskId = stableId("task", `${id}:${key.key_path}`);
-          const message = "存在无法静态解析的动态 i18n 调用，需运行时或人工确认";
-          insertTask.run(taskId, id, key.key_path, "needs_manual", "manual", message, null, now);
-          this.addEvent(id, "task.needs_manual", {
-            taskId,
-            keyPath: key.key_path,
-            stage: "manual",
-            origin: "system",
-            reason: "unresolved_dynamic_source",
-          });
-          continue;
-        }
-        if (noSource || nonVisualOnly) {
-          const taskId = stableId("task", `${id}:${key.key_path}`);
-          const reason = noSource ? "no_source_occurrence" : "non_visual_source_only";
-          insertTask.run(taskId, id, key.key_path, "skipped", "agent", null, reason, now);
-          this.addEvent(id, "task.skipped", { taskId, keyPath: key.key_path, stage: "agent", origin: "system", reason });
-          continue;
-        }
-        const deterministic = parsed.some((occurrence) =>
-          (occurrence.kind === "native_dom" || occurrence.kind === "text_range" || occurrence.kind === "component_prop") && (
-            (typeof occurrence.location === "object" && occurrence.location !== null &&
-              "file" in occurrence.location && /(?:^|\/)src\/App\.vue$/i.test(String((occurrence.location as { file?: unknown }).file))) ||
-            (Array.isArray(occurrence.routeHints) && occurrence.routeHints.some((hint) =>
-              typeof hint === "object" && hint !== null &&
-              "confidence" in hint && Number((hint as { confidence?: unknown }).confidence) >= 0.8,
-            ))
-          ),
-        );
-        insertTask.run(stableId("task", `${id}:${key.key_path}`), id, key.key_path, deterministic ? "pending" : "needs_agent", deterministic ? "deterministic" : "agent", null, null, now);
+        insertTask.run(stableId("task", `${id}:${key.key_path}`), id, key.key_path, "pending", "deterministic", null, null, now);
       }
       this.addEvent(id, "session.created", { projectId, keyCount: keys.length, origin: "system" });
     });
@@ -678,7 +555,7 @@ export class StateStore {
   }
 
   session(sessionId: string): Record<string, unknown> | undefined {
-    return this.db.prepare(`SELECT s.*, p.root AS project_root, p.has_unresolved_dynamic FROM sessions s JOIN projects p ON p.id=s.project_id WHERE s.id=?`).get(sessionId) as Record<string, unknown> | undefined;
+    return this.db.prepare(`SELECT s.*, p.root AS project_root FROM sessions s JOIN projects p ON p.id=s.project_id WHERE s.id=?`).get(sessionId) as Record<string, unknown> | undefined;
   }
 
   /** Router history mode detected for the project, if any. */
@@ -839,20 +716,9 @@ export class StateStore {
    */
   nextAgentTask(sessionId: string, excludedRoutes: string[] = [], maxAnchorsPerRoute = MAX_AGENT_ANCHORS_PER_ROUTE, excludeTaskIds: ReadonlySet<string> = new Set()): StoredTask | undefined {
     const excluded = new Set(excludedRoutes);
-    // Zero-occurrence keys are confirmed non-renderable and belong to
-    // finalize's skippedNoSource; never hand them to an Agent as an anchor.
-    // excludedTaskIds lets a caller (run auto-drive) enforce one-shot picks.
-    // The listing is cursor-paginated: a hard 2_000-row cap silently hid the
-    // tail of very large agent queues from anchor selection.
-    const withOccurrences = this.listAllTasks(sessionId, ["needs_agent"])
-      .filter((task) => task.occurrences.length > 0 && !excludeTaskIds.has(task.id));
-    // Prefer anchors with at least one concrete literal occurrence. Keys that
-    // only match dynamic template interpolation are low-confidence and mostly
-    // non-renderable; they stay in the queue and are anchored on only after
-    // every static anchor has been processed.
-    const staticCandidates = withOccurrences.filter((task) =>
-      task.occurrences.some((occurrence) => !isDynamicOccurrence(occurrence)));
-    const tasks = staticCandidates.length > 0 ? staticCandidates : withOccurrences;
+    // Every unresolved Key remains eligible for Agent discovery.
+    const tasks = this.listAllTasks(sessionId, ["needs_agent"])
+      .filter((task) => !excludeTaskIds.has(task.id));
     const routeCounts = new Map<string, number>();
     const routeActionScores = new Map<string, number>();
     for (const task of tasks) {
@@ -863,11 +729,8 @@ export class StateStore {
     }
     const candidateRoutes = [...routeCounts.keys()];
     const saturated = new Set(this.saturatedRoutes(sessionId));
-    // Verification A: only saturated routes remain -> no anchor. The Agent
-    // phase ends cleanly instead of spinning on low-yield repeats.
-    if (candidateRoutes.length > 0 && candidateRoutes.every((route) => saturated.has(route))) {
-      return undefined;
-    }
+    // Unknown-route Keys remain eligible even if every known route is
+    // saturated. allowRoute below excludes only tasks on saturated routes.
     const routeBudget = this.routePlanCounts(sessionId);
     const unsaturated = candidateRoutes.filter((route) => !saturated.has(route));
     const unsaturatedUnderBudget = unsaturated.filter(
@@ -911,49 +774,23 @@ export class StateStore {
     // Cursor-paginated so the route census covers queues beyond the
     // interactive 2_000-row cap.
     const candidates = this.listAllTasks(sessionId, ["needs_agent"])
-      .filter((task) => task.occurrences.length > 0)
       .filter((task) => route ? preferredAgentRoute(task) === route : task.relativeFile === anchor.relativeFile);
     const selected = representativeRouteTasks(candidates, anchor, limit);
-    const sourceFiles = new Set<string>();
     const sections = new Map<string, number>();
-    const countsByKind = new Map<string, number>();
-    const countsByService = new Map<string, number>();
     for (const task of candidates) {
       const section = task.keyPath.split(".").slice(0, 2).join(".");
       sections.set(section, (sections.get(section) ?? 0) + 1);
-      for (const occurrence of task.occurrences) {
-        const record = asRecord(occurrence);
-        if (!record) continue;
-        if (typeof record.kind === "string") countsByKind.set(record.kind, (countsByKind.get(record.kind) ?? 0) + 1);
-        if (typeof record.service === "string") countsByService.set(record.service, (countsByService.get(record.service) ?? 0) + 1);
-        const location = asRecord(record.location);
-        if (typeof location?.file === "string") sourceFiles.add(location.file);
-      }
     }
     const tasks = selected.map((task) => {
-      const kinds = new Set<string>();
-      const services = new Set<string>();
-      const locations: Array<{ file?: string; line?: number }> = [];
-      for (const occurrence of task.occurrences) {
-        const record = asRecord(occurrence);
-        if (!record) continue;
-        if (typeof record.kind === "string") kinds.add(record.kind);
-        if (typeof record.service === "string") services.add(record.service);
-        const location = asRecord(record.location);
-        const file = typeof location?.file === "string" ? location.file : undefined;
-        const line = typeof location?.line === "number" ? location.line : undefined;
-        if (file) sourceFiles.add(file);
-        if (locations.length < 3 && (file || line !== undefined)) locations.push({ file, line });
-      }
       return {
         id: task.id,
         keyPath: task.keyPath,
         chinese: task.chinese,
         relativeFile: task.relativeFile,
         attempts: task.attempts,
-        kinds: [...kinds],
-        services: [...services],
-        locations,
+        kinds: [],
+        services: [],
+        locations: [],
         actionHints: task.actionHints.slice(0, 5),
       };
     });
@@ -962,23 +799,19 @@ export class StateStore {
       total: candidates.length,
       returned: tasks.length,
       truncated: candidates.length > tasks.length,
-      sourceFiles: [...sourceFiles].sort(),
-      sections: [...sections].map(([name, count]) => ({ name, count })).sort((left, right) => right.count - left.count || left.name.localeCompare(right.name)),
-      countsByKind: Object.fromEntries([...countsByKind].sort()),
-      countsByService: Object.fromEntries([...countsByService].sort()),
+      sourceFiles: [],
+      sections: [...sections].map(([name, count]) => ({ name, count })),
+      countsByKind: {},
+      countsByService: {},
       tasks,
     };
   }
 
   private hydrateTask(
     row: Record<string, unknown>,
-    prefetchedOccurrences?: ReadonlyMap<string, Array<Record<string, unknown>>>,
   ): StoredTask {
-    const occurrences = prefetchedOccurrences?.get(String(row.key_path)) ??
-      (this.db.prepare("SELECT data_json FROM occurrences WHERE project_id=? AND key_path=?").all(row.project_id as string, row.key_path as string) as Array<{ data_json: string }>)
-        .map((item) => parseJson<Record<string, unknown>>(item.data_json, {}));
-    const routeHints = occurrences.flatMap((item) => Array.isArray(item.routeHints) ? item.routeHints : []);
-    const actionHints = occurrences.flatMap((item) => Array.isArray(item.actionHints) ? item.actionHints : []);
+    const routeHints: unknown[] = [];
+    const actionHints: unknown[] = [];
     return {
       id: row.id as string,
       sessionId: row.session_id as string,
@@ -987,7 +820,6 @@ export class StateStore {
       stage: row.stage as StoredTask["stage"],
       chinese: row.chinese as string,
       relativeFile: row.relative_file as string,
-      occurrences,
       routeHints,
       actionHints,
       attempts: Number(row.attempts),
@@ -1000,21 +832,7 @@ export class StateStore {
 
   private hydrateTasks(rows: Array<Record<string, unknown>>): StoredTask[] {
     if (rows.length === 0) return [];
-    const projectId = String(rows[0]!.project_id);
-    const keyPaths = [...new Set(rows.map((row) => String(row.key_path)))];
-    const occurrenceRows = this.db.prepare(`
-      SELECT key_path,data_json
-      FROM occurrences
-      WHERE project_id=? AND key_path IN (${keyPaths.map(() => "?").join(",")})
-      ORDER BY key_path
-    `).all(projectId, ...keyPaths) as Array<{ key_path: string; data_json: string }>;
-    const occurrencesByKey = new Map<string, Array<Record<string, unknown>>>();
-    for (const occurrence of occurrenceRows) {
-      const values = occurrencesByKey.get(occurrence.key_path) ?? [];
-      values.push(parseJson<Record<string, unknown>>(occurrence.data_json, {}));
-      occurrencesByKey.set(occurrence.key_path, values);
-    }
-    return rows.map((row) => this.hydrateTask(row, occurrencesByKey));
+    return rows.map((row) => this.hydrateTask(row));
   }
 
   submitPlan(taskId: string, plan: unknown): void {
@@ -1091,39 +909,24 @@ export class StateStore {
       needsManual: [],
       deadKeys: [],
     };
-    const hasUnresolvedDynamic = Number(this.session(sessionId)?.has_unresolved_dynamic ?? 0) === 1;
 
     this.transaction(() => {
       const update = this.db.prepare(
         "UPDATE tasks SET status=?,stage=?,last_error=NULL,skip_reason=?,updated_at=? WHERE id=? AND status='needs_agent'",
       );
       for (const task of unresolved) {
-        const noSource = task.occurrences.length === 0;
-        const nonVisualOnly =
-          !noSource && task.occurrences.every((occurrence) => isNonVisualOccurrence(occurrence));
-        const nextStatus: TaskStatus = (noSource && !hasUnresolvedDynamic) || nonVisualOnly
-          ? "skipped"
-          : "needs_manual";
-        const nextStage = nextStatus === "needs_manual" ? "manual" : task.stage;
-        const reason = noSource
-          ? hasUnresolvedDynamic ? "unresolved_dynamic_source" : "no_source_occurrence"
-          : nonVisualOnly
-            ? "non_visual_source_only"
-            : "assisted_manual_fallback";
+        const nextStatus: TaskStatus = "needs_manual";
+        const nextStage = "manual";
+        const reason = "no_visible_key_marker";
         const changed = update.run(
           nextStatus,
           nextStage,
-          nextStatus === "skipped" ? reason : null,
+          null,
           new Date().toISOString(),
           task.id,
         );
         if (Number(changed.changes) !== 1) continue;
-        if (reason === "no_source_occurrence") {
-          result.skippedNoSource.push(task.keyPath);
-          result.deadKeys.push({ keyPath: task.keyPath, file: task.relativeFile });
-        }
-        else if (reason === "non_visual_source_only") result.skippedNonVisual.push(task.keyPath);
-        else result.needsManual.push(task.keyPath);
+        result.needsManual.push(task.keyPath);
         this.addEvent(sessionId, `task.${nextStatus}`, {
           taskId: task.id,
           keyPath: task.keyPath,
@@ -1144,50 +947,23 @@ export class StateStore {
       if (evidence.key !== task.keyPath) {
         throw new Error(`Evidence key ${evidence.key} does not match task key ${task.keyPath}`);
       }
-      const gradeRank = evidenceGradeRank(evidence.evidenceGrade);
-      const requiredRank = evidence.source === "deterministic" ? 3 : evidence.source === "agent" ? 2 : 1;
-      if (gradeRank < requiredRank) {
-        throw new Error(
-          `${evidence.source} evidence for ${task.keyPath} requires grade ${
-            evidence.source === "deterministic" ? "A" : evidence.source === "agent" ? "B" : "C"
-          }, received ${evidence.evidenceGrade ?? "C"}`,
-        );
-      }
       const session = this.session(task.sessionId);
       if (!session || session.status !== "running") throw new Error(`会话已结束，不能写入截图证据：${task.sessionId}`);
       const existing = this.db.prepare(`
-        SELECT id,source,screenshot_path,evidence_grade,data_json,captured_at
+        SELECT id,source,screenshot_path,data_json,captured_at
         FROM evidence
-        WHERE session_id=? AND task_id=? AND screenshot_sha256=?
+        WHERE session_id=? AND key_path=?
         LIMIT 1
-      `).get(task.sessionId, taskId, evidence.screenshotSha256) as {
-        id: string; source: string; screenshot_path: string; evidence_grade: string | null;
+      `).get(task.sessionId, task.keyPath) as {
+        id: string; source: string; screenshot_path: string;
         data_json: string; captured_at: string
       } | undefined;
       if (existing) {
         id = existing.id;
-        // Identical pixels are one piece of evidence. Only replace its
-        // provenance when the new observation is at least as strong, so a
-        // later manual observation cannot downgrade deterministic A evidence.
-        if (gradeRank >= evidenceGradeRank(existing.evidence_grade)) {
-          this.db.prepare(`
-            UPDATE evidence
-            SET source=?,screenshot_path=?,screenshot_sha256=?,evidence_grade=?,route=?,data_json=?,captured_at=?
-            WHERE id=?
-          `).run(
-            evidence.source,
-            evidence.screenshotPath,
-            evidence.screenshotSha256,
-            evidence.evidenceGrade ?? "C",
-            evidence.route,
-            JSON.stringify(evidence),
-            evidence.capturedAt,
-            existing.id,
-          );
-        }
+        // A Key has one evidence record per session. Keep the first successful screenshot; later sightings do not create duplicate captures.
       } else {
-        this.db.prepare("INSERT INTO evidence(id,session_id,task_id,key_path,source,screenshot_path,screenshot_sha256,evidence_grade,route,data_json,captured_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-          .run(id, task.sessionId, taskId, task.keyPath, evidence.source, evidence.screenshotPath, evidence.screenshotSha256, evidence.evidenceGrade ?? "C", evidence.route, JSON.stringify(evidence), evidence.capturedAt);
+        this.db.prepare("INSERT INTO evidence(id,session_id,task_id,key_path,source,screenshot_path,screenshot_sha256,route,data_json,captured_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+          .run(id, task.sessionId, taskId, task.keyPath, evidence.source, evidence.screenshotPath, evidence.screenshotSha256, evidence.route, JSON.stringify(evidence), evidence.capturedAt);
       }
       const now = new Date().toISOString();
       this.db.prepare("UPDATE tasks SET status='captured',last_error=NULL,updated_at=? WHERE id=?").run(now, taskId);
@@ -1212,23 +988,10 @@ export class StateStore {
   localeCatalog(sessionId: string, englishRoot: string): Array<{ keyPath: string; chinese: string; english?: string; relativeFile: string; targetFile: string; jsonPath: string[]; screenshotPath?: string; screenshotSha256?: string; deprecated?: boolean; nonVisual?: boolean; deadKey?: boolean; manualReason?: string }> {
     const rows = this.db.prepare(`
       SELECT k.*, t.status AS task_status, t.skip_reason, (
-        SELECT e.screenshot_path
-        FROM evidence e
-        WHERE e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path
-        ORDER BY e.captured_at DESC,e.rowid DESC
-        LIMIT 1
+        SELECT e.screenshot_path FROM evidence e WHERE e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path ORDER BY e.captured_at DESC,e.rowid DESC LIMIT 1
       ) screenshot_path, (
-        SELECT e.data_json
-        FROM evidence e
-        WHERE e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path
-        ORDER BY e.captured_at DESC,e.rowid DESC
-        LIMIT 1
-      ) evidence_json, (
-        SELECT COUNT(1)
-        FROM occurrences o
-        WHERE o.project_id=(SELECT s.project_id FROM sessions s WHERE s.id=k.session_id)
-          AND o.key_path=k.key_path
-      ) occurrence_count
+        SELECT e.data_json FROM evidence e WHERE e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path ORDER BY e.captured_at DESC,e.rowid DESC LIMIT 1
+      ) evidence_json
       FROM session_locale_keys k
       JOIN tasks t ON t.session_id=k.session_id AND t.key_path=k.key_path
       WHERE k.session_id=?
@@ -1240,18 +1003,7 @@ export class StateStore {
         keyPath: row.key_path as string,
         chinese: row.chinese as string,
         english: row.english as string | undefined,
-        deprecated: row.task_status === "skipped" && row.skip_reason === "no_source_occurrence",
-        nonVisual: row.task_status === "skipped" && row.skip_reason === "non_visual_source_only",
-        // needs_manual with zero source occurrences: the dynamic-reference
-        // guard routed this unreachable key to manual instead of skip.
-        // Flag it so the reviewer can prune it without investigating.
-        deadKey: row.task_status === "needs_manual" && Number(row.occurrence_count) === 0,
-        // Human-oriented reason for anything still in the manual queue, so
-        // batch processing can group identical causes (dynamic source,
-        // canvas-rendered text, unreachable key...).
-        manualReason: row.task_status === "needs_manual"
-          ? String(row.skip_reason ?? (Number(row.occurrence_count) === 0 ? "no_source_occurrence" : "manual_fallback"))
-          : undefined,
+        manualReason: row.task_status === "needs_manual" ? String(row.skip_reason ?? "no_visible_key_marker") : undefined,
         relativeFile: row.relative_file as string,
         targetFile: join(resolve(englishRoot), row.relative_file as string),
         jsonPath: parseJson<string[]>(row.json_path, (row.key_path as string).split(".")),
@@ -1363,12 +1115,12 @@ export class StateStore {
   }
 
   listEvidence(sessionId: string, limit = 500): Array<Record<string, unknown>> {
-    return (this.db.prepare("SELECT id,task_id,key_path,source,screenshot_path,screenshot_sha256,evidence_grade,route,data_json,captured_at FROM evidence WHERE session_id=? ORDER BY captured_at DESC LIMIT ?").all(sessionId, Math.max(1, Math.min(limit, 2_000))) as Array<Record<string, unknown>>)
+    return (this.db.prepare("SELECT id,task_id,key_path,source,screenshot_path,screenshot_sha256,route,data_json,captured_at FROM evidence WHERE session_id=? ORDER BY captured_at DESC LIMIT ?").all(sessionId, Math.max(1, Math.min(limit, 2_000))) as Array<Record<string, unknown>>)
       .map((row) => ({ ...row, data: parseJson(row.data_json, {}) }));
   }
 
   evidence(evidenceId: string): Record<string, unknown> | undefined {
-    return this.db.prepare("SELECT id,session_id,task_id,key_path,source,screenshot_path,screenshot_sha256,evidence_grade,route,data_json,captured_at FROM evidence WHERE id=?").get(evidenceId) as Record<string, unknown> | undefined;
+    return this.db.prepare("SELECT id,session_id,task_id,key_path,source,screenshot_path,screenshot_sha256,route,data_json,captured_at FROM evidence WHERE id=?").get(evidenceId) as Record<string, unknown> | undefined;
   }
 
   events(sessionId: string, after = 0): StoredEvent[] {

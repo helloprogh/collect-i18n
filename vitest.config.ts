@@ -6,6 +6,7 @@ const source = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 export default defineConfig({
   resolve: {
     alias: {
+      '@collect-i18n/marker': source('./packages/marker/src/index.ts'),
       '@collect-i18n/core': source('./packages/core/src/index.ts'),
       '@collect-i18n/analyzer': source('./packages/analyzer/src/index.ts'),
       '@collect-i18n/runtime': source('./packages/runtime/src/index.ts'),

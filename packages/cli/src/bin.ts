@@ -32,9 +32,6 @@ async function analyze(config: ProjectConfig) {
   return analyzeProject({
     projectRoot: config.projectRoot,
     roots: config.locales.roots,
-    include: config.source.include,
-    exclude: config.source.exclude,
-    translationCallees: config.source.translationCallees,
   });
 }
 
@@ -320,7 +317,7 @@ const program = new Command();
 program
   .name("collect-i18n")
   .description("Vue 国际化词条运行时证据采集、截图与四列 Excel 往返工具")
-  .version("0.8.0")
+  .version("0.9.0")
   .option("--project <path>", "Vue 项目根目录", process.cwd())
   .option("--json", "输出稳定的 JSON 协议")
   .option("--non-interactive", "禁用交互提示");
@@ -346,7 +343,6 @@ program.command("init")
       projectRoot,
       configFile,
       localeKeys: analysis.catalog.keys.length,
-      occurrences: analysis.source.occurrences.length,
       routeHints: analysis.source.routeHints.length,
       actionHints: analysis.source.actionHints.length,
       unusedKeys: analysis.unusedKeys.length,
@@ -364,7 +360,7 @@ program.command("scan")
     const store = await StateStore.open(projectRoot);
     const projectId = store.syncProject(projectRoot, config, analysis);
     store.close();
-    output(command, "scan", { projectId, keys: analysis.catalog.keys.length, occurrences: analysis.source.occurrences.length, routes: analysis.source.routeHints.length, actions: analysis.source.actionHints.length, diagnostics: [...analysis.catalog.diagnostics, ...analysis.source.diagnostics] });
+    output(command, "scan", { projectId, keys: analysis.catalog.keys.length, routes: analysis.source.routeHints.length, actions: analysis.source.actionHints.length, diagnostics: [...analysis.catalog.diagnostics, ...analysis.source.diagnostics] });
   });
 
 program.command("start")
@@ -566,8 +562,7 @@ program.command("run")
         if (!task) break;
         driveAttempted.add(String(task.id));
         const planStartedAt = Date.now();
-        const occurrences = ((task as { occurrences?: Array<{ routeHints?: Array<{ path?: string; source?: string }> }> }).occurrences ?? []);
-        const hints = occurrences.flatMap((occurrence) => occurrence.routeHints ?? []);
+        const hints = (task.routeHints ?? []) as Array<{ path?: string; source?: string }>;
         const route = hints.find((hint) => hint.source === "router_config")?.path ?? hints[0]?.path ?? "/";
         const plan = {
           version: 1 as const,
