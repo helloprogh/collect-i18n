@@ -150,18 +150,9 @@ importers:
 
   packages/analyzer:
     dependencies:
-      '@babel/parser':
-        specifier: ^7.28.0
-        version: 7.29.7
       '@collect-i18n/core':
         specifier: workspace:*
         version: link:../core
-      '@vue/compiler-dom':
-        specifier: ^3.5.0
-        version: 3.5.40
-      '@vue/compiler-sfc':
-        specifier: ^3.5.0
-        version: 3.5.40
       fast-glob:
         specifier: ^3.3.0
         version: 3.3.3
