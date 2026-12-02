@@ -424,8 +424,8 @@ right.captured_at.localeCompare(left.captured_at)
     }
     this.db.exec(`
       CREATE UNIQUE INDEX IF NOT EXISTS idx_evidence_task_sha
-      ON evidence(session_id,task_id,screenshot_sha256)
-      WHERE screenshot_sha256 IS NOT NULL;
+      ON evidence(session_id,key_path)
+      ;
     `);
   }
 
@@ -955,7 +955,7 @@ right.captured_at.localeCompare(left.captured_at)
         FROM evidence
         WHERE session_id=? AND task_id=? AND screenshot_sha256=?
         LIMIT 1
-      `).get(task.sessionId, taskId, evidence.screenshotSha256) as {
+      `).get(task.sessionId, task.keyPath) as {
         id: string; source: string; screenshot_path: string;
         data_json: string; captured_at: string
       } | undefined;

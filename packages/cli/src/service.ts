@@ -509,7 +509,7 @@ export class LocalService {
       )
       .sort((left, right) => Number(right.confidence) - Number(left.confidence))[0]?.path;
     if (hinted) return hinted;
-    return undefined;
+    return "/";
   }
 
   private async runDeterministicQueue(sessionId: string): Promise<void> {    if (this.deterministicRunning || this.stopping) return;
