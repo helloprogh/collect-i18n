@@ -82,7 +82,7 @@ decode(encode(key)) === key
 - `packages/marker`：Marker 协议、编码、解码和单元测试。
 - `packages/runtime`：Key Registry、DOM 文本/属性扫描和 MutationObserver。
 - `packages/vite-vue`：轻量 Vite Bootstrap 插件，不再改写业务翻译表达式。
-- `packages/analyzer`：语言包目录发现和 Key Catalog；路由发现作为导航辅助，不作为 Key 身份。
+- `packages/analyzer`：语言包目录发现和 Key Catalog；路由模式由项目配置指定，不扫描业务翻译调用。
 - `packages/runner`：Playwright 浏览器采集与受限 TriggerPlan。
 - `packages/cli`：本地服务、SQLite、任务队列和会话生命周期。
 - `packages/excel`：四列 Excel 导出和安全回稿写回。
