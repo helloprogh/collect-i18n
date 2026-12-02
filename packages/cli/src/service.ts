@@ -712,13 +712,6 @@ export class LocalService {
     if (candidates.some((task) => !handledKeys.has(task.keyPath))) {
       newlyCaptured += await this.captureInteractionSweptVisible(sessionId, collector, group, handledKeys);
     }
-    // R9: runtime evidence mirror — every translation value that flowed
-    // through t() is recorded offscreen by the instrumentation, so canvas
-    // formatters, transient toasts and imperative dialogs yield evidence
-    // even though their final widget never stayed in the DOM.
-    if (candidates.some((task) => !handledKeys.has(task.keyPath))) {
-      newlyCaptured += await this.captureMirrorVisible(sessionId, collector, group, handledKeys);
-    }
     // Final pass: keys the batches never resolved. The per-key fallback is
     // a short waitForKey (1-2s) cadence bounded per visit: a route with
     // hundreds of below-fold rows must not grind the window on individual
@@ -747,7 +740,7 @@ export class LocalService {
       fallbackRemaining -= 1;
       store.markTask(task.id, "running", undefined, ["pending"]);
       try {
-        const target = await collector.waitForKey(task.keyPath, 1_500, "B");
+        const target = await collector.waitForKey(task.keyPath, 1_500);
         const evidence = await collector.capture(target, "deterministic");
         store.addEvidence(task.id, evidence);
         newlyCaptured += 1;
@@ -962,40 +955,6 @@ export class LocalService {
    * manual because its source is dynamic gets promoted the moment its
    * rendered value shows up.
    */
-  private async captureMirrorVisible(
-    sessionId: string,
-    collector: BrowserCollector,
-    group: readonly TaskPoolEntry[],
-    handledKeys: Set<string>,
-  ): Promise<number> {
-    const store = this.store!;
-    const groupIds = new Set(group.map((task) => task.id));
-    const entries = await collector.mirrorEntries();
-    if (entries.length === 0) return 0;
-    const mirrorKeys = new Set(entries.map((entry) => entry.key));
-    const notYetHandled = store.listTaskSummaries(sessionId, ["pending", "needs_agent", "needs_manual"])
-      .filter((task) => !handledKeys.has(task.keyPath) && mirrorKeys.has(task.keyPath))
-      .slice(0, 60);
-    let newlyCaptured = 0;
-    for (const task of notYetHandled) {
-      if (this.manualActive) return newlyCaptured;
-      try {
-        const evidence = await collector.captureMirrorEvidence(task.keyPath);
-        if (!evidence) continue;
-        handledKeys.add(task.keyPath);
-        store.addEvidence(task.id, evidence);
-        newlyCaptured += 1;
-      } catch (error) {
-        handledKeys.add(task.keyPath);
-        // Mirror-pool tasks were never set running: guard with the unresolved
-        // set instead so the demotion still applies but cannot clobber a
-        // concurrently captured task.
-        if (groupIds.has(task.id)) store.markTask(task.id, "needs_agent", describeFailure(error), ["pending", "needs_agent", "needs_manual"]);
-      }
-    }
-    return newlyCaptured;
-  }
-
   private async executeAgent(taskId: string, planValue: unknown): Promise<Record<string, unknown>> {
     const store = this.store!;
     const task = store.task(taskId);

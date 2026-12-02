@@ -87,7 +87,7 @@ Treat the workbook as delivered once export succeeds. Treat screenshot collectio
 
 When Agent work is exhausted, run `manual open --session <id>` to activate the next remaining task. Return the Studio URL and summarize the exact target Key, Chinese text, route hints, and any last error.
 
-The human performs normal business operations in the opened project. The tool listens for the target runtime binding across native DOM, text Range, Vue component Host roots (including fragments, slots, and Teleport), and Element Plus service nodes. Safe component evidence may be causally verified in an isolated canary page; side-effecting actions are never replayed for that probe. When the key appears, the tool automatically highlights and screenshots it. The human does not manually crop or label screenshots.
+The human performs normal business operations in the opened project. The tool listens for the exact Key Marker in real DOM text nodes, supported attributes and form values, including content rendered through slots, nested components and Teleport. When a visible marker appears, the tool automatically highlights and screenshots its DOM element. Repeated instances of the same Key share one task and one screenshot. Strings that never enter the DOM are outside the collector's scope. The human does not manually crop or label screenshots.
 
 Repeat `manual open` only after the previous target is captured or the user asks to move on.
 
