@@ -32,8 +32,8 @@ function scanElement(registry: KeyRegistryApi, element: Element): void {
 function scanNode(registry: KeyRegistryApi, node: Node): void {
   if (node.nodeType === 3) { addText(registry, node as Text); return; }
   if (node.nodeType !== 1 && node.nodeType !== 9 && node.nodeType !== 11) return;
-  if (node instanceof Element) {
-    scanElement(registry, node);
+  if (node.nodeType === 1) {
+    scanElement(registry, node as Element);
     return;
   }
   for (const child of node.childNodes) scanNode(registry, child);
@@ -59,29 +59,32 @@ export function installKeyCollectorRuntime(documentRef: Document = document): Ke
   const registry = new KeyRegistry();
   const scan = (root: ParentNode = documentRef): void => scanKeyMarkers(root, registry);
   scan();
-  const observer = new MutationObserver(records => {
+  const MutationObserverCtor = documentRef.defaultView?.MutationObserver;
+  if (!MutationObserverCtor) throw new Error('MutationObserver is required for key collection');
+  const observer = new MutationObserverCtor(records => {
     const roots = new Set<Node>();
     for (const record of records) {
       if (record.type === 'childList') {
         for (const removed of record.removedNodes) {
-          if (removed instanceof Element) {
-            registry.removeElement(removed);
-            for (const descendant of removed.querySelectorAll('*')) registry.removeElement(descendant);
+          if (removed.nodeType === 1) {
+            const element = removed as Element;
+            registry.removeElement(element);
+            for (const descendant of element.querySelectorAll('*')) registry.removeElement(descendant);
           }
         }
-        for (const added of record.addedNodes) if (added instanceof Element || added instanceof Text) roots.add(added);
+        for (const added of record.addedNodes) if (added.nodeType === 1 || added.nodeType === 3) roots.add(added);
         if (record.target instanceof Element) { registry.removeElement(record.target); roots.add(record.target); }
-      } else if (record.type === 'characterData' && record.target instanceof Text) {
-        const owner = record.target.parentElement;
+      } else if (record.type === 'characterData' && record.target.nodeType === 3) {
+        const owner = (record.target as Text).parentElement;
         if (owner) { registry.removeElement(owner); roots.add(owner); }
-      } else if (record.type === 'attributes' && record.target instanceof Element) {
-        registry.removeElement(record.target);
+      } else if (record.type === 'attributes' && record.target.nodeType === 1) {
+        registry.removeElement(record.target as Element);
         roots.add(record.target);
       }
     }
     for (const root of roots) {
-      if (root instanceof Text) addText(registry, root);
-      else scan(root);
+      if (root.nodeType === 3) addText(registry, root as Text);
+      else scan(root as ParentNode);
     }
   });
   observer.observe(documentRef.documentElement, {
