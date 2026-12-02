@@ -192,18 +192,8 @@ export interface EventPage {
 }
 
 /** One no-source (dead) key plus the locale file it can be removed from. */
-export interface FinalizeDeadKey {
-  keyPath: string;
-  /** Relative locale file (the Chinese source) containing the key. */
-  file: string;
-}
-
 export interface FinalizeUnresolvedResult {
-  skippedNoSource: string[];
-  skippedNonVisual: string[];
   needsManual: string[];
-  /** Deletable dead keys: no source occurrence anywhere in the project. */
-  deadKeys: FinalizeDeadKey[];
 }
 
 function stableId(prefix: string, value: string): string {
