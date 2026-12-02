@@ -5,7 +5,7 @@ description: "Operate Collect I18n for real Vue 3/Vite/Vue I18n projects: diagno
 
 # Collect I18n
 
-Use the stable `collect-i18n` CLI as the execution and truth layer. Let the local service own scanning, browser state, request mocks, evidence, SQLite state, Excel generation, and file writes. Use Agent reasoning only to turn a queued task's source evidence into the bounded TriggerPlan DSL.
+Use the stable `collect-i18n` CLI as the execution and truth layer. Let the local service own scanning, browser state, request mocks, evidence, SQLite state, Excel generation, and file writes. Use Agent reasoning only to move the browser to a state where a queued Key is rendered, using route hints and visible page context to create a bounded TriggerPlan. Key is the only task identity; do not use source occurrence locations or translation-text similarity.
 
 ## Resolve the CLI first
 
@@ -61,17 +61,17 @@ Present progress using only returned fields, for example:
 
 ### 2. Process the Agent queue
 
-Call `agent next --session <id>`. It returns the persisted end-to-end `deadlineAt` and `remainingSeconds`; do not estimate the budget from wall-clock memory. If `done` is true, leave the loop. `reason: deadline_reached` means finalize and export immediately. The response includes `routeBatch`: section/kind/service counts and source files for all unresolved tasks on the selected route, plus a deliberately small representative task sample.
+Call `agent next --session <id>`. It returns the persisted end-to-end `deadlineAt` and `remainingSeconds`; do not estimate the budget from wall-clock memory. If `done` is true, leave the loop. `reason: deadline_reached` means finalize and export immediately. The response may include route-level hints and a small task sample. Treat each Key as the task identity; source locations and occurrence metadata are not part of the capture contract.
 
 For each returned task:
 
 1. Treat `routeBatch` as the unit of work, not the single anchor key. Use its aggregate counts to understand the route; do not enumerate or classify every key in the representative sample. Read each listed source file at most once for that route, using reported occurrence lines and only directly referenced handlers, validation rules, request clients, or local mock fixtures. When `truncated` is true, let runtime checkpoints discover the omitted keys rather than requesting or reconstructing a complete static list.
-2. Build a source-evidenced route coverage path. Start from the route's initial state, then visit the smallest set of high-fan-out states: tabs, drawers, dialogs, validation groups, table loads, request outcomes, and Element Plus services. Insert a `capture` checkpoint after the initial state and after every state transition; each checkpoint records every visible A/B-grade unresolved key before the next transition changes the page.
+2. Build a source-evidenced route coverage path. Start from the route's initial state, then visit the smallest set of high-fan-out states: tabs, drawers, dialogs, validation groups, table loads, request outcomes, and Element Plus services. Insert a `capture` checkpoint after the initial state and after every state transition; each checkpoint records every visible unresolved Key Marker before the next transition changes the page.
 3. Create one strict version-1 TriggerPlan for the route batch, within the 40-step limit. Keep the returned task as `targetKey` and make its state the final state so primary evidence remains attributable. Prefer stable role, label, test-id, or exact source-derived CSS locators. Prefer role locators for semantic radio and checkbox controls: the executor clicks their visible wrapping label even when a component library covers the native input. Use a zero-based locator `index` only when the source proves the same stable locator is intentionally repeated. Use request mocks only when the target is an API success/error state and the response contract is source-evidenced.
 4. Save the JSON below `.collect-i18n/plans/`.
 5. Run `agent submit`, then `agent execute`.
 6. Accept the task only when execution returns evidence with the target key, visible rectangle, route, and screenshot path. Count checkpoint and final-state `additionalEvidence` as completed work. A successful route plan should normally remove dozens of keys; do not create separate plans for keys captured at checkpoints.
-7. On the first failure, call `agent next` again and make one evidence-driven correction only when the task is returned. A task whose occurrences are all `dynamic` is automatically moved to `needs_manual` after its first failed execution; do not try to reopen it with a saved task id. Other tasks move to `needs_manual` after the second failure. Read dynamic expressions before planning so the single allowed attempt is source-evidenced and targets a state that can actually render the catalog key.
+7. On the first failure, call `agent next` again and make one evidence-driven correction only when the task is returned. A task moves to `needs_manual` after the bounded retry budget. Do not infer success from a similar translation string; wait for the exact Key Marker to appear in the DOM.
 
 `agent next` prioritizes the unresolved route with the largest fan-out, then an actionable anchor inside that route. Process one route plan at a time so browser state and failure evidence remain attributable. If the same route remains, make one focused follow-up plan only for states the first route plan missed; do not restart source analysis. Never alter source code to make an Agent plan succeed.
 
@@ -79,13 +79,13 @@ For each returned task:
 
 ### 3. Finalize, deliver on time, and hand off the irreducible remainder
 
-Poll `status` between tasks. When `deadlineAt` is reached, or when `agent next` returns `done`, first require `pending` and `running` to be zero, then run `finalize --session <id>` exactly once. Do not classify keys from prose or coverage targets. Keys with no source occurrence are pre-classified as `skipped` only when the project has no unresolved dynamic translation calls; otherwise they enter `needs_manual` with reason `unresolved_dynamic_source`. Source-only non-visual `aria-*`/native `title` keys remain safely skipped. Finalize re-checks the same predicates and every other unresolved key becomes `needs_manual`.
+Poll `status` between tasks. When `deadlineAt` is reached, or when `agent next` returns `done`, first require `pending` and `running` to be zero, then run `finalize --session <id>` exactly once. Do not classify keys from prose or coverage targets. Do not classify a Key as dead because static source scanning did not find it. Only a valid Marker in a real DOM node can establish that the Key rendered; unresolved Keys remain available for Agent or manual handling.
 
 After finalization, run `export` immediately even if manual items remain. Confirm finalized category counts, unique screenshot count, duplicate evidence count, coverage, manual percentage, row count, and embedded image count.
 
 Treat the workbook as delivered once export succeeds. Treat screenshot collection as fully complete only when no manual items remain. These are separate outcomes.
 
-When Agent work is exhausted, run `manual open --session <id>` to activate the next remaining task. Return the Studio URL and summarize the exact target key, Chinese text, source file, route hints, action hints, and any last error.
+When Agent work is exhausted, run `manual open --session <id>` to activate the next remaining task. Return the Studio URL and summarize the exact target Key, Chinese text, route hints, and any last error.
 
 The human performs normal business operations in the opened project. The tool listens for the target runtime binding across native DOM, text Range, Vue component Host roots (including fragments, slots, and Teleport), and Element Plus service nodes. Safe component evidence may be causally verified in an isolated canary page; side-effecting actions are never replayed for that probe. When the key appears, the tool automatically highlights and screenshots it. The human does not manually crop or label screenshots.
 
@@ -93,7 +93,7 @@ Repeat `manual open` only after the previous target is captured or the user asks
 
 ### 4. Export or import
 
-For export, run `export --session <id> --output <absolute-xlsx-path>`. Confirm the returned row and image counts. The workbook must contain only `中文`, `英文`, `截图`, `Key Path`, in that order. Keys the finalize step classified as deprecated (no source occurrence) are grouped at the end of the sheet with 词条废弃 in the 截图 column. Dead keys (needs_manual with zero source occurrences, held out of the deprecated skip only by unresolved dynamic calls) are grouped after the normal rows with 死键 in the 截图 column. Non-visual keys (every occurrence is an `aria-*` or native `title` property) keep their alphabetical position with 非可视 in the 截图 column.
+For export, run `export --session <id> --output <absolute-xlsx-path>`. Confirm the returned row and image counts. The workbook must contain only `中文`, `英文`, `截图`, `Key Path`, in that order. Every Key remains in the workbook. A Key without a valid screenshot keeps its screenshot cell empty; do not label it dead or deprecated based on source-code absence.
 
 For a translated return, run `import --file <absolute-xlsx-path> --session <id> --dry-run` first. Report duplicate, unknown, missing, or modified-Chinese issues from the JSON response. Run the same command with `--apply` only when validation has no fatal issues and the user's request authorizes importing the return.
 

@@ -20,8 +20,20 @@ export function collectI18nKeyPlugin(options: CollectI18nKeyPluginOptions): Plug
   const i18nModule = path.resolve(projectRoot, options.i18nModule)
   const i18nSpecifier = `/@fs/${i18nModule.replaceAll('\\', '/')}`
   const exportName = options.i18nExport ?? 'i18n'
+  const runtimeFile = options.runtimeImport.startsWith('/@fs/')
+    ? options.runtimeImport.slice('/@fs/'.length)
+    : undefined
 
   return {
+    config() {
+      return {
+        server: {
+          fs: {
+            allow: [projectRoot, path.dirname(i18nModule), ...(runtimeFile ? [path.dirname(runtimeFile)] : [])],
+          },
+        },
+      }
+    },
     name: 'collect-i18n:key-capture',
     enforce: 'pre',
     apply: 'serve',
