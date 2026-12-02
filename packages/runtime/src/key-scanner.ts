@@ -11,7 +11,7 @@ function addText(registry: KeyRegistryApi, node: Text): void {
   if (!parent || SKIP_TAGS.has(parent.tagName)) return;
   const extracted = extractKeyMarkers(node.data);
   for (const marker of extracted.markers) {
-    registry.register({ key: marker.key, element: parent, source: 'text', marker });
+    registry.register({ key: marker.key, element: parent, source: 'text', marker, text: extracted.cleanText });
   }
 }
 
@@ -21,7 +21,7 @@ function scanElement(registry: KeyRegistryApi, element: Element): void {
     if (value === null) continue;
     const extracted = extractKeyMarkers(value);
     for (const marker of extracted.markers) {
-      registry.register({ key: marker.key, element, source: 'attribute', attribute: name, marker });
+      registry.register({ key: marker.key, element, source: 'attribute', attribute: name, marker, text: extracted.cleanText });
     }
   }
   for (const child of element.childNodes) {
@@ -46,8 +46,13 @@ export function scanKeyMarkers(root: ParentNode, registry: KeyRegistryApi): void
 
 export interface KeyCollectorRuntime {
   registry: KeyRegistryApi;
+  targets(key?: string): ReturnType<KeyRegistryApi['getAllVisibleTargets']>;
+  getSnapshot(): ReturnType<KeyRegistryApi['getAllVisibleTargets']>;
+  getVisibleOccurrences(key?: string): ReturnType<KeyRegistryApi['getAllVisibleTargets']>;
+  focus(key: string): ReturnType<KeyRegistryApi['getVisibleTargets']>[number] | undefined;
+  waitForKey(key: string, timeoutMs?: number): Promise<ReturnType<KeyRegistryApi['getVisibleTargets']>[number]>;
+  setTarget(target: { key: string } | null): void;
   rescan(root?: ParentNode): void;
-  waitForKey(key: string, timeoutMs?: number): Promise<void>;
   destroy(): void;
 }
 
@@ -83,14 +88,22 @@ export function installKeyCollectorRuntime(documentRef: Document = document): Ke
     subtree: true, childList: true, characterData: true, attributes: true,
     attributeFilter: [...ATTRIBUTE_NAMES],
   });
+  const targets = (key?: string) => key ? registry.getVisibleTargets(key) : registry.getAllVisibleTargets();
   return {
     registry,
+    targets,
+    getSnapshot: () => registry.getAllVisibleTargets(),
+    getVisibleOccurrences: targets,
+    focus: key => registry.getVisibleTargets(key)[0],
+    setTarget: () => undefined,
     rescan: (root = documentRef) => scan(root),
     waitForKey: (key, timeoutMs = 15_000) => new Promise((resolve, reject) => {
-      if (registry.getVisibleTargets(key).length) { resolve(); return; }
+      const current = registry.getVisibleTargets(key)[0];
+      if (current) { resolve(current); return; }
       const started = Date.now();
       const poll = (): void => {
-        if (registry.getVisibleTargets(key).length) resolve();
+        const found = registry.getVisibleTargets(key)[0];
+        if (found) resolve(found);
         else if (Date.now() - started >= timeoutMs) reject(new Error('key_not_visible:' + key));
         else setTimeout(poll, 100);
       };
@@ -98,4 +111,8 @@ export function installKeyCollectorRuntime(documentRef: Document = document): Ke
     }),
     destroy: () => { observer.disconnect(); registry.destroy(); },
   };
+}
+
+declare global {
+  interface Window { __COLLECT_I18N__?: KeyCollectorRuntime; }
 }
