@@ -937,7 +937,7 @@ export class BrowserCollector {
         this.assertSameOrigin();
       }
 
-      const target = await this.waitForKey(plan.targetKey, 10_000, "B");
+      const target = await this.waitForKey(plan.targetKey, 10_000);
       return this.capture(target, source, plan);
     })();
     // When the deadline wins the race the losing execution keeps running in
@@ -1807,7 +1807,7 @@ export class BrowserCollector {
   }
 
   async listenAndCapture(key: string, timeoutMs = 30 * 60_000): Promise<CollectedEvidence> {
-    const target = await this.waitForKey(key, timeoutMs, "C");
+    const target = await this.waitForKey(key, timeoutMs);
     return this.capture(target, "manual");
   }
 }
