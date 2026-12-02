@@ -20,9 +20,10 @@ function resolvePackageEntry(specifier: string): string {
 export function collectI18nVuePlugin(options: CollectI18nVuePluginOptions): Plugin {
   const projectRoot = path.resolve(options.projectRoot ?? process.cwd());
   const runtimeImport = resolveRuntimeImport(options.runtimeImport);
-  const markerImport = options.markerImport
-    ? asViteFsPath(options.markerImport)
-    : asViteFsPath(resolvePackageEntry('@collect-i18n/marker'));
+  const resolvedMarkerImport = options.markerImport ?? resolvePackageEntry('@collect-i18n/marker');
+  const markerImport = resolvedMarkerImport.startsWith('/')
+    ? asViteFsPath(resolvedMarkerImport)
+    : resolvedMarkerImport;
   const runtimeFile = runtimeImportFilePath(runtimeImport);
   const markerFile = runtimeImportFilePath(markerImport);
   const i18nFile = path.resolve(projectRoot, options.i18nModule);
