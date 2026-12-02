@@ -680,7 +680,7 @@ export class LocalService {
       const result = batchByKey.get(task.keyPath);
       if (result?.evidence) {
         handledKeys.add(task.keyPath);
-        try { store.addEvidence(task.id, result.evidence); newlyCaptured += 1; }
+        try { store.addEvidence(task.id, result.evidence); await collector.markCaptured(task.keyPath); newlyCaptured += 1; }
         catch (error) { if (groupIds.has(task.id)) store.markTask(task.id, "needs_agent", describeFailure(error), ["pending", "running"]); }
         continue;
       }
@@ -746,9 +746,10 @@ export class LocalService {
       fallbackRemaining -= 1;
       store.markTask(task.id, "running", undefined, ["pending"]);
       try {
-        const target = await collector.waitForKey(task.keyPath, 1_500, "B");
+        const target = await collector.waitForKey(task.keyPath, 1_500);
         const evidence = await collector.capture(target, "deterministic");
         store.addEvidence(task.id, evidence);
+        await collector.markCaptured(task.keyPath);
         newlyCaptured += 1;
       } catch (error) {
         if (this.stopping) {
@@ -837,7 +838,7 @@ export class LocalService {
       if (!result) continue;
       handledKeys.add(task.keyPath);
       if (result.evidence) {
-        try { store.addEvidence(task.id, result.evidence); captured += 1; }
+        try { store.addEvidence(task.id, result.evidence); await collector.markCaptured(task.keyPath); captured += 1; }
         catch (error) { if (groupIds.has(task.id)) store.markTask(task.id, "needs_agent", describeFailure(error), ["pending", "running"]); }
       } else if (result.rejected) {
         if (groupIds.has(task.id)) store.markTask(task.id, "needs_agent", result.rejected, ["pending", "running"]);
@@ -978,6 +979,7 @@ export class LocalService {
         return primary;
       }));
       const evidenceId = store.addEvidence(taskId, evidence);
+      await collector.markCaptured(task.keyPath);
       this.recordRouteCapture(task.sessionId, task.keyPath, 1 + additionalEvidence.length);
       return { taskId, evidenceId, evidence, additionalEvidence };
     } catch (error) {
@@ -1045,6 +1047,7 @@ export class LocalService {
       if (!task) continue;
       try {
         const evidenceId = store.addEvidence(task.id, evidence);
+        await collector.markCaptured(key);
         captured.push({ taskId: task.id, keyPath: key, evidenceId });
       } catch {
         // A key may animate away mid-batch; keep the rest.
