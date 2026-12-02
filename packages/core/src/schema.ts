@@ -14,24 +14,6 @@ export const ProjectConfigSchema = z
     version: z.literal(1).default(1),
     projectRoot: z.string().min(1),
     stateDirectory: z.string().min(1).default('.collect-i18n'),
-    source: z
-      .object({
-        include: z
-          .array(z.string().min(1))
-          .default(['src/**/*.{vue,ts,tsx,js,jsx}']),
-        exclude: z
-          .array(z.string().min(1))
-          .default(['**/node_modules/**', '**/dist/**', '**/.git/**']),
-        translationCallees: z
-          .array(z.string().regex(/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/u))
-          .max(50)
-          .default([]),
-      })
-      .default({
-        include: ['src/**/*.{vue,ts,tsx,js,jsx}'],
-        exclude: ['**/node_modules/**', '**/dist/**', '**/.git/**'],
-        translationCallees: [],
-      }),
     locales: z
       .object({
         source: LocaleCodeSchema.default('zh-cn'),
