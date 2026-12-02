@@ -12,6 +12,7 @@ function addText(registry: KeyRegistryApi, node: Text): void {
   let segmentStart = 0;
   for (const marker of extracted.markers) {
     const text = node.data.slice(segmentStart, marker.start);
+    if (!text.trim()) { segmentStart = marker.end; continue; }
     registry.register({
       key: marker.key,
       element: parent,
@@ -33,6 +34,7 @@ function scanElement(registry: KeyRegistryApi, element: Element): void {
     if (value === null) continue;
     const extracted = extractKeyMarkers(value);
     for (const marker of extracted.markers) {
+      if (!extracted.cleanText.trim()) continue;
       registry.register({ key: marker.key, element, source: 'attribute', attribute: name, marker, text: extracted.cleanText });
     }
   }
