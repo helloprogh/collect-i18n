@@ -551,76 +551,28 @@ export class LocalService {
           console.error("[collect-i18n] login bootstrap failed; pending keys demoted to the agent queue", error);
         }
       }
-      // Routes visited in this queue run that produced zero new evidence are
-      // skipped on later rounds (rare: mostly budget-deferred keys); a full
-      // zero-progress sweep stops the loop defensively.
-      const zeroYieldRoutes = new Set<string>();
-      let sweepCaptured = 0;
-      for (;;) {
-        if (this.manualActive) break;
-        // Route grouping needs route hints (derived from occurrences), so this
-        // pass must be complete: use the cursor-paginated listing instead of
-        // the interactive LIMIT caps, which silently dropped the tail beyond
-        // 500 pending keys on large projects.
-        const pending = store.listAllTasks(sessionId, ["pending"]);
-        if (pending.length === 0) break;
-        // R1: visit routes by pending density instead of the alphabetical
-        // key_path order so the window budget is spent on routes with the
-        // most remaining keys. Sparse routes sort last and every round
-        // re-picks the currently densest route. Routes that produced zero
-        // new evidence are skipped on the next round; only when every
-        // remaining route is skipped is the whole set revisited, and a
-        // complete zero-progress sweep stops the queue (budget-deferred
-        // keys stay pending and surface as deterministic_continue).
-        const noRoute: Array<import("./store.js").StoredTask> = [];
-        const groups = new Map<string, Array<import("./store.js").StoredTask>>();
-        for (const task of pending) {
-          const route = this.reliableRoute(task);
-          if (!route) { noRoute.push(task); continue; }
-          const list = groups.get(route) ?? [];
-          list.push(task);
-          groups.set(route, list);
-        }
-        for (const task of noRoute) {
-          store.markTask(task.id, "needs_agent", "No high-confidence route is available", ["pending"]);
-        }
-        if (groups.size === 0) break;
-        const entries = [...groups.entries()]
-          .sort((left, right) => right[1].length - left[1].length || left[0].localeCompare(right[0]));
-        const fresh = entries.filter(([candidate]) => !zeroYieldRoutes.has(candidate));
-        let route: string;
-        let group: Array<import("./store.js").StoredTask>;
-        if (fresh.length > 0) {
-          [route, group] = fresh[0]!;
-        } else {
-          // Every remaining route yielded zero on its last visit. A sweep
-          // that itself produced nothing terminates: nothing will change by
-          // revisiting, so leave deferred keys pending for the next round.
-          if (sweepCaptured === 0) break;
-          sweepCaptured = 0;
-          zeroYieldRoutes.clear();
-          [route, group] = entries[0]!;
-        }
+      // Key-centric capture starts from the configured application entry.
+      // No source-call route hints are required; Agent/Manual can navigate to
+      // additional states for Keys that are not mounted on the initial page.
+      const pending = store.listAllTasks(sessionId, ["pending"]);
+      if (pending.length > 0 && !this.manualActive) {
         try {
           await this.exclusive(() => this.withBrowser(sessionId, async (collector) => {
-            const newlyCaptured = await this.captureDeterministicRoute(sessionId, collector, route, group);
-            sweepCaptured += newlyCaptured;
-            if (newlyCaptured === 0) zeroYieldRoutes.add(route);
+            await this.captureDeterministicRoute(sessionId, collector, "/", pending);
           }));
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          for (const task of group.filter((candidate) => candidate.status === "pending" || candidate.status === "running")) {
-            // The CLI auto-drive can write concurrently; the guard keeps this
-            // demotion from clobbering a task another writer already moved.
-            store.markTask(
-              task.id,
-              this.stopping ? "pending" : "needs_agent",
-              this.stopping ? "Deterministic capture was interrupted" : `Route ${route} failed: ${message}`,
-              ["pending", "running"],
-            );
+          console.error("[collect-i18n] initial Key capture failed", error);
+          if (!this.stopping) {
+            for (const task of store.listAllTasks(sessionId, ["pending", "running"])) {
+              store.markTask(task.id, "needs_agent", message, ["pending", "running"]);
+            }
           }
-          if (this.stopping) break;
-          console.error(`[collect-i18n] deterministic route ${route} failed`, error);
+        }
+        if (!this.stopping && !this.manualActive) {
+          for (const task of store.listAllTasks(sessionId, ["pending"])) {
+            store.markTask(task.id, "needs_agent", "Key is not visible in the initial application state", ["pending"]);
+          }
         }
       }
     } finally { this.deterministicRunning = false; }
