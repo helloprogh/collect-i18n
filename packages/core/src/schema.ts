@@ -27,11 +27,13 @@ export const ProjectConfigSchema = z
         devCommand: z.string().min(1).default('pnpm dev'),
         workingDirectory: z.string().min(1).optional(),
         healthPath: z.string().default('/'),
+        routerMode: z.enum(['hash', 'history']).default('history'),
       })
       .default({
         baseUrl: 'http://127.0.0.1:5173',
         devCommand: 'pnpm dev',
         healthPath: '/',
+        routerMode: 'history',
       }),
     browser: z
       .object({
