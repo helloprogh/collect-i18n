@@ -31,6 +31,7 @@ export const ProjectConfigSchema = z
         devCommand: z.string().min(1).default('pnpm dev'),
         workingDirectory: z.string().min(1).optional(),
         healthPath: z.string().default('/'),
+        viteMode: z.string().min(1).optional(),
       })
       .default({
         baseUrl: 'http://127.0.0.1:5173',
@@ -40,6 +41,7 @@ export const ProjectConfigSchema = z
     browser: z
       .object({
         headless: z.boolean().default(true),
+        channel: z.enum(['chrome', 'msedge', 'chromium']).optional(),
         viewport: z
           .object({
             width: z.number().int().positive().default(1440),
@@ -99,6 +101,8 @@ export const ProjectConfigSchema = z
         sweep: z
           .object({
             enabled: z.boolean().default(true),
+            interactionEnabled: z.boolean().default(true),
+            unsafeButtonPattern: z.string().min(1).max(500).optional(),
             treeExpandSelector: z.string().min(1).max(300).optional(),
             paginationNextSelector: z.string().min(1).max(300).optional(),
             deepWidgetSelector: z.string().min(1).max(300).optional(),

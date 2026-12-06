@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { EvidenceSchema, TriggerPlanSchema } from './schema.js'
+import { EvidenceSchema, ProjectConfigSchema, TriggerPlanSchema } from './schema.js'
 
 const evidence = {
   key: 'fixture.dynamic.label',
@@ -34,5 +34,27 @@ describe('Key-centric boundary contracts', () => {
     })
     expect(plan.mocks).toEqual([])
     expect(plan.targetKey).toBe(evidence.key)
+  })
+
+  it('supports viteMode, browser.channel, and interaction sweep controls in ProjectConfigSchema', () => {
+    const config = ProjectConfigSchema.parse({
+      projectRoot: '/project',
+      app: { viteMode: 'mock' },
+      browser: {
+        channel: 'msedge',
+        sweep: {
+          enabled: true,
+          interactionEnabled: false,
+          unsafeButtonPattern: 'delete|logout',
+        },
+      },
+    })
+    expect(config.app.viteMode).toBe('mock')
+    expect(config.browser.channel).toBe('msedge')
+    expect(config.browser.sweep).toMatchObject({
+      enabled: true,
+      interactionEnabled: false,
+      unsafeButtonPattern: 'delete|logout',
+    })
   })
 })

@@ -35,4 +35,5 @@ export interface ProjectAnalysis {
   unusedKeys: []
   unknownKeys: []
   routerMode?: 'hash' | 'history'
+  discoveredRoutes?: string[]
 }

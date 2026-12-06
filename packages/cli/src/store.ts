@@ -294,6 +294,7 @@ export class StateStore {
         root TEXT NOT NULL UNIQUE,
         config_json TEXT NOT NULL,
         router_mode TEXT,
+        discovered_routes_json TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -394,6 +395,9 @@ export class StateStore {
     if (!projectColumns.some((column) => column.name === "router_mode")) {
       this.db.exec("ALTER TABLE projects ADD COLUMN router_mode TEXT");
     }
+    if (!projectColumns.some((column) => column.name === "discovered_routes_json")) {
+      this.db.exec("ALTER TABLE projects ADD COLUMN discovered_routes_json TEXT");
+    }
     const evidenceColumns = this.db.prepare("PRAGMA table_info(evidence)").all() as Array<{ name: string }>;
     if (!evidenceColumns.some((column) => column.name === "screenshot_sha256")) {
       this.db.exec("ALTER TABLE evidence ADD COLUMN screenshot_sha256 TEXT");
@@ -439,8 +443,10 @@ export class StateStore {
     this.transaction(() => {
       const active = this.db.prepare("SELECT id FROM sessions WHERE project_id=? AND status='running' LIMIT 1").get(projectId) as { id: string } | undefined;
       if (active) throw new Error(`项目存在活动采集会话，请先停止服务：${active.id}`);
-      this.db.prepare("INSERT INTO projects(id, root, config_json, router_mode, created_at, updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET root=excluded.root,config_json=excluded.config_json,router_mode=excluded.router_mode,updated_at=excluded.updated_at")
-        .run(projectId, root, JSON.stringify(config), analysis.routerMode ?? null, now, now);
+      const routerMode = analysis.routerMode ?? analysis.source.routerMode ?? null;
+      const discoveredRoutes = JSON.stringify(analysis.discoveredRoutes ?? []);
+      this.db.prepare("INSERT INTO projects(id, root, config_json, router_mode, discovered_routes_json, created_at, updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET root=excluded.root,config_json=excluded.config_json,router_mode=excluded.router_mode,discovered_routes_json=excluded.discovered_routes_json,updated_at=excluded.updated_at")
+        .run(projectId, root, JSON.stringify(config), routerMode, discoveredRoutes, now, now);
       // Refreshing the shared catalog while a session is active would make its
       // task-to-key joins observe a half-new snapshot, so the active-session
       // guard and the replacement live in this same write transaction.
@@ -562,6 +568,13 @@ export class StateStore {
   projectRouterMode(projectId: string): "hash" | "history" | undefined {
     const row = this.db.prepare("SELECT router_mode FROM projects WHERE id=?").get(projectId) as { router_mode: string | null } | undefined;
     return row?.router_mode === "hash" || row?.router_mode === "history" ? row.router_mode : undefined;
+  }
+
+  /** Static concrete routes discovered from the project's Vue Router configuration. */
+  projectDiscoveredRoutes(projectId: string): string[] {
+    const row = this.db.prepare("SELECT discovered_routes_json FROM projects WHERE id=?").get(projectId) as { discovered_routes_json?: string | null } | undefined;
+    const parsed = parseJson<unknown>(row?.discovered_routes_json, []);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string" && item.startsWith("/")) : [];
   }
 
   latestSession(): Record<string, unknown> | undefined {
@@ -997,15 +1010,32 @@ export class StateStore {
       WHERE k.session_id=?
       ORDER BY k.key_path
     `).all(sessionId) as Array<Record<string, unknown>>;
+    const resolvedEnglishRoot = resolve(englishRoot);
+    let singleTargetFileName: string | undefined;
+    const resolveSingleTargetName = (): string => {
+      if (singleTargetFileName) return singleTargetFileName;
+      for (const candidate of ["en-us.json", "en-US.json", "en_US.json", "en_us.json"]) {
+        if (existsSync(join(resolvedEnglishRoot, candidate))) {
+          singleTargetFileName = candidate;
+          return candidate;
+        }
+      }
+      singleTargetFileName = "en-us.json";
+      return singleTargetFileName;
+    };
     return rows.map((row) => {
       const evidence = parseJson<{ screenshotSha256?: string }>(row.evidence_json, {});
+      const relativeFile = row.relative_file as string;
+      const targetRelativeFile = /^(?:zh[-_]cn)\.json$/i.test(relativeFile)
+        ? resolveSingleTargetName()
+        : relativeFile;
       return {
         keyPath: row.key_path as string,
         chinese: row.chinese as string,
         english: row.english as string | undefined,
         manualReason: row.task_status === "needs_manual" ? String(row.skip_reason ?? "no_visible_key_marker") : undefined,
-        relativeFile: row.relative_file as string,
-        targetFile: join(resolve(englishRoot), row.relative_file as string),
+        relativeFile,
+        targetFile: join(resolvedEnglishRoot, targetRelativeFile),
         jsonPath: parseJson<string[]>(row.json_path, (row.key_path as string).split(".")),
         screenshotPath: row.screenshot_path as string | undefined,
         screenshotSha256: evidence.screenshotSha256,

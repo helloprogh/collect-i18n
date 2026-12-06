@@ -21,7 +21,14 @@ const importReport = ref<ImportReport>();
 const applying = ref(false);
 const mockEnabled = ref(false);
 const mocks = ref([{ id: "request-error", url: "**/api/**", method: "POST", status: 500, body: "" }]);
+const manualQuery = ref("");
+const evidenceQuery = ref("");
+const evidencePage = ref(1);
+const EVIDENCE_PAGE_SIZE = 60;
 let timer: number | undefined;
+let refreshing = false;
+let lastStatusSignature = "";
+let lastEvidenceCount = -1;
 
 const completion = computed(() => {
   const counts = status.value?.counts;
@@ -39,6 +46,28 @@ const automatic = computed(() => status.value?.automatic ?? {
   currentKey: undefined,
 });
 const manualQueue = computed(() => tasks.value.filter((task) => ["needs_manual", "failed"].includes(task.status)));
+const filteredManualQueue = computed(() => {
+  const needle = manualQuery.value.trim().toLowerCase();
+  if (!needle) return manualQueue.value;
+  return manualQueue.value.filter((task) =>
+    task.keyPath.toLowerCase().includes(needle) ||
+    task.chinese.toLowerCase().includes(needle) ||
+    task.relativeFile.toLowerCase().includes(needle),
+  );
+});
+const filteredEvidence = computed(() => {
+  const needle = evidenceQuery.value.trim().toLowerCase();
+  if (!needle) return evidence.value;
+  return evidence.value.filter((item) =>
+    item.key_path.toLowerCase().includes(needle) ||
+    item.route.toLowerCase().includes(needle) ||
+    item.source.toLowerCase().includes(needle),
+  );
+});
+const pagedEvidence = computed(() => {
+  const start = (evidencePage.value - 1) * EVIDENCE_PAGE_SIZE;
+  return filteredEvidence.value.slice(start, start + EVIDENCE_PAGE_SIZE);
+});
 const agentTasks = computed(() => tasks.value.filter((task) => task.status === "needs_agent" || task.stage === "agent" || task.plan));
 const currentAgentTask = computed(() => agentTasks.value.find((task) => task.status === "running"));
 const nextAgentTask = computed(() => tasks.value.find((task) => task.status === "needs_agent"));
@@ -82,42 +111,70 @@ function eventTitle(type: string) {
   return labels[type] ?? type;
 }
 
-async function refresh(silent = false) {
-  if (!sessionId.value) return;
+async function refresh(silent = false, forceDetails = false) {
+  if (!sessionId.value || refreshing) return;
+  refreshing = true;
   if (!silent) loading.value = true;
   try {
+    const nextStatus = await api.status(sessionId.value);
+    const nextSignature = JSON.stringify({
+      status: nextStatus.status,
+      counts: nextStatus.counts,
+      evidenceCount: nextStatus.evidenceCount,
+      phase: nextStatus.automatic?.phase,
+      current: nextStatus.current?.key_path,
+    });
+    const statusChanged = nextSignature !== lastStatusSignature;
+    const evidenceChanged = nextStatus.evidenceCount !== lastEvidenceCount;
+
+    const needTasks = (page.value === "agent" || page.value === "manual") && (forceDetails || statusChanged || tasks.value.length === 0);
+    const needEvidence = (page.value === "evidence" || page.value === "agent") && (forceDetails || evidenceChanged || evidence.value.length === 0);
+    const needEvents = page.value === "agent" && (forceDetails || statusChanged || events.value.length === 0);
+
     const eventCursor = events.value.at(-1)?.id ?? 0;
-    const [nextStatus, nextTasks, nextEvidence, nextEvents] = await Promise.all([
-      api.status(sessionId.value),
-      api.tasks(sessionId.value),
-      api.evidence(sessionId.value),
-      api.events(sessionId.value, eventCursor),
+    const [nextTasks, nextEvidence, nextEvents] = await Promise.all([
+      needTasks ? api.tasks(sessionId.value) : Promise.resolve(undefined),
+      needEvidence ? api.evidence(sessionId.value) : Promise.resolve(undefined),
+      needEvents ? api.events(sessionId.value, eventCursor) : Promise.resolve(undefined),
     ]);
-    if (nextTasks.length !== nextStatus.counts.total) {
-      // A page-size mismatch between the counts and the task listing is a
-      // display gap, not a fault: degrading keeps the workbench usable while
-      // the console warning shows exactly what the server did not send.
-      console.warn(
-        `[collect-i18n] 任务列表不完整：服务端报告 ${nextStatus.counts.total} 个，工作台只收到 ${nextTasks.length} 个`,
-      );
+
+    if (nextTasks) {
+      if (nextTasks.length !== nextStatus.counts.total) {
+        // A page-size mismatch between the counts and the task listing is a
+        // display gap, not a fault: degrading keeps the workbench usable while
+        // the console warning shows exactly what the server did not send.
+        console.warn(
+          `[collect-i18n] 任务列表不完整：服务端报告 ${nextStatus.counts.total} 个，工作台只收到 ${nextTasks.length} 个`,
+        );
+      }
+      tasks.value = nextTasks;
     }
-    status.value = nextStatus;
-    tasks.value = nextTasks;
-    evidence.value = nextEvidence;
-    if (nextEvents.length) {
+    if (nextEvidence) {
+      evidence.value = nextEvidence;
+      lastEvidenceCount = nextStatus.evidenceCount;
+    }
+    if (nextEvents?.length) {
       const merged = new Map(events.value.map((event) => [event.id, event]));
       for (const event of nextEvents) merged.set(event.id, event);
       events.value = [...merged.values()].sort((left, right) => left.id - right.id);
     }
+
+    status.value = nextStatus;
+    lastStatusSignature = nextSignature;
     if (lastCaptured.value && nextStatus.counts.captured > lastCaptured.value) {
       ElNotification({ title: "已捕获目标词条", message: "系统已自动标记并保存截图。", type: "success" });
-      if (selectedTask.value?.status !== "captured") selectedTask.value = nextTasks.find((task) => task.id === selectedTask.value?.id);
+      if (nextTasks && selectedTask.value?.status !== "captured") {
+        selectedTask.value = nextTasks.find((task) => task.id === selectedTask.value?.id);
+      }
     }
     lastCaptured.value = nextStatus.counts.captured;
     if (!selectedTask.value && manualQueue.value.length) chooseTask(manualQueue.value[0]!);
   } catch (error) {
     if (!silent) ElMessage.error(error instanceof Error ? error.message : String(error));
-  } finally { loading.value = false; }
+  } finally {
+    loading.value = false;
+    refreshing = false;
+  }
 }
 
 function chooseTask(task: Task) {
@@ -158,9 +215,10 @@ function downloadWorkbook() {
   window.location.href = `/api/export-file?session=${encodeURIComponent(sessionId.value)}`;
 }
 
-watch(page, () => void refresh(true));
+watch(evidenceQuery, () => { evidencePage.value = 1; });
+watch(page, () => void refresh(true, true));
 onMounted(async () => {
-  try { sessionId.value = (await api.health()).sessionId; await refresh(); timer = window.setInterval(() => void refresh(true), 1000); }
+  try { sessionId.value = (await api.health()).sessionId; await refresh(false, true); timer = window.setInterval(() => void refresh(true), 1000); }
   catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
 });
 onBeforeUnmount(() => timer && clearInterval(timer));
@@ -173,7 +231,7 @@ onBeforeUnmount(() => timer && clearInterval(timer));
       <nav>
         <button :class="{ active: page === 'overview' }" @click="page = 'overview'"><DataAnalysis />任务总览</button>
         <button :class="{ active: page === 'agent' }" @click="page = 'agent'"><Connection />Agent 处理<span v-if="status?.counts.needs_agent" class="badge agent-badge">{{ status.counts.needs_agent }}</span></button>
-        <button :class="{ active: page === 'manual' }" @click="page = 'manual'"><User />人工兜底<span v-if="manualQueue.length" class="badge">{{ manualQueue.length }}</span></button>
+        <button :class="{ active: page === 'manual' }" @click="page = 'manual'"><User />人工兜底<span v-if="(status?.counts.needs_manual ?? 0) + (status?.counts.failed ?? 0)" class="badge">{{ (status?.counts.needs_manual ?? 0) + (status?.counts.failed ?? 0) }}</span></button>
         <button :class="{ active: page === 'evidence' }" @click="page = 'evidence'"><Camera />截图证据</button>
         <button :class="{ active: page === 'excel' }" @click="page = 'excel'"><Files />Excel 交付</button>
       </nav>
@@ -181,7 +239,7 @@ onBeforeUnmount(() => timer && clearInterval(timer));
     </aside>
 
     <main class="content" v-loading="loading">
-      <header class="topbar"><div><p class="eyebrow">{{ status?.project_root || '正在连接项目' }}</p><h1>{{ page === 'overview' ? '任务总览' : page === 'agent' ? 'Agent 处理' : page === 'manual' ? '人工兜底' : page === 'evidence' ? '截图证据' : 'Excel 交付' }}</h1></div><el-button :icon="Refresh" @click="refresh()">刷新</el-button></header>
+      <header class="topbar"><div><p class="eyebrow">{{ status?.project_root || '正在连接项目' }}</p><h1>{{ page === 'overview' ? '任务总览' : page === 'agent' ? 'Agent 处理' : page === 'manual' ? '人工兜底' : page === 'evidence' ? '截图证据' : 'Excel 交付' }}</h1></div><el-button :icon="Refresh" @click="refresh(false, true)">刷新</el-button></header>
 
       <template v-if="page === 'overview'">
         <section class="hero-card">
@@ -315,9 +373,10 @@ onBeforeUnmount(() => timer && clearInterval(timer));
 
       <template v-else-if="page === 'manual'">
         <div class="split-layout">
-          <section class="panel queue"><div class="panel-title"><div><span class="section-kicker">待处理队列</span><h3>{{ manualQueue.length }} 个词条</h3></div></div>
-            <button v-for="task in manualQueue" :key="task.id" class="queue-item" :class="{ selected: selectedTask?.id === task.id }" @click="chooseTask(task)"><strong>{{ task.chinese }}</strong><code>{{ task.keyPath }}</code><span>{{ task.status === 'needs_manual' ? '人工' : task.status === 'failed' ? '失败' : 'Agent' }}</span></button>
-            <el-empty v-if="!manualQueue.length" description="所有词条都已处理" />
+          <section class="panel queue"><div class="panel-title"><div><span class="section-kicker">待处理队列</span><h3>{{ filteredManualQueue.length }} / {{ manualQueue.length }} 个词条</h3></div></div>
+            <div class="queue-filter"><el-input v-model="manualQuery" clearable placeholder="搜索 Key / 文案 / 文件" size="small" /></div>
+            <button v-for="task in filteredManualQueue" :key="task.id" class="queue-item" :class="{ selected: selectedTask?.id === task.id }" @click="chooseTask(task)"><strong>{{ task.chinese }}</strong><code>{{ task.keyPath }}</code><span>{{ task.status === 'needs_manual' ? '人工' : task.status === 'failed' ? '失败' : 'Agent' }}</span></button>
+            <el-empty v-if="!filteredManualQueue.length" description="没有匹配的待处理词条" />
           </section>
           <section v-if="selectedTask" class="panel task-detail">
             <div class="target-head"><div><span class="section-kicker">目标词条</span><h2>{{ selectedTask.chinese }}</h2><code>{{ selectedTask.keyPath }}</code></div><span class="listen-chip" :class="{ on: listeningKey === selectedTask.keyPath }"><i />{{ listeningKey === selectedTask.keyPath ? '正在监听' : '尚未监听' }}</span></div>
@@ -335,8 +394,15 @@ onBeforeUnmount(() => timer && clearInterval(timer));
       </template>
 
       <template v-else-if="page === 'evidence'">
-        <section class="evidence-grid"><article v-for="item in evidence" :key="item.id" class="evidence-card"><img :src="`/api/artifact?id=${encodeURIComponent(item.id)}`" :alt="item.key_path" /><div><strong>{{ item.key_path }}</strong><p>{{ item.route }}</p><span>{{ item.source }} · {{ new Date(item.captured_at).toLocaleString() }}</span></div></article></section>
-        <el-empty v-if="!evidence.length" description="尚未生成截图证据" />
+        <div class="evidence-toolbar">
+          <el-input v-model="evidenceQuery" clearable placeholder="筛选 Key Path / 路由 / 来源" style="max-width:340px" />
+          <span class="event-count">共 {{ filteredEvidence.length }} 条证据</span>
+        </div>
+        <section class="evidence-grid"><article v-for="item in pagedEvidence" :key="item.id" class="evidence-card"><img loading="lazy" :src="`/api/artifact?id=${encodeURIComponent(item.id)}`" :alt="item.key_path" /><div><strong>{{ item.key_path }}</strong><p>{{ item.route }}</p><span>{{ item.source }} · {{ new Date(item.captured_at).toLocaleString() }}</span></div></article></section>
+        <div v-if="filteredEvidence.length > EVIDENCE_PAGE_SIZE" class="evidence-pagination">
+          <el-pagination v-model:current-page="evidencePage" :page-size="EVIDENCE_PAGE_SIZE" :total="filteredEvidence.length" layout="prev, pager, next" background />
+        </div>
+        <el-empty v-if="!filteredEvidence.length" description="尚未生成截图证据" />
       </template>
 
       <template v-else>
@@ -351,5 +417,5 @@ onBeforeUnmount(() => timer && clearInterval(timer));
 </template>
 
 <style scoped>
-.automatic-progress-card{margin:18px 0}.automatic-progress-meta{display:grid;grid-template-columns:120px 150px 90px minmax(220px,1fr);gap:12px;margin-top:16px}.automatic-progress-meta span{display:flex;flex-direction:column;gap:4px;padding:10px 12px;background:#f8fafc;border-radius:9px}.automatic-progress-meta small{color:#667085;font-size:11px}.automatic-progress-meta strong{font-size:18px;color:#344054}.automatic-progress-meta code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#2563eb;font-size:12px}.badge.agent-badge{background:#2563eb}.agent-hero{display:grid;grid-template-columns:minmax(0,1fr) 200px auto;align-items:center;gap:28px;background:linear-gradient(118deg,#14213d,#1d3557 58%,#274c77);border-radius:18px;padding:28px 32px;color:#fff;box-shadow:0 16px 40px #1d35572b}.agent-hero .section-kicker{color:#a9c9ef}.agent-hero h2{margin:7px 0;font-size:25px}.agent-hero p{margin:0;color:#cbdcf1;line-height:1.65;font-size:13px}.agent-progress{display:grid;grid-template-columns:1fr 46px;align-items:center;gap:10px}.agent-progress-track{height:9px;background:#ffffff25;border-radius:20px;overflow:hidden}.agent-progress-track i{display:block;height:100%;background:linear-gradient(90deg,#60a5fa,#5eead4);border-radius:inherit;transition:width .3s}.agent-progress strong{font-size:14px}.agent-stats{display:flex;gap:9px}.agent-stats span{min-width:84px;padding:10px 12px;background:#ffffff12;border:1px solid #ffffff18;border-radius:10px;display:flex;flex-direction:column}.agent-stats small{color:#bcd0e8;font-size:11px}.agent-stats strong{font-size:20px;margin-top:3px}.agent-notice{margin:18px 0}.agent-task-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:18px 0}.agent-task-card{min-height:306px}.agent-target{display:flex;flex-direction:column;gap:7px;padding:15px 16px;background:#f4f7fb;border-radius:11px;border-left:4px solid #3b82f6}.agent-target strong{font-size:20px;color:#172033}.agent-target code{color:#475467;font-size:12px;overflow-wrap:anywhere}.agent-task-meta{margin:17px 0;display:grid;grid-template-columns:1.5fr 1fr 90px;gap:9px}.agent-task-meta div{background:#f8fafc;border-radius:9px;padding:11px 12px;min-width:0}.agent-task-meta dt{color:#667085;font-size:11px;margin-bottom:5px}.agent-task-meta dd{margin:0;color:#344054;font-weight:600;font-size:12px;overflow-wrap:anywhere}.agent-empty-state{height:205px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#667085}.agent-empty-state svg{width:32px;color:#98a2b3;margin-bottom:9px}.agent-empty-state strong{color:#475467}.agent-empty-state p{font-size:12px;line-height:1.6;max-width:390px;margin:7px 0 0}.agent-empty-state.compact{height:230px}.agent-lower-grid{display:grid;grid-template-columns:minmax(0,1.06fr) minmax(0,.94fr);gap:18px}.plan-panel .panel-title code{max-width:290px;overflow:hidden;text-overflow:ellipsis;color:#667085;font-size:11px}.plan-panel pre{height:340px;overflow:auto;margin:0;background:#101828;color:#d1e9ff;border-radius:11px;padding:18px;font-size:12px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}.event-count{font-size:12px;color:#667085;background:#f2f4f7;border-radius:15px;padding:5px 10px}.event-timeline{list-style:none;padding:0;margin:0;max-height:340px;overflow:auto}.event-timeline li{position:relative;display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:11px;padding:2px 0 18px}.event-timeline li:not(:last-child):before{content:"";position:absolute;left:5px;top:13px;bottom:0;width:1px;background:#dbe3ed}.event-timeline li>i{width:11px;height:11px;margin-top:4px;border-radius:50%;background:#3b82f6;box-shadow:0 0 0 4px #3b82f61a;z-index:1}.event-timeline li>i.success{background:#12b76a;box-shadow:0 0 0 4px #12b76a1c}.event-timeline li>i.warning{background:#f79009;box-shadow:0 0 0 4px #f790091c}.event-timeline li div{display:flex;flex-direction:column;gap:4px;min-width:0}.event-timeline strong{font-size:13px;color:#344054}.event-timeline code{font-size:11px;color:#667085;overflow:hidden;text-overflow:ellipsis}.event-timeline p{margin:0;color:#b42318;font-size:11px;line-height:1.5}.event-timeline time{font-size:10px;color:#98a2b3;white-space:nowrap;margin-top:3px}@media(max-width:1280px){.automatic-progress-meta{grid-template-columns:repeat(3,1fr)}.automatic-current{grid-column:1/-1}.agent-hero{grid-template-columns:minmax(0,1fr) 180px}.agent-stats{grid-column:1/-1}.agent-task-meta{grid-template-columns:1fr 1fr}.agent-task-meta div:last-child{grid-column:1/-1}}
+.queue-filter{padding:0 10px 10px}.evidence-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}.evidence-pagination{display:flex;justify-content:center;margin-top:24px}.automatic-progress-card{margin:18px 0}.automatic-progress-meta{display:grid;grid-template-columns:120px 150px 90px minmax(220px,1fr);gap:12px;margin-top:16px}.automatic-progress-meta span{display:flex;flex-direction:column;gap:4px;padding:10px 12px;background:#f8fafc;border-radius:9px}.automatic-progress-meta small{color:#667085;font-size:11px}.automatic-progress-meta strong{font-size:18px;color:#344054}.automatic-progress-meta code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#2563eb;font-size:12px}.badge.agent-badge{background:#2563eb}.agent-hero{display:grid;grid-template-columns:minmax(0,1fr) 200px auto;align-items:center;gap:28px;background:linear-gradient(118deg,#14213d,#1d3557 58%,#274c77);border-radius:18px;padding:28px 32px;color:#fff;box-shadow:0 16px 40px #1d35572b}.agent-hero .section-kicker{color:#a9c9ef}.agent-hero h2{margin:7px 0;font-size:25px}.agent-hero p{margin:0;color:#cbdcf1;line-height:1.65;font-size:13px}.agent-progress{display:grid;grid-template-columns:1fr 46px;align-items:center;gap:10px}.agent-progress-track{height:9px;background:#ffffff25;border-radius:20px;overflow:hidden}.agent-progress-track i{display:block;height:100%;background:linear-gradient(90deg,#60a5fa,#5eead4);border-radius:inherit;transition:width .3s}.agent-progress strong{font-size:14px}.agent-stats{display:flex;gap:9px}.agent-stats span{min-width:84px;padding:10px 12px;background:#ffffff12;border:1px solid #ffffff18;border-radius:10px;display:flex;flex-direction:column}.agent-stats small{color:#bcd0e8;font-size:11px}.agent-stats strong{font-size:20px;margin-top:3px}.agent-notice{margin:18px 0}.agent-task-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:18px 0}.agent-task-card{min-height:306px}.agent-target{display:flex;flex-direction:column;gap:7px;padding:15px 16px;background:#f4f7fb;border-radius:11px;border-left:4px solid #3b82f6}.agent-target strong{font-size:20px;color:#172033}.agent-target code{color:#475467;font-size:12px;overflow-wrap:anywhere}.agent-task-meta{margin:17px 0;display:grid;grid-template-columns:1.5fr 1fr 90px;gap:9px}.agent-task-meta div{background:#f8fafc;border-radius:9px;padding:11px 12px;min-width:0}.agent-task-meta dt{color:#667085;font-size:11px;margin-bottom:5px}.agent-task-meta dd{margin:0;color:#344054;font-weight:600;font-size:12px;overflow-wrap:anywhere}.agent-empty-state{height:205px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#667085}.agent-empty-state svg{width:32px;color:#98a2b3;margin-bottom:9px}.agent-empty-state strong{color:#475467}.agent-empty-state p{font-size:12px;line-height:1.6;max-width:390px;margin:7px 0 0}.agent-empty-state.compact{height:230px}.agent-lower-grid{display:grid;grid-template-columns:minmax(0,1.06fr) minmax(0,.94fr);gap:18px}.plan-panel .panel-title code{max-width:290px;overflow:hidden;text-overflow:ellipsis;color:#667085;font-size:11px}.plan-panel pre{height:340px;overflow:auto;margin:0;background:#101828;color:#d1e9ff;border-radius:11px;padding:18px;font-size:12px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}.event-count{font-size:12px;color:#667085;background:#f2f4f7;border-radius:15px;padding:5px 10px}.event-timeline{list-style:none;padding:0;margin:0;max-height:340px;overflow:auto}.event-timeline li{position:relative;display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:11px;padding:2px 0 18px}.event-timeline li:not(:last-child):before{content:"";position:absolute;left:5px;top:13px;bottom:0;width:1px;background:#dbe3ed}.event-timeline li>i{width:11px;height:11px;margin-top:4px;border-radius:50%;background:#3b82f6;box-shadow:0 0 0 4px #3b82f61a;z-index:1}.event-timeline li>i.success{background:#12b76a;box-shadow:0 0 0 4px #12b76a1c}.event-timeline li>i.warning{background:#f79009;box-shadow:0 0 0 4px #f790091c}.event-timeline li div{display:flex;flex-direction:column;gap:4px;min-width:0}.event-timeline strong{font-size:13px;color:#344054}.event-timeline code{font-size:11px;color:#667085;overflow:hidden;text-overflow:ellipsis}.event-timeline p{margin:0;color:#b42318;font-size:11px;line-height:1.5}.event-timeline time{font-size:10px;color:#98a2b3;white-space:nowrap;margin-top:3px}@media(max-width:1280px){.automatic-progress-meta{grid-template-columns:repeat(3,1fr)}.automatic-current{grid-column:1/-1}.agent-hero{grid-template-columns:minmax(0,1fr) 180px}.agent-stats{grid-column:1/-1}.agent-task-meta{grid-template-columns:1fr 1fr}.agent-task-meta div:last-child{grid-column:1/-1}}
 </style>

@@ -680,4 +680,36 @@ describe("StateStore Key-centric migration", () => {
     expect(store.nextAgentTask(sessionId)).toBeUndefined();
     store.close();
   });
+
+  it("persists discovered router mode and static routes and maps single-file zh-cn.json targets to en-us.json", async () => {
+    const projectRoot = root();
+    const store = await StateStore.open(projectRoot);
+    const singleFileAnalysis: ProjectAnalysis = {
+      ...analysis(),
+      routerMode: "hash",
+      discoveredRoutes: ["/", "/orders", "/settings"],
+      catalog: {
+        ...analysis().catalog,
+        keys: [
+          {
+            ...analysis().catalog.keys[0]!,
+            namespace: "",
+            relativeFile: "zh-cn.json",
+            jsonPath: ["common", "Request failed."],
+          },
+        ],
+      },
+    };
+    const projectId = store.syncProject(projectRoot, {}, singleFileAnalysis);
+    const sessionId = store.createSession(projectId, "http://127.0.0.1:5173");
+
+    expect(store.projectRouterMode(projectId)).toBe("hash");
+    expect(store.projectDiscoveredRoutes(projectId)).toEqual(["/", "/orders", "/settings"]);
+    expect(store.localeCatalog(sessionId, join(projectRoot, "locales"))[0]).toMatchObject({
+      relativeFile: "zh-cn.json",
+      targetFile: join(projectRoot, "locales", "en-us.json"),
+      jsonPath: ["common", "Request failed."],
+    });
+    store.close();
+  });
 });

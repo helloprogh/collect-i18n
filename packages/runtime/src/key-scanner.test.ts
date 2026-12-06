@@ -149,4 +149,26 @@ describe('Key DOM scanner', () => {
     expect(scanner.registry.getVisibleTargets('common.save')).toHaveLength(1)
     scanner.destroy()
   })
+
+  it('scans extended aria attributes, excludes inert subtrees, and cleans element bindings in O(1)', async () => {
+    const dom = createDom(
+      `<main>
+        <input aria-placeholder="${encodeKeyMarker('field.hint')}" aria-description="${encodeKeyMarker('field.desc')}">
+        <div role="slider" aria-valuetext="${encodeKeyMarker('slider.value')}"></div>
+        <section inert><button>${encodeKeyMarker('inert.hidden')}</button></section>
+      </main>`,
+    )
+    const scanner = createKeyScanner({ document: dom.window.document })
+    expect(scanner.api.targets('field.hint')).toHaveLength(1)
+    expect(scanner.api.targets('field.desc')).toHaveLength(1)
+    expect(scanner.api.targets('slider.value')).toHaveLength(1)
+    expect(scanner.api.targets('inert.hidden')).toEqual([])
+
+    const input = dom.window.document.querySelector('input')!
+    input.removeAttribute('aria-placeholder')
+    await new Promise(resolve => dom.window.setTimeout(resolve, 0))
+    expect(scanner.registry.get('field.hint')).toBeUndefined()
+    expect(scanner.registry.get('field.desc')).toBeDefined()
+    scanner.destroy()
+  })
 })

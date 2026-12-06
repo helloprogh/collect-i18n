@@ -267,11 +267,15 @@ describe("clickResolvedLocator generic path", () => {
 
 
 describe("loading indicator detection", () => {
-  it("recognizes Element Plus and Ant Design loading overlays", () => {
+  it("recognizes Element Plus, Ant Design, Naive UI, Arco and NProgress loading overlays", () => {
     expect(isLoadingElement({ classList: { contains: (name: string) => name === "el-loading-mask" } })).toBe(true);
     expect(isLoadingElement({ classList: { contains: (name: string) => name === "el-loading-spinner" } })).toBe(true);
     expect(isLoadingElement({ classList: { contains: (name: string) => name === "el-skeleton" } })).toBe(true);
     expect(isLoadingElement({ classList: { contains: (name: string) => name === "ant-spin-spinning" } })).toBe(true);
+    expect(isLoadingElement({ classList: { contains: (name: string) => name === "n-spin-body" } })).toBe(true);
+    expect(isLoadingElement({ classList: { contains: (name: string) => name === "arco-spin-mask" } })).toBe(true);
+    expect(isLoadingElement({ classList: { contains: (name: string) => name === "arco-spin-loading" } })).toBe(true);
+    expect(isLoadingElement({ id: "nprogress" })).toBe(true);
     expect(isLoadingElement({
       classList: { contains: (name: string) => name === "el-icon" || name === "is-loading" },
     })).toBe(true);

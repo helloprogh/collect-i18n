@@ -22,7 +22,7 @@ export interface KeyEntry {
 }
 
 export function isVisible(element: Element): boolean {
-  if (!element.isConnected || element.closest('[hidden],[aria-hidden="true"]')) return false
+  if (!element.isConnected || element.closest('[hidden],[aria-hidden="true"],[inert]')) return false
   const view = element.ownerDocument.defaultView
   if (!view) return false
   const style = view.getComputedStyle(element)
@@ -68,6 +68,8 @@ function snapshot(binding: KeyBinding): KeyTargetSnapshot {
 
 export class KeyRegistry {
   readonly #bindings = new Map<string, Set<KeyBinding>>()
+  readonly #byElement = new WeakMap<Element, Set<KeyBinding>>()
+  readonly #connectedElements = new Set<Element>()
   readonly #captured = new Set<string>()
 
   register(binding: KeyBinding): void {
@@ -77,19 +79,28 @@ export class KeyRegistry {
       if (current.element === binding.element && current.source === binding.source && current.attribute === binding.attribute) return
     }
     entries.add(binding)
+    let elementEntries = this.#byElement.get(binding.element)
+    if (!elementEntries) this.#byElement.set(binding.element, elementEntries = new Set())
+    elementEntries.add(binding)
+    this.#connectedElements.add(binding.element)
   }
 
   removeElement(element: Element): void {
-    for (const [key, bindings] of this.#bindings) {
-      for (const binding of bindings) if (binding.element === element) bindings.delete(binding)
-      if (bindings.size === 0) this.#bindings.delete(key)
+    const elementEntries = this.#byElement.get(element)
+    if (!elementEntries) return
+    for (const binding of elementEntries) {
+      const entries = this.#bindings.get(binding.key)
+      if (!entries) continue
+      entries.delete(binding)
+      if (entries.size === 0) this.#bindings.delete(binding.key)
     }
+    this.#byElement.delete(element)
+    this.#connectedElements.delete(element)
   }
 
   pruneDisconnected(): void {
-    for (const [key, bindings] of this.#bindings) {
-      for (const binding of bindings) if (!binding.element.isConnected) bindings.delete(binding)
-      if (bindings.size === 0) this.#bindings.delete(key)
+    for (const element of this.#connectedElements) {
+      if (!element.isConnected) this.removeElement(element)
     }
   }
 
@@ -126,6 +137,7 @@ export class KeyRegistry {
 
   destroy(): void {
     this.#bindings.clear()
+    this.#connectedElements.clear()
     this.#captured.clear()
   }
 }

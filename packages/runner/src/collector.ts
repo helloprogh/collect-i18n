@@ -223,11 +223,15 @@ type RuntimeWindow = Window & {
  * translated text pollute accessible names and exact text matches.
  */
 const RUNTIME_MARKER_CHAR_RANGE = "\u2060-\u2064";
-const RUNTIME_MARKER_PATTERN = /\u2063[\u2060-\u2062]+\u2063/gu;
+const RUNTIME_MARKER_PATTERN = /\u2064[\u2060-\u2063]+\u2064/gu;
+const LEGACY_MARKER_PATTERN = /\u2063[\u2060-\u2062]+\u2063/gu;
 const RUNTIME_MARKER_CHARS = /[\u2060-\u2064]/gu;
 
 export function stripInlineMarkers(value: string): string {
-  return value.replace(RUNTIME_MARKER_PATTERN, "").replace(RUNTIME_MARKER_CHARS, "");
+  return value
+    .replace(RUNTIME_MARKER_PATTERN, "")
+    .replace(LEGACY_MARKER_PATTERN, "")
+    .replace(RUNTIME_MARKER_CHARS, "");
 }
 
 /**
@@ -512,16 +516,20 @@ function rectsIntersect(
  */
 export function isLoadingElement(
   element: {
+    id?: string;
     classList?: { contains(name: string): boolean };
     dataset?: Record<string, string | undefined>;
   } | null | undefined,
 ): boolean {
   if (!element) return false;
+  if (element.id === "nprogress") return true;
   const classes = element.classList;
   if (classes) {
     if (classes.contains("el-loading-mask") || classes.contains("el-loading-spinner")) return true;
     if (classes.contains("el-skeleton") || classes.contains("el-skeleton__item")) return true;
     if (classes.contains("ant-spin-spinning")) return true;
+    if (classes.contains("n-spin-body")) return true;
+    if (classes.contains("arco-spin-mask") || classes.contains("arco-spin-loading")) return true;
     if (classes.contains("el-icon") && classes.contains("is-loading")) return true;
   }
   return element.dataset?.collectI18nLoading !== undefined;
@@ -1409,8 +1417,8 @@ export class BrowserCollector {
       return {
         url: location.href,
         collectorInstalled: Boolean(collector),
-        markedElements: document.querySelectorAll("[data-collect-i18n-key-marker]").length,
-        pendingDescriptors: runtimeWindow.__COLLECT_I18N_PENDING__?.length ?? 0,
+        markedElements: 0,
+        pendingDescriptors: 0,
         snapshots,
       };
     }, Math.max(1, Math.min(limit, 2_000))), 8_000, "Runtime inspection timed out while the page was navigating");
@@ -1716,12 +1724,24 @@ export class BrowserCollector {
    * Generic by construction: ARIA roles and native buttons, no selectors
    * tied to any component library.
    */
-  async interactionSweepStep(): Promise<boolean> {
-    return this.activePage.evaluate(() => {
+  async interactionSweepStep(unsafeButtonPattern?: string): Promise<boolean> {
+    const defaultUnsafePattern = "删除|销毁|清空|注销|退出登录|登出|log\\s*out|sign\\s*out";
+    const patternSource = unsafeButtonPattern ?? defaultUnsafePattern;
+    return this.activePage.evaluate((patternText) => {
+      const unsafeRegex = patternText ? new RegExp(patternText, "i") : null;
       const visible = (el: Element): el is HTMLElement =>
         el instanceof HTMLElement &&
         el.offsetParent !== null &&
         el.getClientRects().length > 0;
+      const isSafeButton = (el: HTMLElement): boolean => {
+        if (el.getAttribute("role") === "tab") return true;
+        if (el.hasAttribute("data-collect-i18n-ignore")) return false;
+        if (unsafeRegex) {
+          const label = (el.getAttribute("aria-label") || el.textContent || "").trim();
+          if (label && unsafeRegex.test(label)) return false;
+        }
+        return true;
+      };
       const clickable = [
         ...document.querySelectorAll<HTMLElement>('[role="tab"]'),
         ...document.querySelectorAll<HTMLElement>('button, [role="button"]'),
@@ -1729,13 +1749,14 @@ export class BrowserCollector {
         visible(el) &&
         !el.hasAttribute("data-ci18n-ix-swept") &&
         !el.hasAttribute("disabled") &&
-        el.getAttribute("aria-disabled") !== "true");
+        el.getAttribute("aria-disabled") !== "true" &&
+        isSafeButton(el));
       const next = clickable[0];
       if (!next) return false;
       next.setAttribute("data-ci18n-ix-swept", "1");
       next.click();
       return true;
-    });
+    }, patternSource);
   }
 
   /** Close transient overlays (dialogs, popups) opened by the sweep. */

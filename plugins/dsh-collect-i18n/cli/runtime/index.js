@@ -99,7 +99,7 @@ function decodeKeyMarkers(value) {
 
 // src/key-registry.ts
 function isVisible(element) {
-  if (!element.isConnected || element.closest('[hidden],[aria-hidden="true"]')) return false;
+  if (!element.isConnected || element.closest('[hidden],[aria-hidden="true"],[inert]')) return false;
   const view = element.ownerDocument.defaultView;
   if (!view) return false;
   const style = view.getComputedStyle(element);
@@ -137,6 +137,8 @@ function snapshot(binding) {
 }
 var KeyRegistry = class {
   #bindings = /* @__PURE__ */ new Map();
+  #byElement = /* @__PURE__ */ new WeakMap();
+  #connectedElements = /* @__PURE__ */ new Set();
   #captured = /* @__PURE__ */ new Set();
   register(binding) {
     let entries = this.#bindings.get(binding.key);
@@ -145,17 +147,26 @@ var KeyRegistry = class {
       if (current.element === binding.element && current.source === binding.source && current.attribute === binding.attribute) return;
     }
     entries.add(binding);
+    let elementEntries = this.#byElement.get(binding.element);
+    if (!elementEntries) this.#byElement.set(binding.element, elementEntries = /* @__PURE__ */ new Set());
+    elementEntries.add(binding);
+    this.#connectedElements.add(binding.element);
   }
   removeElement(element) {
-    for (const [key, bindings] of this.#bindings) {
-      for (const binding of bindings) if (binding.element === element) bindings.delete(binding);
-      if (bindings.size === 0) this.#bindings.delete(key);
+    const elementEntries = this.#byElement.get(element);
+    if (!elementEntries) return;
+    for (const binding of elementEntries) {
+      const entries = this.#bindings.get(binding.key);
+      if (!entries) continue;
+      entries.delete(binding);
+      if (entries.size === 0) this.#bindings.delete(binding.key);
     }
+    this.#byElement.delete(element);
+    this.#connectedElements.delete(element);
   }
   pruneDisconnected() {
-    for (const [key, bindings] of this.#bindings) {
-      for (const binding of bindings) if (!binding.element.isConnected) bindings.delete(binding);
-      if (bindings.size === 0) this.#bindings.delete(key);
+    for (const element of this.#connectedElements) {
+      if (!element.isConnected) this.removeElement(element);
     }
   }
   get(key) {
@@ -184,13 +195,23 @@ var KeyRegistry = class {
   }
   destroy() {
     this.#bindings.clear();
+    this.#connectedElements.clear();
     this.#captured.clear();
   }
 };
 
 // src/key-scanner.ts
 var SKIPPED_SELECTOR = "script,style,noscript,template";
-var TEXT_ATTRIBUTES = /* @__PURE__ */ new Set(["title", "placeholder", "alt", "aria-label", "label"]);
+var TEXT_ATTRIBUTES = /* @__PURE__ */ new Set([
+  "title",
+  "placeholder",
+  "alt",
+  "aria-label",
+  "aria-placeholder",
+  "aria-description",
+  "aria-valuetext",
+  "label"
+]);
 function registerValue(registry, element, value, source, attribute) {
   for (const key of decodeKeyMarkers(value).keys) registry.register({ key, element, source, attribute });
 }

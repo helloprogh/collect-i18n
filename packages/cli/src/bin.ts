@@ -40,8 +40,12 @@ async function findEnglishRoot(config: ProjectConfig): Promise<string> {
   const directories = [...new Set(files.filter((file) => file.locale === "en-us").map((file) => file.localeDirectory))];
   if (directories.length === 1) return directories[0]!;
   if (directories.length > 1) throw new Error(`检测到多个 en-us 语言包目录，请在项目配置中缩小 locales.roots：${directories.join(", ")}`);
-  const chinese = files.find((file) => file.locale === "zh-cn")?.localeDirectory;
-  if (chinese) return join(dirname(chinese), "en-us");
+  const chineseFile = files.find((file) => file.locale === "zh-cn");
+  if (chineseFile) {
+    return chineseFile.namespace === ""
+      ? chineseFile.localeDirectory
+      : join(dirname(chineseFile.localeDirectory), "en-us");
+  }
   throw new Error("未找到 zh-cn 或 en-us 语言包目录");
 }
 

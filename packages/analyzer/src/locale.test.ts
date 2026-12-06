@@ -155,4 +155,55 @@ describe('locale discovery and catalog construction', () => {
     })
     expect(unflattenLocaleObject(flat)).toEqual(input)
   })
+
+  it('discovers single-file locale JSONs and preserves literal dots in jsonPath', async () => {
+    const root = await createWorkspace()
+    const locales = path.join(root, 'src', 'locales')
+    await mkdir(locales, { recursive: true })
+    await writeFile(
+      path.join(locales, 'zh-cn.json'),
+      JSON.stringify({ common: { save: '保存', 'Request failed.': '请求失败' } }),
+    )
+    await writeFile(
+      path.join(locales, 'en-us.json'),
+      JSON.stringify({ common: { save: 'Save', 'Request failed.': 'Request failed.' } }),
+    )
+
+    const catalog = await buildLocaleCatalog({ projectRoot: root })
+    expect(catalog.keys).toHaveLength(2)
+    expect(catalog.keys.find((item) => item.keyPath === 'common.Request failed.')).toMatchObject({
+      namespace: '',
+      relativeFile: 'zh-cn.json',
+      jsonPath: ['common', 'Request failed.'],
+      sourceText: '请求失败',
+      targetText: 'Request failed.',
+    })
+  })
+
+  it('discovers Vue Router history mode and static concrete routes without scanning calls', async () => {
+    const root = await createWorkspace()
+    await mkdir(path.join(root, 'src', 'router'), { recursive: true })
+    await mkdir(path.join(root, 'src', 'locales', 'zh-cn'), { recursive: true })
+    await writeFile(path.join(root, 'src', 'locales', 'zh-cn', 'common.json'), JSON.stringify({ title: '首页' }))
+    await writeFile(
+      path.join(root, 'src', 'router', 'index.ts'),
+      `import { createRouter, createWebHashHistory } from 'vue-router'
+      // path: '/ignored-comment'
+      export default createRouter({
+        history: createWebHashHistory(),
+        routes: [
+          { path: '/', redirect: '/dashboard' },
+          { path: '/dashboard' },
+          { path: '/users/:id' },
+          { path: '/orders' },
+          { path: '/:pathMatch(.*)*' },
+        ],
+      })`,
+    )
+
+    const analysis = await analyzeProject({ projectRoot: root, roots: ['src'] })
+    expect(analysis.routerMode).toBe('hash')
+    expect(analysis.source.routerMode).toBe('hash')
+    expect(analysis.discoveredRoutes).toEqual(['/', '/dashboard', '/orders'])
+  })
 })

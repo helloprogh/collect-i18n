@@ -606,4 +606,49 @@ describe("deterministic queue throughput (R1/R2/R3)", () => {
     // timeout (12 + 8 + 4 per-key attempts); the queue never loops forever.
     expect(log.needsAgent.filter((item) => item.keyPath.startsWith("a.k") && item.error?.includes("Timed out waiting"))).toHaveLength(24);
   });
+
+  it("sweeps discovered static routes before falling back on orphan keys", async () => {
+    const tasks = [
+      pendingTask("t_orders", "orders.title"),
+      pendingTask("t_hidden", "orders.hiddenDialog"),
+    ];
+    const log = makeLog();
+    const collector = fakeCollector({
+      mountedKeys: (_index: number, route: string) =>
+        new Set(route === "/orders" ? ["orders.title"] : []),
+      batchResolver: (keys) => keys.map((key) => ({ key, evidence: sampleEvidence(key) })),
+      log,
+    });
+    const config = {
+      version: 1,
+      projectRoot: "D:/project",
+      stateDirectory: ".collect-i18n",
+      i18n: { module: "src/i18n/index.ts", exportName: "default" },
+      locales: { source: "zh-cn", target: "en-us", roots: ["src"] },
+      app: { baseUrl: "http://127.0.0.1:5173", devCommand: "pnpm dev", healthPath: "/" },
+      browser: { headless: true, viewport: { width: 1440, height: 900 }, locale: "zh-CN", cookies: [], timeoutMs: 15_000 },
+      instrumentation: { enabled: true, devOnly: true },
+    } as ProjectConfig;
+    const service = new LocalService({ config, sessionId: "session_test", capability: "c".repeat(43) });
+    const store = {
+      ...fakeStore(tasks, log),
+      session: () => ({ id: "session_test", project_id: "proj_1" }),
+      projectDiscoveredRoutes: () => ["/", "/orders"],
+    };
+    const internals = service as unknown as {
+      store: typeof store;
+      collector: () => Promise<typeof collector>;
+      runDeterministicQueue: (sessionId: string) => Promise<void>;
+    };
+    internals.store = store;
+    internals.collector = async () => collector;
+
+    await internals.runDeterministicQueue("session_test");
+
+    expect(log.opens).toEqual(["/orders", "/"]);
+    expect(log.captured).toEqual(["orders.title"]);
+    expect(log.needsAgent).toEqual([
+      expect.objectContaining({ keyPath: "orders.hiddenDialog" }),
+    ]);
+  });
 });

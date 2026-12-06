@@ -3,7 +3,16 @@ import { isVisible, KeyRegistry, type KeyTargetSnapshot } from './key-registry.j
 
 const SKIPPED_SELECTOR = 'script,style,noscript,template'
 // Never interpret routing, identifiers, event handlers or application data as UI.
-const TEXT_ATTRIBUTES = new Set(['title', 'placeholder', 'alt', 'aria-label', 'label'])
+const TEXT_ATTRIBUTES = new Set([
+  'title',
+  'placeholder',
+  'alt',
+  'aria-label',
+  'aria-placeholder',
+  'aria-description',
+  'aria-valuetext',
+  'label',
+])
 
 export interface KeyRuntimeApi {
   targets(key?: string): KeyTargetSnapshot[]

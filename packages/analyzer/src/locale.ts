@@ -35,26 +35,39 @@ function localeFileFromPath(
 ): LocaleFile | undefined {
   const relative = path.relative(projectRoot, absolutePath)
   const segments = relative.split(path.sep)
-  const localeIndex = segments.findIndex((segment) => normalizeLocale(segment))
-  if (localeIndex < 0) return undefined
+  const directorySegments = segments.slice(0, -1)
+  const localeIndex = directorySegments.findIndex((segment) => normalizeLocale(segment))
+  if (localeIndex >= 0) {
+    const locale = normalizeLocale(directorySegments[localeIndex]!)
+    if (!locale) return undefined
 
-  const locale = normalizeLocale(segments[localeIndex])
-  if (!locale) return undefined
+    const localeDirectory = path.join(projectRoot, ...segments.slice(0, localeIndex + 1))
+    const relativeFile = portable(segments.slice(localeIndex + 1).join(path.sep))
+    const namespace = relativeFile
+      .replace(/\.json$/i, '')
+      .split('/')
+      .filter(Boolean)
+      .join('.')
 
-  const localeDirectory = path.join(projectRoot, ...segments.slice(0, localeIndex + 1))
-  const relativeFile = portable(segments.slice(localeIndex + 1).join(path.sep))
-  const namespace = relativeFile
-    .replace(/\.json$/i, '')
-    .split('/')
-    .filter(Boolean)
-    .join('.')
+    return {
+      locale,
+      absolutePath,
+      localeDirectory,
+      relativeFile,
+      namespace,
+    }
+  }
+
+  const fileName = segments.at(-1) ?? ''
+  const fileLocale = normalizeLocale(fileName.replace(/\.json$/i, ''))
+  if (!fileLocale) return undefined
 
   return {
-    locale,
+    locale: fileLocale,
     absolutePath,
-    localeDirectory,
-    relativeFile,
-    namespace,
+    localeDirectory: path.dirname(absolutePath),
+    relativeFile: portable(fileName),
+    namespace: '',
   }
 }
 
@@ -181,10 +194,53 @@ function invalidLeaves(
   return [{ keyPath: prefix, value: input }]
 }
 
+interface LocaleLeaf {
+  path: string[]
+  keyPath: string
+  value: string
+}
+
+function collectLocaleLeaves(input: unknown): LocaleLeaf[] {
+  const leaves: LocaleLeaf[] = []
+
+  const visit = (value: unknown, currentPath: string[]): void => {
+    if (typeof value === 'string') {
+      if (currentPath.length > 0) {
+        leaves.push({
+          path: currentPath,
+          keyPath: currentPath.join('.'),
+          value,
+        })
+      }
+      return
+    }
+
+    if (Array.isArray(value)) {
+      value.forEach((child, index) => {
+        visit(child, [...currentPath, String(index)])
+      })
+      return
+    }
+
+    if (value !== null && typeof value === 'object') {
+      for (const [key, child] of Object.entries(value)) {
+        visit(child, [...currentPath, key])
+      }
+    }
+  }
+
+  visit(input, [])
+  return leaves
+}
+
+function leafMapKey(jsonPath: readonly string[]): string {
+  return jsonPath.join('\u0000')
+}
+
 async function parseLocaleFile(
   file: LocaleFile,
   diagnostics: AnalysisDiagnostic[],
-): Promise<Record<string, string>> {
+): Promise<LocaleLeaf[]> {
   let parsed: unknown
   try {
     parsed = JSON.parse(await readFile(file.absolutePath, 'utf8')) as unknown
@@ -195,7 +251,7 @@ async function parseLocaleFile(
       message: `无法解析语言包 ${file.absolutePath}: ${error instanceof Error ? error.message : String(error)}`,
       details: { file: file.absolutePath },
     })
-    return {}
+    return []
   }
 
   for (const invalid of invalidLeaves(parsed)) {
@@ -211,7 +267,7 @@ async function parseLocaleFile(
     })
   }
 
-  return flattenLocaleObject(parsed)
+  return collectLocaleLeaves(parsed)
 }
 
 export interface BuildLocaleCatalogOptions extends DiscoverLocaleFilesOptions {
@@ -226,7 +282,7 @@ export async function buildLocaleCatalog(
   const targetLocale = options.targetLocale ?? 'en-us'
   const files = await discoverLocaleFiles(options)
   const diagnostics: AnalysisDiagnostic[] = []
-  const parsed = new Map<string, Record<string, string>>()
+  const parsed = new Map<string, LocaleLeaf[]>()
 
   await Promise.all(
     files.map(async (file) => {
@@ -236,14 +292,21 @@ export async function buildLocaleCatalog(
 
   const targetByRelativeFile = new Map(
     files
-      .filter((file) => file.locale === targetLocale)
+      .filter((file) => file.locale === targetLocale && file.namespace !== '')
       .map((file) => [file.relativeFile.toLowerCase(), file]),
+  )
+  const singleTargetByDirectory = new Map(
+    files
+      .filter((file) => file.locale === targetLocale && file.namespace === '')
+      .map((file) => [file.localeDirectory.toLowerCase(), file]),
   )
   const keys: LocaleKey[] = []
   const firstKeyLocation = new Map<string, LocaleFile>()
 
   for (const sourceFile of files.filter((file) => file.locale === sourceLocale)) {
-    const targetFile = targetByRelativeFile.get(sourceFile.relativeFile.toLowerCase())
+    const targetFile = sourceFile.namespace === ''
+      ? singleTargetByDirectory.get(sourceFile.localeDirectory.toLowerCase())
+      : targetByRelativeFile.get(sourceFile.relativeFile.toLowerCase())
     if (!targetFile) {
       diagnostics.push({
         code: 'missing_target_file',
@@ -253,17 +316,22 @@ export async function buildLocaleCatalog(
       })
     }
 
-    const sourceEntries = parsed.get(sourceFile.absolutePath) ?? {}
-    const targetEntries = targetFile
-      ? (parsed.get(targetFile.absolutePath) ?? {})
-      : {}
+    const sourceLeaves = parsed.get(sourceFile.absolutePath) ?? []
+    const targetByPath = new Map<string, string>()
+    if (targetFile) {
+      for (const leaf of parsed.get(targetFile.absolutePath) ?? []) {
+        targetByPath.set(leafMapKey(leaf.path), leaf.value)
+      }
+    }
 
-    for (const [jsonKeyPath, sourceText] of Object.entries(sourceEntries)) {
+    for (const leaf of sourceLeaves) {
       // Locale folders are loaded one JSON file per namespace (for example
       // `notifications.json` becomes `messages.notifications`). A same-named
       // root object inside that file is therefore a real second segment, not
       // an already-prefixed key that should be collapsed.
-      const keyPath = `${sourceFile.namespace}.${jsonKeyPath}`
+      const keyPath = sourceFile.namespace
+        ? `${sourceFile.namespace}.${leaf.keyPath}`
+        : leaf.keyPath
       const previous = firstKeyLocation.get(keyPath)
       if (previous) {
         diagnostics.push({
@@ -280,6 +348,7 @@ export async function buildLocaleCatalog(
         firstKeyLocation.set(keyPath, sourceFile)
       }
 
+      const pathKey = leafMapKey(leaf.path)
       keys.push({
         id: createStableId('key', {
           relativeFile: sourceFile.relativeFile,
@@ -288,9 +357,9 @@ export async function buildLocaleCatalog(
         keyPath,
         namespace: sourceFile.namespace,
         relativeFile: sourceFile.relativeFile,
-        jsonPath: jsonKeyPath.split('.').filter(Boolean),
-        sourceText,
-        targetText: Object.hasOwn(targetEntries, jsonKeyPath) ? targetEntries[jsonKeyPath] : undefined,
+        jsonPath: leaf.path,
+        sourceText: leaf.value,
+        targetText: targetByPath.has(pathKey) ? targetByPath.get(pathKey) : undefined,
         sourceLocale,
         targetLocale,
       })

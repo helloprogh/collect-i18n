@@ -301,9 +301,9 @@ export class LocalService {
       root: config.projectRoot,
       logLevel: "info",
       // Apps whose vite.config branches on --mode (mock servers, base paths)
-      // need the same mode their dev script uses; set
-      // COLLECT_I18N_VITE_MODE to match it instead of Vite's default.
-      mode: process.env.COLLECT_I18N_VITE_MODE || undefined,
+      // need the same mode their dev script uses; read app.viteMode first,
+      // falling back to COLLECT_I18N_VITE_MODE instead of Vite's default.
+      mode: config.app.viteMode ?? (process.env.COLLECT_I18N_VITE_MODE || undefined),
       plugins: [collectI18nKeyPlugin({
         projectRoot: config.projectRoot,
         i18nModule: config.i18n.module,
@@ -424,7 +424,7 @@ export class LocalService {
       // Re-injected before every navigation so the app cannot switch away
       // from the source locale after the profile was first provisioned.
       localeCookie: config.browser.localeCookie,
-      channel: "chrome",
+      channel: config.browser.channel ?? "chrome",
       extraLoadingSelectors: config.browser.loadingSelectors,
       loadingCropMarginPx: config.browser.loadingCropMarginPx,
       loadingClearWaitMs: config.browser.loadingClearWaitMs,
@@ -550,6 +550,27 @@ export class LocalService {
             store.markTask(task.id, "needs_agent", `登录引导失败：${message}`, ["pending"]);
           }
           console.error("[collect-i18n] login bootstrap failed; pending keys demoted to the agent queue", error);
+        }
+      }
+      const session = typeof store.session === "function" ? store.session(sessionId) : undefined;
+      const projectId = session ? String(session.project_id ?? "") : "";
+      const discoveredRoutes = projectId && typeof store.projectDiscoveredRoutes === "function"
+        ? store.projectDiscoveredRoutes(projectId)
+        : [];
+      const loginRoutePath = login?.path ?? "/login";
+      const extraRoutes = discoveredRoutes.filter((candidate) => candidate !== "/" && (!login || candidate !== loginRoutePath));
+      if (extraRoutes.length > 0 && store.listTaskSummaries(sessionId, ["pending"]).length > 0) {
+        for (const extraRoute of extraRoutes) {
+          if (this.manualActive || this.stopping) break;
+          if (store.listTaskSummaries(sessionId, ["pending"]).length === 0) break;
+          try {
+            await this.exclusive(() => this.withBrowser(sessionId, async (activeCollector) => {
+              await this.captureDeterministicRoute(sessionId, activeCollector, extraRoute, []);
+            }));
+          } catch (error) {
+            if (this.stopping) break;
+            console.error(`[collect-i18n] deterministic discovered route ${extraRoute} failed`, error);
+          }
         }
       }
       // Routes visited in this queue run that produced zero new evidence are
@@ -710,7 +731,8 @@ export class LocalService {
     // per round, batch-captures whatever mounts (toasts, dialogs, panels),
     // and dismisses overlays before the next round. Component-agnostic:
     // driven by ARIA roles and native buttons only.
-    if (candidates.some((task) => !handledKeys.has(task.keyPath))) {
+    const interactionSweepEnabled = this.options.config.browser.sweep?.interactionEnabled !== false;
+    if (sweepEnabled && interactionSweepEnabled && candidates.some((task) => !handledKeys.has(task.keyPath))) {
       newlyCaptured += await this.captureInteractionSweptVisible(sessionId, collector, group, handledKeys);
     }
     // Final pass: keys the batches never resolved. The per-key fallback is
@@ -928,7 +950,7 @@ export class LocalService {
     let idleRounds = 0;
     for (let round = 1; round <= maxRounds; round += 1) {
       if (this.manualActive) return newlyCaptured;
-      const clicked = await collector.interactionSweepStep();
+      const clicked = await collector.interactionSweepStep(this.options.config.browser.sweep?.unsafeButtonPattern);
       if (!clicked) break;
       await new Promise((done) => setTimeout(done, 400));
       const visibleNow = new Set(this.inspectionMountedKeys(await collector.inspectRuntimeSettled(800, 1_200, 250)));
@@ -948,14 +970,7 @@ export class LocalService {
     return newlyCaptured;
   }
 
-  /**
-   * R9: evidence-mirror capture pass. The instrumentation records every
-   * translation value offscreen at call time, so keys whose final widget is
-   * a canvas, a transient toast or an imperative dialog still yield B-grade
-   * evidence here. needs_manual keys participate: a key that was created
-   * manual because its source is dynamic gets promoted the moment its
-   * rendered value shows up.
-   */
+  /** Execute one bounded Agent TriggerPlan and capture checkpoint + primary Key evidence. */
   private async executeAgent(taskId: string, planValue: unknown): Promise<Record<string, unknown>> {
     const store = this.store!;
     const task = store.task(taskId);
@@ -1145,9 +1160,12 @@ export class LocalService {
     const targetDirectories = [...new Set(files.filter((file) => file.locale === "en-us").map((file) => file.localeDirectory))];
     if (targetDirectories.length > 1) throw new Error(`检测到多个 en-us 目录，请缩小 locales.roots：${targetDirectories.join("、")}`);
     if (targetDirectories.length === 1) return { projectRoot, englishRoot: targetDirectories[0]! };
-    const chineseDirectory = files.find((file) => file.locale === "zh-cn")?.localeDirectory;
-    if (!chineseDirectory) throw new Error("未找到 zh-cn 语言包目录");
-    return { projectRoot, englishRoot: join(dirname(chineseDirectory), "en-us") };
+    const chineseFile = files.find((file) => file.locale === "zh-cn");
+    if (!chineseFile) throw new Error("未找到 zh-cn 语言包目录");
+    const englishRoot = chineseFile.namespace === ""
+      ? chineseFile.localeDirectory
+      : join(dirname(chineseFile.localeDirectory), "en-us");
+    return { projectRoot, englishRoot };
   }
 
   private async route(request: IncomingMessage, response: ServerResponse): Promise<void> {
