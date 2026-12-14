@@ -2,7 +2,7 @@
 
 Collect I18n 是面向 Vue 3 + Vite + Vue I18n 项目的国际化页面采集工具。它以 i18n Key 为唯一身份，通过运行时 Marker 识别真实 DOM 中的国际化内容，并采集页面截图，最终生成可交付翻译人员的 Excel。
 
-当前版本为 `v0.10.0`。Skill 发布包名称：`collect-i18n-skill-v0.10.0.zip`。
+当前版本为 `v0.11.0`。Skill 发布包名称：`collect-i18n-skill-v0.11.0.zip`。
 
 ## 核心原则
 
@@ -42,6 +42,7 @@ collect-i18n run --key form.save form.cancel --output /tmp/form.xlsx
 ## 文档
 
 - [v0.9 架构设计](docs/architecture-v0.9.md)
+- [v0.11.0 发布说明](docs/release-notes-v0.11.0.md)
 - [v0.10.0 发布说明](docs/release-notes-v0.10.0.md)
 - [v0.9.0 发布说明](docs/release-notes-v0.9.0.md)
 - [安全与局限](docs/security-and-limitations.md)
