@@ -30,6 +30,46 @@ function png(width: number, height: number): Buffer {
   ]);
 }
 
+it("imports translations after an editor saves drawings with a default namespace", async () => {
+  const root = await mkdtemp(join(tmpdir(), "collect-i18n-drawings-"));
+  try {
+    const workbookPath = join(root, "translations.xlsx");
+    const screenshotPath = join(root, "save.png");
+    await writeFile(screenshotPath, png(1440, 900));
+    const catalog = [{
+      keyPath: "form.save", chinese: "保存", targetFile: join(root, "form.json"),
+      jsonPath: ["save"], screenshotPath,
+    }];
+    await exportTranslationWorkbook(catalog, workbookPath);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(workbookPath);
+    const cell = workbook.worksheets[0]!.getCell("B2");
+    cell.value = { text: "Save", hyperlink: "https://example.com/save" };
+    cell.note = "Keep the button short"; // ExcelJS uses a separate VML drawing for notes.
+
+    // openpyxl writes <wsDr xmlns="..."> instead of <xdr:wsDr xmlns:xdr="...">.
+    const zip = await JSZip.loadAsync(await workbook.xlsx.writeBuffer());
+    const path = "xl/drawings/drawing1.xml";
+    const xml = await zip.file(path)!.async("string");
+    zip.file(path, xml.replace("xmlns:xdr=", "xmlns=").replaceAll("xdr:", ""));
+    const saved = await zip.generateAsync({ type: "nodebuffer" });
+    await writeFile(workbookPath, saved);
+    const report = await importTranslationWorkbook({ workbookPath, catalog, englishRoot: root });
+    expect(report).toMatchObject({
+      canApply: true, issues: [], changes: [{ keyPath: "form.save", english: "Save" }],
+    });
+    expect(await readFile(workbookPath)).toEqual(saved);
+
+    workbook.addWorksheet("Extra", { state: "veryHidden" });
+    await workbook.xlsx.writeFile(workbookPath);
+    const invalid = await importTranslationWorkbook({ workbookPath, catalog, englishRoot: root });
+    expect(invalid.canApply).toBe(false);
+    expect(invalid.issues).toContainEqual(expect.objectContaining({ code: "invalid_workbook" }));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it("keeps consecutive screenshots at native size and imports the last key after blank rows", async () => {
   const root = await mkdtemp(join(tmpdir(), "collect-i18n-sizes-"));
   try {

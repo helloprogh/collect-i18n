@@ -22941,9 +22941,9 @@ var require_load = __commonJS({
 var require_lib3 = __commonJS({
   "../../node_modules/.pnpm/jszip@3.10.1/node_modules/jszip/lib/index.js"(exports2, module2) {
     "use strict";
-    function JSZip2() {
-      if (!(this instanceof JSZip2)) {
-        return new JSZip2();
+    function JSZip3() {
+      if (!(this instanceof JSZip3)) {
+        return new JSZip3();
       }
       if (arguments.length) {
         throw new Error("The constructor with parameters has been removed in JSZip 3.0, please check the upgrade guide.");
@@ -22952,7 +22952,7 @@ var require_lib3 = __commonJS({
       this.comment = null;
       this.root = "";
       this.clone = function() {
-        var newObj = new JSZip2();
+        var newObj = new JSZip3();
         for (var i in this) {
           if (typeof this[i] !== "function") {
             newObj[i] = this[i];
@@ -22961,16 +22961,16 @@ var require_lib3 = __commonJS({
         return newObj;
       };
     }
-    JSZip2.prototype = require_object();
-    JSZip2.prototype.loadAsync = require_load();
-    JSZip2.support = require_support();
-    JSZip2.defaults = require_defaults();
-    JSZip2.version = "3.10.1";
-    JSZip2.loadAsync = function(content, options) {
-      return new JSZip2().loadAsync(content, options);
+    JSZip3.prototype = require_object();
+    JSZip3.prototype.loadAsync = require_load();
+    JSZip3.support = require_support();
+    JSZip3.defaults = require_defaults();
+    JSZip3.version = "3.10.1";
+    JSZip3.loadAsync = function(content, options) {
+      return new JSZip3().loadAsync(content, options);
     };
-    JSZip2.external = require_external();
-    module2.exports = JSZip2;
+    JSZip3.external = require_external();
+    module2.exports = JSZip3;
   }
 });
 
@@ -26188,7 +26188,7 @@ var require_zip_stream = __commonJS({
   "../../node_modules/.pnpm/exceljs@4.4.0/node_modules/exceljs/lib/utils/zip-stream.js"(exports2, module2) {
     "use strict";
     var events = __require("events");
-    var JSZip2 = require_lib3();
+    var JSZip3 = require_lib3();
     var StreamBuf = require_stream_buf();
     var { stringToBuffer } = require_browser_buffer_encode();
     var ZipWriter = class extends events.EventEmitter {
@@ -26201,7 +26201,7 @@ var require_zip_stream = __commonJS({
           },
           options
         );
-        this.zip = new JSZip2();
+        this.zip = new JSZip3();
         this.stream = new StreamBuf();
       }
       append(data, options) {
@@ -38007,7 +38007,7 @@ var require_xlsx = __commonJS({
   "../../node_modules/.pnpm/exceljs@4.4.0/node_modules/exceljs/lib/xlsx/xlsx.js"(exports2, module2) {
     "use strict";
     var fs = __require("fs");
-    var JSZip2 = require_lib3();
+    var JSZip3 = require_lib3();
     var { PassThrough } = require_readable2();
     var ZipStream = require_zip_stream();
     var StreamBuf = require_stream_buf();
@@ -38246,7 +38246,7 @@ var require_xlsx = __commonJS({
           tables: {},
           vmlDrawings: {}
         };
-        const zip = await JSZip2.loadAsync(buffer);
+        const zip = await JSZip3.loadAsync(buffer);
         for (const entry of Object.values(zip.files)) {
           if (!entry.dir) {
             let entryName = entry.name;
@@ -83386,6 +83386,7 @@ async function analyzeProject(options) {
 var import_exceljs = __toESM(require_excel(), 1);
 var import_jszip = __toESM(require_lib3(), 1);
 var import_exceljs2 = __toESM(require_excel(), 1);
+var import_jszip2 = __toESM(require_lib3(), 1);
 import { createHash, randomUUID } from "crypto";
 import { mkdir, readFile as readFile3, rename, rm } from "fs/promises";
 import { extname, dirname, resolve } from "path";
@@ -83833,11 +83834,19 @@ function catalogMap(entries, issues) {
   }
   return result;
 }
+async function readTranslationCells(path4) {
+  const zip = await import_jszip2.default.loadAsync(await readFile22(path4));
+  const parts = zip.file(/^\/?xl\/(?:media\/|drawings\/|worksheets\/_rels\/|comments|tables\/)/i);
+  for (const part of parts) zip.remove(part.name);
+  const data = await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
+  return new import_exceljs2.default.Workbook().xlsx.load(data, {
+    ignoreNodes: ["drawing", "picture", "hyperlinks", "tableParts"]
+  });
+}
 async function importTranslationWorkbook(options) {
   const issues = [];
   const catalog = catalogMap(options.catalog, issues);
-  const workbook = new import_exceljs2.default.Workbook();
-  await workbook.xlsx.readFile(resolve2(options.workbookPath));
+  const workbook = await readTranslationCells(resolve2(options.workbookPath));
   if (workbook.worksheets.length !== 1 || workbook.worksheets[0]?.state !== "visible") {
     issues.push({
       code: "invalid_workbook",
@@ -88195,7 +88204,7 @@ async function waitForDeterministicQueue(projectRoot, sessionId, timeoutMs, onPr
   }
 }
 var program2 = new Command();
-program2.name("collect-i18n").description("Vue \u56FD\u9645\u5316\u8BCD\u6761\u8FD0\u884C\u65F6\u8BC1\u636E\u91C7\u96C6\u3001\u622A\u56FE\u4E0E\u56DB\u5217 Excel \u5F80\u8FD4\u5DE5\u5177").version("0.11.0").option("--project <path>", "Vue \u9879\u76EE\u6839\u76EE\u5F55", process.cwd()).option("--json", "\u8F93\u51FA\u7A33\u5B9A\u7684 JSON \u534F\u8BAE").option("--non-interactive", "\u7981\u7528\u4EA4\u4E92\u63D0\u793A");
+program2.name("collect-i18n").description("Vue \u56FD\u9645\u5316\u8BCD\u6761\u8FD0\u884C\u65F6\u8BC1\u636E\u91C7\u96C6\u3001\u622A\u56FE\u4E0E\u56DB\u5217 Excel \u5F80\u8FD4\u5DE5\u5177").version("0.11.1").option("--project <path>", "Vue \u9879\u76EE\u6839\u76EE\u5F55", process.cwd()).option("--json", "\u8F93\u51FA\u7A33\u5B9A\u7684 JSON \u534F\u8BAE").option("--non-interactive", "\u7981\u7528\u4EA4\u4E92\u63D0\u793A");
 program2.command("doctor").description("\u68C0\u67E5\u9879\u76EE\u4E0E\u8FD0\u884C\u73AF\u5883\uFF0C\u4E0D\u5199\u5165\u6587\u4EF6").action(async (_options, command) => output(command, "doctor", await doctorProject(projectOf(command))));
 program2.command("init").description("\u521D\u59CB\u5316\u914D\u7F6E\u3001\u626B\u63CF\u8BED\u8A00\u5305\u548C\u6E90\u7801").action(async (_options, command) => {
   const projectRoot = projectOf(command);

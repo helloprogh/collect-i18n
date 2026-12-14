@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 import {
   WORKBOOK_HEADERS,
   type ImportIssue,
@@ -261,13 +262,26 @@ function catalogMap(entries: LocaleCatalogEntry[], issues: ImportIssue[]) {
   return result;
 }
 
+async function readTranslationCells(path: string): Promise<ExcelJS.Workbook> {
+  const zip = await JSZip.loadAsync(await readFile(path));
+  // ExcelJS parses drawing parts even with ignoreNodes and assumes an xdr:
+  // prefix. Editors such as openpyxl can use the equivalent default namespace.
+  // Strip presentation parts and sheet-level relationships in memory only.
+  // Keep workbook relationships, all sheets (including hidden ones) and cell values.
+  const parts = zip.file(/^\/?xl\/(?:media\/|drawings\/|worksheets\/_rels\/|comments|tables\/)/i);
+  for (const part of parts) zip.remove(part.name);
+  const data = await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
+  return new ExcelJS.Workbook().xlsx.load(data, {
+    ignoreNodes: ["drawing", "picture", "hyperlinks", "tableParts"],
+  });
+}
+
 export async function importTranslationWorkbook(
   options: ImportWorkbookOptions,
 ): Promise<WorkbookImportReport> {
   const issues: ImportIssue[] = [];
   const catalog = catalogMap(options.catalog, issues);
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.readFile(resolve(options.workbookPath));
+  const workbook = await readTranslationCells(resolve(options.workbookPath));
 
   if (workbook.worksheets.length !== 1 || workbook.worksheets[0]?.state !== "visible") {
     issues.push({
