@@ -37,6 +37,8 @@ Read [CLI protocol](references/cli-protocol.md) before operating the tool. Read 
 
 ### 1. Prepare and start with one command
 
+When the user specifies individual translation keys, append `--key form.save form.cancel` (using their exact Key Paths) to `run` or a new `start`. For an existing session containing those keys, use `export --session <id> --key form.save form.cancel --output <absolute-xlsx-path>` to deliver only the requested rows. Keep this filter on every subsequent export from a broader session. Report unknown keys or conflicting scopes without falling back to a full run.
+
 Run `run --output <absolute-xlsx-path> --deadline-minutes <user-budget> --deterministic-timeout-minutes 8`. Use 120 minutes only when the user supplied no deadline. Give the command an execution-tool timeout of at least 10 minutes; do not let a short default shell timeout terminate its collector. This checks the environment, initializes or refreshes the real project index, starts or reuses the collector, waits for deterministic work, and writes an immediately usable four-column workbook. Record `sessionId`, `studioUrl`, `appUrl`, `deadlineAt`, `nextAction`, and the workbook path.
 
 Stop on a failed required check and report the concrete project prerequisite. Do not replace an invalid existing configuration automatically. Report actual counts from JSON; never invent coverage.
@@ -93,7 +95,7 @@ Repeat `manual open` only after the previous target is captured or the user asks
 
 ### 4. Export or import
 
-For export, run `export --session <id> --output <absolute-xlsx-path>`. Confirm the returned row and image counts. The workbook must contain only `中文`, `英文`, `截图`, `Key Path`, in that order. Every Key remains in the workbook. A Key without a valid screenshot keeps its screenshot cell empty; do not label it dead or deprecated based on source-code absence.
+For export, run `export --session <id> --output <absolute-xlsx-path>`. Confirm the returned row and image counts. The workbook must contain only `中文`, `英文`, `截图`, `Key Path`, in that order. Every selected Key remains in the workbook. A Key without a valid screenshot keeps its screenshot cell empty; do not label it dead or deprecated based on source-code absence.
 
 For a translated return, run `import --file <absolute-xlsx-path> --session <id> --dry-run` first. Report duplicate, unknown, missing, or modified-Chinese issues from the JSON response. Run the same command with `--apply` only when validation has no fatal issues and the user's request authorizes importing the return.
 

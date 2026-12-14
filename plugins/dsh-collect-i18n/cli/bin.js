@@ -85697,6 +85697,13 @@ function hydrateEvent(row) {
     data_json: String(row.data_json)
   };
 }
+function validateSelection(requested, rows) {
+  if (!requested) return;
+  if (!requested.length || requested.some((key) => !key.trim())) throw new Error("\u6307\u5B9A\u7684 Key Path \u4E0D\u80FD\u4E3A\u7A7A");
+  const found = new Set(rows.map((row) => row.key_path));
+  const missing = [...new Set(requested)].filter((key) => !found.has(key));
+  if (missing.length) throw new Error(`\u627E\u4E0D\u5230\u6307\u5B9A\u7684 Key Path\uFF1A${missing.join("\u3001")}`);
+}
 var StateStore = class _StateStore {
   databasePath;
   db;
@@ -85900,7 +85907,17 @@ var StateStore = class _StateStore {
     });
     return projectId;
   }
-  createSession(projectId, baseUrl, serviceUrl) {
+  assertSessionScope(sessionId, requested) {
+    const expected = requested ?? this.db.prepare(`
+      SELECT key_path FROM locale_keys WHERE project_id=(SELECT project_id FROM sessions WHERE id=?)
+    `).all(sessionId).map((row) => row.key_path);
+    const keys = new Set(expected);
+    const actual = this.db.prepare("SELECT key_path FROM session_locale_keys WHERE session_id=?").all(sessionId);
+    if (!this.session(sessionId) || actual.length !== keys.size || actual.some((row) => !keys.has(row.key_path))) {
+      throw new Error(`\u5F53\u524D\u4F1A\u8BDD ${sessionId} \u7684\u8BCD\u6761\u8303\u56F4\u4E0E\u8BF7\u6C42\u4E0D\u4E00\u81F4\uFF0C\u8BF7\u4F7F\u7528 export --key \u5BFC\u51FA\u5DF2\u6709\u8BCD\u6761\u6216\u505C\u6B62\u8BE5\u4F1A\u8BDD\u540E\u91CD\u65B0\u91C7\u96C6`);
+    }
+  }
+  createSession(projectId, baseUrl, serviceUrl, requested) {
     const id = `session_${randomUUID4()}`;
     const now = (/* @__PURE__ */ new Date()).toISOString();
     this.transaction(() => {
@@ -85911,9 +85928,10 @@ var StateStore = class _StateStore {
         INSERT INTO session_locale_keys(session_id,key_path,chinese,english,relative_file,json_path)
         SELECT ?,key_path,chinese,english,relative_file,json_path
         FROM locale_keys
-        WHERE project_id=?
-      `).run(id, projectId);
+        WHERE project_id=? AND (? IS NULL OR key_path IN (SELECT value FROM json_each(?)))
+      `).run(id, projectId, requested ? 1 : null, JSON.stringify(requested ?? []));
       const keys = this.db.prepare("SELECT key_path FROM session_locale_keys WHERE session_id=? ORDER BY key_path").all(id);
+      validateSelection(requested, keys);
       const insertTask = this.db.prepare("INSERT INTO tasks(id,session_id,key_path,status,stage,last_error,skip_reason,updated_at) VALUES(?,?,?,?,?,?,?,?)");
       for (const key of keys) {
         insertTask.run(stableId("task", `${id}:${key.key_path}`), id, key.key_path, "pending", "deterministic", null, null, now);
@@ -86366,7 +86384,7 @@ var StateStore = class _StateStore {
     const task = this.task(taskId);
     if (task) this.addEvent(task.sessionId, "manual.listening", { taskId, keyPath: task.keyPath, stage: "manual", origin: "manual" });
   }
-  localeCatalog(sessionId, englishRoot) {
+  localeCatalog(sessionId, englishRoot, requested) {
     const rows = this.db.prepare(`
       SELECT k.*, t.status AS task_status, t.skip_reason, (
         SELECT e.screenshot_path FROM evidence e WHERE e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path ORDER BY e.captured_at DESC,e.rowid DESC LIMIT 1
@@ -86375,9 +86393,10 @@ var StateStore = class _StateStore {
       ) evidence_json
       FROM session_locale_keys k
       JOIN tasks t ON t.session_id=k.session_id AND t.key_path=k.key_path
-      WHERE k.session_id=?
+      WHERE k.session_id=? AND (? IS NULL OR k.key_path IN (SELECT value FROM json_each(?)))
       ORDER BY k.key_path
-    `).all(sessionId);
+    `).all(sessionId, requested ? 1 : null, JSON.stringify(requested ?? []));
+    validateSelection(requested, rows);
     const resolvedEnglishRoot = resolve7(englishRoot);
     let singleTargetFileName;
     const resolveSingleTargetName = () => {
@@ -87964,9 +87983,20 @@ async function pathExists(path4) {
     return false;
   }
 }
+async function checkScope(projectRoot, sessionId, keys) {
+  const store = await StateStore.open(projectRoot);
+  try {
+    store.assertSessionScope(sessionId, keys);
+  } finally {
+    store.close();
+  }
+}
 async function prepareWorkflow(projectRoot, opts = {}) {
   const existing = await descriptorAlive(projectRoot);
-  if (existing) return { descriptor: existing, config: await loadConfig(projectRoot), reused: true, foreground: false, sessionId: existing.sessionId };
+  if (existing) {
+    await checkScope(projectRoot, existing.sessionId, opts.key);
+    return { descriptor: existing, config: await loadConfig(projectRoot), reused: true, foreground: false, sessionId: existing.sessionId };
+  }
   await retireStaleDescriptor(projectRoot);
   const doctor = await doctorProject(projectRoot);
   if (!doctor.ready) {
@@ -87980,7 +88010,7 @@ async function prepareWorkflow(projectRoot, opts = {}) {
   let sessionId;
   try {
     const projectId = store.syncProject(projectRoot, config2, analysis);
-    sessionId = store.createSession(projectId, config2.app.baseUrl);
+    sessionId = store.createSession(projectId, config2.app.baseUrl, void 0, opts.key);
     store.inheritPlans(sessionId, projectId);
   } finally {
     store.close();
@@ -88043,7 +88073,7 @@ async function waitForDeterministicQueue(projectRoot, sessionId, timeoutMs, onPr
   }
 }
 var program2 = new Command();
-program2.name("collect-i18n").description("Vue \u56FD\u9645\u5316\u8BCD\u6761\u8FD0\u884C\u65F6\u8BC1\u636E\u91C7\u96C6\u3001\u622A\u56FE\u4E0E\u56DB\u5217 Excel \u5F80\u8FD4\u5DE5\u5177").version("0.9.0").option("--project <path>", "Vue \u9879\u76EE\u6839\u76EE\u5F55", process.cwd()).option("--json", "\u8F93\u51FA\u7A33\u5B9A\u7684 JSON \u534F\u8BAE").option("--non-interactive", "\u7981\u7528\u4EA4\u4E92\u63D0\u793A");
+program2.name("collect-i18n").description("Vue \u56FD\u9645\u5316\u8BCD\u6761\u8FD0\u884C\u65F6\u8BC1\u636E\u91C7\u96C6\u3001\u622A\u56FE\u4E0E\u56DB\u5217 Excel \u5F80\u8FD4\u5DE5\u5177").version("0.10.0").option("--project <path>", "Vue \u9879\u76EE\u6839\u76EE\u5F55", process.cwd()).option("--json", "\u8F93\u51FA\u7A33\u5B9A\u7684 JSON \u534F\u8BAE").option("--non-interactive", "\u7981\u7528\u4EA4\u4E92\u63D0\u793A");
 program2.command("doctor").description("\u68C0\u67E5\u9879\u76EE\u4E0E\u8FD0\u884C\u73AF\u5883\uFF0C\u4E0D\u5199\u5165\u6587\u4EF6").action(async (_options, command) => output(command, "doctor", await doctorProject(projectOf(command))));
 program2.command("init").description("\u521D\u59CB\u5316\u914D\u7F6E\u3001\u626B\u63CF\u8BED\u8A00\u5305\u548C\u6E90\u7801").action(async (_options, command) => {
   const projectRoot = projectOf(command);
@@ -88076,13 +88106,15 @@ program2.command("scan").description("\u91CD\u65B0\u626B\u63CF\u5E76\u5237\u65B0
   store.close();
   output(command, "scan", { projectId, keys: analysis.catalog.keys.length, routes: analysis.source.routeHints.length, actions: analysis.source.actionHints.length, diagnostics: [...analysis.catalog.diagnostics, ...analysis.source.diagnostics] });
 });
-program2.command("start").description("\u542F\u52A8\u540E\u53F0\u91C7\u96C6\u670D\u52A1\u3001\u9879\u76EE Vite \u670D\u52A1\u548C\u672C\u5730\u5DE5\u4F5C\u53F0").option("--background", "\u540E\u53F0\u8FD0\u884C", true).option("--foreground", "\u524D\u53F0\u8FD0\u884C").option("--session <id>", "\u6062\u590D\u6307\u5B9A\u7684\u5DF2\u505C\u6B62\u6216\u4E2D\u65AD\u4F1A\u8BDD").action(async (options, command) => {
+program2.command("start").description("\u542F\u52A8\u540E\u53F0\u91C7\u96C6\u670D\u52A1\u3001\u9879\u76EE Vite \u670D\u52A1\u548C\u672C\u5730\u5DE5\u4F5C\u53F0").option("--background", "\u540E\u53F0\u8FD0\u884C", true).option("--foreground", "\u524D\u53F0\u8FD0\u884C").option("--session <id>", "\u6062\u590D\u6307\u5B9A\u7684\u5DF2\u505C\u6B62\u6216\u4E2D\u65AD\u4F1A\u8BDD").option("--key <keyPath...>", "\u53EA\u91C7\u96C6\u6307\u5B9A\u7684\u5B8C\u6574 Key Path\uFF0C\u53EF\u91CD\u590D").action(async (options, command) => {
+  if (options.session && options.key) throw new Error("\u6062\u590D\u4F1A\u8BDD\u65F6\u4E0D\u80FD\u901A\u8FC7 --key \u66F4\u6539\u8BCD\u6761\u8303\u56F4");
   const projectRoot = projectOf(command);
   const existing = await descriptorAlive(projectRoot);
   if (existing) {
     if (options.session && existing.sessionId !== options.session) {
       throw new Error(`\u5F53\u524D\u670D\u52A1\u6B63\u5728\u7BA1\u7406\u53E6\u4E00\u91C7\u96C6\u4F1A\u8BDD\uFF1A${existing.sessionId}`);
     }
+    if (!options.session) await checkScope(projectRoot, existing.sessionId, options.key);
     output(command, "start", { ...existing, reused: true });
     return;
   }
@@ -88092,6 +88124,7 @@ program2.command("start").description("\u542F\u52A8\u540E\u53F0\u91C7\u96C6\u670
     if (options.session && recovered.sessionId !== options.session) {
       throw new Error(`\u5F53\u524D\u670D\u52A1\u6B63\u5728\u7BA1\u7406\u53E6\u4E00\u91C7\u96C6\u4F1A\u8BDD\uFF1A${recovered.sessionId}`);
     }
+    if (!options.session) await checkScope(projectRoot, recovered.sessionId, options.key);
     output(command, "start", { ...recovered, reused: true });
     return;
   }
@@ -88112,7 +88145,7 @@ program2.command("start").description("\u542F\u52A8\u540E\u53F0\u91C7\u96C6\u670
     } else {
       const analysis = await analyze(config2);
       const projectId = store.syncProject(projectRoot, config2, analysis);
-      sessionId = store.createSession(projectId, config2.app.baseUrl);
+      sessionId = store.createSession(projectId, config2.app.baseUrl, void 0, options.key);
     }
   } finally {
     store.close();
@@ -88170,7 +88203,7 @@ program2.command("start").description("\u542F\u52A8\u540E\u53F0\u91C7\u96C6\u670
     throw error51;
   }
 });
-program2.command("run").description("\u4E3A Skill \u521D\u59CB\u5316\u3001\u542F\u52A8\u3001\u7B49\u5F85\u9759\u6001\u91C7\u96C6\u5E76\u751F\u6210\u53EF\u7ACB\u5373\u4EA4\u4ED8\u7684\u8FDB\u5EA6 Excel").option("--output <file>", "Excel \u8F93\u51FA\u8DEF\u5F84").option("--deadline-minutes <minutes>", "\u5B8C\u6574\u5DE5\u4F5C\u6D41\u622A\u6B62\u65F6\u95F4", "120").option("--deterministic-timeout-minutes <minutes>", "\u7B49\u5F85\u9759\u6001\u961F\u5217\u7684\u6700\u957F\u65F6\u95F4(\u9ED8\u8BA4 max(15, ceil(\u8BCD\u6761\u6570/60)) \u81EA\u9002\u5E94)").option("--foreground", "\u5728\u5F53\u524D\u8FDB\u7A0B\u4E2D\u8FD0\u884C\u91C7\u96C6\u670D\u52A1(\u8C03\u8BD5/\u53D7\u9650\u73AF\u5883\u7528\uFF0C\u66FF\u4EE3\u540E\u53F0\u5B88\u62A4\u8FDB\u7A0B)").action(async (options, command) => {
+program2.command("run").description("\u4E3A Skill \u521D\u59CB\u5316\u3001\u542F\u52A8\u3001\u7B49\u5F85\u9759\u6001\u91C7\u96C6\u5E76\u751F\u6210\u53EF\u7ACB\u5373\u4EA4\u4ED8\u7684\u8FDB\u5EA6 Excel").option("--output <file>", "Excel \u8F93\u51FA\u8DEF\u5F84").option("--key <keyPath...>", "\u53EA\u91C7\u96C6\u6307\u5B9A\u7684\u5B8C\u6574 Key Path\uFF0C\u53EF\u91CD\u590D").option("--deadline-minutes <minutes>", "\u5B8C\u6574\u5DE5\u4F5C\u6D41\u622A\u6B62\u65F6\u95F4", "120").option("--deterministic-timeout-minutes <minutes>", "\u7B49\u5F85\u9759\u6001\u961F\u5217\u7684\u6700\u957F\u65F6\u95F4(\u9ED8\u8BA4 max(15, ceil(\u8BCD\u6761\u6570/60)) \u81EA\u9002\u5E94)").option("--foreground", "\u5728\u5F53\u524D\u8FDB\u7A0B\u4E2D\u8FD0\u884C\u91C7\u96C6\u670D\u52A1(\u8C03\u8BD5/\u53D7\u9650\u73AF\u5883\u7528\uFF0C\u66FF\u4EE3\u540E\u53F0\u5B88\u62A4\u8FDB\u7A0B)").action(async (options, command) => {
   const workflowStartedAt = Date.now();
   const projectRoot = projectOf(command);
   process.chdir(projectRoot);
@@ -88178,7 +88211,7 @@ program2.command("run").description("\u4E3A Skill \u521D\u59CB\u5316\u3001\u542F
   const deadlineAt = new Date(workflowStartedAt + deadlineMinutes * 6e4).toISOString();
   const jsonMode = Boolean(command.optsWithGlobals().json);
   if (!jsonMode) process.stderr.write("[collect-i18n] \u6B63\u5728\u68C0\u67E5\u9879\u76EE\u5E76\u542F\u52A8\u91C7\u96C6\u670D\u52A1\u2026\n");
-  const workflow = await prepareWorkflow(projectRoot, { foreground: options.foreground });
+  const workflow = await prepareWorkflow(projectRoot, { foreground: options.foreground, key: options.key });
   let foregroundService;
   if (workflow.foreground) {
     const service = new LocalService({
@@ -88483,13 +88516,17 @@ manual.command("open").requiredOption("--session <id>").option("--key <keyPath>"
   const descriptor = await readServiceDescriptor(projectRoot);
   output(command, "manual.open", { done: false, studioUrl: descriptor.studioUrl, ...listening });
 });
-program2.command("export").description("\u5BFC\u51FA\u53EA\u6709\u4E2D\u6587\u3001\u82F1\u6587\u3001\u622A\u56FE\u3001Key Path \u56DB\u5217\u7684 Excel").requiredOption("--session <id>").requiredOption("--output <file>").action(async (options, command) => {
+program2.command("export").description("\u5BFC\u51FA\u53EA\u6709\u4E2D\u6587\u3001\u82F1\u6587\u3001\u622A\u56FE\u3001Key Path \u56DB\u5217\u7684 Excel").requiredOption("--session <id>").requiredOption("--output <file>").option("--key <keyPath...>", "\u53EA\u5BFC\u51FA\u6307\u5B9A\u7684\u5B8C\u6574 Key Path\uFF0C\u53EF\u91CD\u590D").action(async (options, command) => {
   const projectRoot = projectOf(command);
   const config2 = await loadConfig(projectRoot);
   const englishRoot = await findEnglishRoot(config2);
   const store = await StateStore.open(projectRoot);
-  const rows = store.localeCatalog(options.session, englishRoot);
-  store.close();
+  let rows;
+  try {
+    rows = store.localeCatalog(options.session, englishRoot, options.key);
+  } finally {
+    store.close();
+  }
   output(command, "export", await exportTranslationWorkbook(rows, resolve10(options.output)));
 });
 program2.command("import").description("\u6821\u9A8C\u56DE\u7A3F\u5E76\u6309 Key Path \u5199\u5165 en-us JSON").requiredOption("--file <file>").option("--session <id>").option("--dry-run", "\u4EC5\u6821\u9A8C\uFF0C\u4E0D\u5199\u5165", true).option("--apply", "\u5E94\u7528\u6709\u6548\u7FFB\u8BD1").action(async (options, command) => {
