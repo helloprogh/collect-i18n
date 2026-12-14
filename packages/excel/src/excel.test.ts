@@ -42,8 +42,8 @@ async function workbookRows(workbookPath: string): Promise<{
   await workbook.xlsx.readFile(workbookPath);
   const sheet = workbook.worksheets[0]!;
   const rows = new Map<string, number>();
-  for (let index = 2; index <= sheet.actualRowCount; index += 1) {
-    rows.set(sheet.getCell(index, 4).text, index);
+  for (let index = 2; index <= sheet.rowCount; index += 1) {
+    if (sheet.getCell(index, 4).text) rows.set(sheet.getCell(index, 4).text, index);
   }
   return { workbook, sheet, rows };
 }
@@ -207,14 +207,14 @@ describe("four-column translation workbook export", () => {
       expect(drawing.range.tl.nativeCol).toBe(2);
       expect(drawing.range.tl.nativeRow + 1).toBe(rowNumber);
       expect(drawing.range.br).toBeUndefined();
-      expect((drawing.range as typeof drawing.range & { editAs?: string }).editAs).toBe("oneCell");
       const ext = (drawing.range as typeof drawing.range & { ext?: { width: number; height: number } }).ext;
       expect(ext).toBeDefined();
       expect(ext!.width).toBeGreaterThan(0);
       expect(ext!.height).toBeGreaterThan(0);
       const sourceRatio = keyPath === "m.middle" ? 1 : 2;
       expect(ext!.width / ext!.height).toBeCloseTo(sourceRatio, 1);
-      expect(sheet.getRow(rowNumber).height).toBe(ext!.height + 10);
+      expect(ext).toEqual(keyPath === "m.middle" ? { width: 1, height: 1 } : { width: 4, height: 2 });
+      expect(sheet.getRow(rowNumber).height).toBeGreaterThanOrEqual(ext!.height * 0.75);
     }
 
     expect([...anchoredHashes.keys()].sort()).toEqual(["m.middle", "z.last"]);

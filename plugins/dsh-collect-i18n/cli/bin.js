@@ -22941,9 +22941,9 @@ var require_load = __commonJS({
 var require_lib3 = __commonJS({
   "../../node_modules/.pnpm/jszip@3.10.1/node_modules/jszip/lib/index.js"(exports2, module2) {
     "use strict";
-    function JSZip() {
-      if (!(this instanceof JSZip)) {
-        return new JSZip();
+    function JSZip2() {
+      if (!(this instanceof JSZip2)) {
+        return new JSZip2();
       }
       if (arguments.length) {
         throw new Error("The constructor with parameters has been removed in JSZip 3.0, please check the upgrade guide.");
@@ -22952,7 +22952,7 @@ var require_lib3 = __commonJS({
       this.comment = null;
       this.root = "";
       this.clone = function() {
-        var newObj = new JSZip();
+        var newObj = new JSZip2();
         for (var i in this) {
           if (typeof this[i] !== "function") {
             newObj[i] = this[i];
@@ -22961,16 +22961,16 @@ var require_lib3 = __commonJS({
         return newObj;
       };
     }
-    JSZip.prototype = require_object();
-    JSZip.prototype.loadAsync = require_load();
-    JSZip.support = require_support();
-    JSZip.defaults = require_defaults();
-    JSZip.version = "3.10.1";
-    JSZip.loadAsync = function(content, options) {
-      return new JSZip().loadAsync(content, options);
+    JSZip2.prototype = require_object();
+    JSZip2.prototype.loadAsync = require_load();
+    JSZip2.support = require_support();
+    JSZip2.defaults = require_defaults();
+    JSZip2.version = "3.10.1";
+    JSZip2.loadAsync = function(content, options) {
+      return new JSZip2().loadAsync(content, options);
     };
-    JSZip.external = require_external();
-    module2.exports = JSZip;
+    JSZip2.external = require_external();
+    module2.exports = JSZip2;
   }
 });
 
@@ -25601,7 +25601,7 @@ var require_pipeline = __commonJS({
       if (typeof streams[streams.length - 1] !== "function") return noop;
       return streams.pop();
     }
-    function pipeline() {
+    function pipeline2() {
       for (var _len = arguments.length, streams = new Array(_len), _key = 0; _key < _len; _key++) {
         streams[_key] = arguments[_key];
       }
@@ -25624,7 +25624,7 @@ var require_pipeline = __commonJS({
       });
       return streams.reduce(pipe2);
     }
-    module2.exports = pipeline;
+    module2.exports = pipeline2;
   }
 });
 
@@ -26188,7 +26188,7 @@ var require_zip_stream = __commonJS({
   "../../node_modules/.pnpm/exceljs@4.4.0/node_modules/exceljs/lib/utils/zip-stream.js"(exports2, module2) {
     "use strict";
     var events = __require("events");
-    var JSZip = require_lib3();
+    var JSZip2 = require_lib3();
     var StreamBuf = require_stream_buf();
     var { stringToBuffer } = require_browser_buffer_encode();
     var ZipWriter = class extends events.EventEmitter {
@@ -26201,7 +26201,7 @@ var require_zip_stream = __commonJS({
           },
           options
         );
-        this.zip = new JSZip();
+        this.zip = new JSZip2();
         this.stream = new StreamBuf();
       }
       append(data, options) {
@@ -38007,7 +38007,7 @@ var require_xlsx = __commonJS({
   "../../node_modules/.pnpm/exceljs@4.4.0/node_modules/exceljs/lib/xlsx/xlsx.js"(exports2, module2) {
     "use strict";
     var fs = __require("fs");
-    var JSZip = require_lib3();
+    var JSZip2 = require_lib3();
     var { PassThrough } = require_readable2();
     var ZipStream = require_zip_stream();
     var StreamBuf = require_stream_buf();
@@ -38246,7 +38246,7 @@ var require_xlsx = __commonJS({
           tables: {},
           vmlDrawings: {}
         };
-        const zip = await JSZip.loadAsync(buffer);
+        const zip = await JSZip2.loadAsync(buffer);
         for (const entry of Object.values(zip.files)) {
           if (!entry.dir) {
             let entryName = entry.name;
@@ -46456,7 +46456,7 @@ var require_graceful_fs = __commonJS({
       polyfills(fs2);
       fs2.gracefulify = patch;
       fs2.createReadStream = createReadStream2;
-      fs2.createWriteStream = createWriteStream;
+      fs2.createWriteStream = createWriteStream2;
       var fs$readFile = fs2.readFile;
       fs2.readFile = readFile9;
       function readFile9(path4, options, cb) {
@@ -46668,7 +46668,7 @@ var require_graceful_fs = __commonJS({
       function createReadStream2(path4, options) {
         return new fs2.ReadStream(path4, options);
       }
-      function createWriteStream(path4, options) {
+      function createWriteStream2(path4, options) {
         return new fs2.WriteStream(path4, options);
       }
       var fs$open = fs2.open;
@@ -83384,15 +83384,56 @@ async function analyzeProject(options) {
 
 // ../excel/dist/index.js
 var import_exceljs = __toESM(require_excel(), 1);
+var import_jszip = __toESM(require_lib3(), 1);
 var import_exceljs2 = __toESM(require_excel(), 1);
 import { createHash, randomUUID } from "crypto";
 import { mkdir, readFile as readFile3, rename, rm } from "fs/promises";
 import { extname, dirname, resolve } from "path";
+import { createWriteStream } from "fs";
+import { pipeline } from "stream/promises";
 import { randomUUID as randomUUID2 } from "crypto";
 import { copyFile, mkdir as mkdir2, readFile as readFile22, realpath, rename as rename2, rm as rm2, stat, writeFile } from "fs/promises";
 import { dirname as dirname2, extname as extname2, isAbsolute, relative, resolve as resolve2, sep } from "path";
 var WORKSHEET_NAME = "Translations";
 var WORKBOOK_HEADERS = ["\u4E2D\u6587", "\u82F1\u6587", "\u622A\u56FE", "Key Path"];
+var EMU_PER_PIXEL = 9525;
+var POINTS_PER_PIXEL = 72 / 96;
+var MARGIN = 8;
+var MAX_COLUMN_WIDTH = 255;
+var MAX_ROW_POINTS = 409;
+function addScreenshot(sheet, row, imageId, size, keyPath) {
+  const width = Math.ceil((size.width + MARGIN * 2) / 7);
+  const column = sheet.getColumn(3);
+  column.width = Math.max(column.width ?? 0, Math.min(width, MAX_COLUMN_WIDTH));
+  const overflow = width > MAX_COLUMN_WIDTH;
+  row.alignment = { vertical: "top", wrapText: true };
+  if (overflow) row.getCell(4).alignment = { vertical: "top", shrinkToFit: true };
+  const top = overflow ? 32 : MARGIN;
+  const points = Math.ceil((top + size.height + MARGIN) * POINTS_PER_PIXEL);
+  const count = Math.ceil(points / MAX_ROW_POINTS);
+  if (row.number + count - 1 > 1048576) throw new Error(`\u622A\u56FE\u8D85\u51FA Excel \u884C\u6570\u9650\u5236\uFF0C\u8BF7\u5206\u6279\u5BFC\u51FA\uFF1A${keyPath}`);
+  const height = Math.max(sheet.properties.defaultRowHeight, Math.ceil(points / count));
+  for (let i = 0; i < count; i++) sheet.getRow(row.number + i).height = height;
+  sheet.addImage(imageId, {
+    tl: {
+      nativeCol: 2,
+      nativeRow: row.number - 1,
+      nativeColOff: MARGIN * EMU_PER_PIXEL,
+      nativeRowOff: top * EMU_PER_PIXEL
+    },
+    ext: size
+  });
+}
+async function writeWorkbook(workbook, file2, imageCount) {
+  if (!imageCount) return workbook.xlsx.writeFile(file2);
+  const zip = await import_jszip.default.loadAsync(await workbook.xlsx.writeBuffer());
+  const book = await zip.file("xl/workbook.xml").async("string");
+  zip.file("xl/workbook.xml", book.replace("<workbookPr ", '<workbookPr autoCompressPictures="0" '));
+  const drawing = "xl/drawings/drawing1.xml";
+  const xml = await zip.file(drawing).async("string");
+  zip.file(drawing, xml.replaceAll('cstate="print"', 'cstate="none"').replaceAll('<xdr:oneCellAnchor editAs="oneCell">', "<xdr:oneCellAnchor>"));
+  await pipeline(zip.generateNodeStream({ compression: "DEFLATE" }), createWriteStream(file2));
+}
 var THIN_BORDER = {
   top: { style: "thin" },
   left: { style: "thin" },
@@ -83403,7 +83444,12 @@ var PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 function applyCellBorders(worksheet, firstRow, lastRow, columnCount) {
   for (let row = firstRow; row <= lastRow; row += 1) {
     for (let column = 1; column <= columnCount; column += 1) {
-      worksheet.getCell(row, column).border = THIN_BORDER;
+      worksheet.getCell(row, column).border = {
+        left: THIN_BORDER.left,
+        right: THIN_BORDER.right,
+        ...row === firstRow && { top: THIN_BORDER.top },
+        ...row === lastRow && { bottom: THIN_BORDER.bottom }
+      };
     }
   }
 }
@@ -83481,6 +83527,7 @@ async function exportTranslationWorkbook(rows, outputPath) {
     { header: WORKBOOK_HEADERS[3], key: "keyPath", width: 48 }
   ];
   const header = worksheet.getRow(1);
+  applyCellBorders(worksheet, 1, 1, 4);
   header.height = 28;
   header.font = { bold: true, color: { argb: "FFFFFFFF" } };
   header.fill = {
@@ -83534,19 +83581,10 @@ async function exportTranslationWorkbook(rows, outputPath) {
         }
         const imageId = workbook.addImage({ base64: buffer.toString("base64"), extension });
         const dimensions = imageDimensions(buffer, extension);
-        if (!dimensions) {
+        if (!dimensions || !dimensions.width || !dimensions.height) {
           throw new Error(`Unable to read screenshot dimensions: ${source.screenshotPath}`);
         }
-        const columnPixels = Math.round((worksheet.getColumn(3).width ?? 30) * 7 + 5);
-        const displayWidth = Math.max(60, columnPixels - 8);
-        const displayHeight = Math.max(30, Math.round(displayWidth * dimensions.height / dimensions.width));
-        row.height = displayHeight + 10;
-        const imageRange = {
-          tl: { col: 2.1, row: row.number - 0.95 },
-          ext: { width: displayWidth, height: displayHeight },
-          editAs: "oneCell"
-        };
-        worksheet.addImage(imageId, imageRange);
+        addScreenshot(worksheet, row, imageId, dimensions, source.keyPath);
         imageCount += 1;
         stats.captured += 1;
       }
@@ -83574,14 +83612,17 @@ async function exportTranslationWorkbook(rows, outputPath) {
       cell.alignment = { vertical: "middle", horizontal: "center" };
       cell.font = { italic: true, color: { argb: "FF6B7280" } };
     }
+    applyCellBorders(worksheet, row.number, worksheet.rowCount, 4);
   }
-  applyCellBorders(worksheet, 1, worksheet.actualRowCount, 4);
-  worksheet.autoFilter = { from: "A1", to: "D1" };
+  if (imageCount) {
+    worksheet.views = [{ state: "frozen", ySplit: 1, showGridLines: false, zoomScale: 75, zoomScaleNormal: 100 }];
+  }
+  if (worksheet.rowCount === orderedRows.length + 1) worksheet.autoFilter = { from: "A1", to: "D1" };
   const resolvedOutput = resolve(outputPath);
   await mkdir(dirname(resolvedOutput), { recursive: true });
   const temporary = `${resolvedOutput}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    await workbook.xlsx.writeFile(temporary);
+    await writeWorkbook(workbook, temporary, imageCount);
     await rename(temporary, resolvedOutput);
   } finally {
     await rm(temporary, { force: true });
@@ -83837,7 +83878,7 @@ async function importTranslationWorkbook(options) {
   const changes = [];
   let unchangedRows = 0;
   let totalRows = 0;
-  for (let rowNumber = 2; rowNumber <= worksheet.actualRowCount; rowNumber += 1) {
+  for (let rowNumber = 2; rowNumber <= worksheet.rowCount; rowNumber += 1) {
     const chinese = text(worksheet.getCell(rowNumber, 1).value);
     const english = text(worksheet.getCell(rowNumber, 2).value);
     const keyPath = text(worksheet.getCell(rowNumber, 4).value).trim();

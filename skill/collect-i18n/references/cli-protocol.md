@@ -101,4 +101,4 @@ The result supplies the Studio URL and target context. The command activates run
 <CLI> import --session <id> --file <absolute-xlsx> --apply
 ```
 
-Exported rows are stable by Key Path. The workbook has one visible worksheet and exactly four visible columns: `中文`, `英文`, `截图`, `Key Path`. Missing evidence leaves the screenshot cell empty and never blocks export. Import validation and write results remain in CLI/Studio JSON; never add them to the workbook.
+Exported rows are stable by Key Path. The workbook has one visible worksheet and exactly four visible columns: `中文`, `英文`, `截图`, `Key Path`. Screenshots keep native pixel dimensions. The 75% worksheet zoom changes only the view. Tall screenshots span blank spacer rows. Translate only rows containing a Key Path and keep spacer rows in place. Missing evidence leaves the screenshot cell empty and never blocks export. Import validation and write results remain in CLI/Studio JSON; never add them to the workbook.

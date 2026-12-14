@@ -17,7 +17,8 @@
     "test": "vitest run --root ../.. packages/excel/src"
   },
   "dependencies": {
-    "exceljs": "^4.4.0"
+    "exceljs": "^4.4.0",
+    "jszip": "^3.10.1"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

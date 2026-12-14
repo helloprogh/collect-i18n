@@ -231,6 +231,10 @@ collect-i18n export --session <session-id> --output <absolute-xlsx-path>
 
 导出一个可见工作表和严格四列：`中文`、`英文`、`截图`、`Key Path`。英文列逐行复制中文原文，不读取当前 `en-us` 作为初值。命令返回输出路径、行数和嵌入图片数，并附 `stats` 汇总：`total` / `captured` / `deprecated` / `deadKey` / `nonVisual` / `dynamic`（动态拼接键）/ `manual`（其余人工兜底），便于按原因批量评审或分组外包。
 
+截图按原始像素宽高直接嵌入 C 列，带图工作表的默认视图缩放为 75%。切换到 100% 可按原尺寸查看。复制时点选图片对象，再按 Ctrl+C 或 ⌘C。若需要逐字节一致的源文件，可解压工作簿副本，从 `xl/media/` 提取。接收应用可能会重新压缩粘贴的图片。
+
+Excel 单行最高约 409 磅。大图跨越的空白行只用于留出显示空间，翻译填写在有 Key Path 的行。此时工作表不启用自动筛选，避免排序或隐藏空行导致图片重叠。图片超出 Excel 最大列宽时，Key Path 位于图片上边缘的上方。
+
 finalize 判定为废弃的词条（无源码引用且无未决动态渲染，`no_source_occurrence`）在导出中集中排在列表末尾，其截图列填写「词条废弃」；非可视词条（全部 occurrence 为 `aria-*` 或原生元素 `title`，`non_visual_source_only`）保持原有排序，截图列填写「非可视」；死键（`needs_manual` 且无任何源码 occurrence，被未解析动态调用保护挡在 skipped 之外的键）排在正常词条之后、废弃词条之前，截图列填写「死键」；其余无截图词条保持原有排序与空截图列。
 
 ### `import`

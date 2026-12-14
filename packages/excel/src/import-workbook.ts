@@ -305,7 +305,9 @@ export async function importTranslationWorkbook(
   let unchangedRows = 0;
   let totalRows = 0;
 
-  for (let rowNumber = 2; rowNumber <= worksheet.actualRowCount; rowNumber += 1) {
+  // Tall screenshots have blank continuation rows. actualRowCount excludes
+  // those rows and therefore is not the last physical row of the worksheet.
+  for (let rowNumber = 2; rowNumber <= worksheet.rowCount; rowNumber += 1) {
     const chinese = text(worksheet.getCell(rowNumber, 1).value);
     const english = text(worksheet.getCell(rowNumber, 2).value);
     const keyPath = text(worksheet.getCell(rowNumber, 4).value).trim();

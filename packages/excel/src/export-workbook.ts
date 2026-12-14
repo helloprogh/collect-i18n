@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm } from "node:fs/promises";
 import { extname, dirname, resolve } from "node:path";
 import ExcelJS from "exceljs";
+import { addScreenshot, writeWorkbook } from "./screenshots.js";
 import {
   WORKBOOK_HEADERS,
   WORKSHEET_NAME,
@@ -24,7 +25,12 @@ function applyCellBorders(
 ): void {
   for (let row = firstRow; row <= lastRow; row += 1) {
     for (let column = 1; column <= columnCount; column += 1) {
-      worksheet.getCell(row, column).border = THIN_BORDER;
+      worksheet.getCell(row, column).border = {
+        left: THIN_BORDER.left,
+        right: THIN_BORDER.right,
+        ...(row === firstRow && { top: THIN_BORDER.top }),
+        ...(row === lastRow && { bottom: THIN_BORDER.bottom }),
+      };
     }
   }
 }
@@ -134,6 +140,7 @@ export async function exportTranslationWorkbook(
   ];
 
   const header = worksheet.getRow(1);
+  applyCellBorders(worksheet, 1, 1, 4);
   header.height = 28;
   header.font = { bold: true, color: { argb: "FFFFFFFF" } };
   header.fill = {
@@ -209,22 +216,10 @@ export async function exportTranslationWorkbook(
         }
         const imageId = workbook.addImage({ base64: buffer.toString("base64"), extension });
         const dimensions = imageDimensions(buffer, extension);
-        if (!dimensions) {
+        if (!dimensions || !dimensions.width || !dimensions.height) {
           throw new Error(`Unable to read screenshot dimensions: ${source.screenshotPath}`);
         }
-        const columnPixels = Math.round((worksheet.getColumn(3).width ?? 30) * 7 + 5);
-        const displayWidth = Math.max(60, columnPixels - 8);
-        const displayHeight = Math.max(30, Math.round((displayWidth * dimensions.height) / dimensions.width));
-        row.height = displayHeight + 10;
-        // Use a fixed one-cell anchor with an explicit pixel size so the
-        // embedded screenshot keeps its source aspect ratio instead of being
-        // stretched to fill a fixed two-cell span.
-        const imageRange = {
-          tl: { col: 2.1, row: row.number - 0.95 },
-          ext: { width: displayWidth, height: displayHeight },
-          editAs: "oneCell",
-        } as unknown as Parameters<typeof worksheet.addImage>[1];
-        worksheet.addImage(imageId, imageRange);
+        addScreenshot(worksheet, row, imageId, dimensions, source.keyPath);
         imageCount += 1;
         stats.captured += 1;
       }
@@ -260,15 +255,20 @@ export async function exportTranslationWorkbook(
       cell.alignment = { vertical: "middle", horizontal: "center" };
       cell.font = { italic: true, color: { argb: "FF6B7280" } };
     }
+    applyCellBorders(worksheet, row.number, worksheet.rowCount, 4);
   }
 
-  applyCellBorders(worksheet, 1, worksheet.actualRowCount, 4);
-  worksheet.autoFilter = { from: "A1", to: "D1" };
+  if (imageCount) {
+    // Zoom the view only. Image objects keep their original pixel dimensions.
+    worksheet.views = [{ state: "frozen", ySplit: 1, showGridLines: false, zoomScale: 75, zoomScaleNormal: 100 }];
+  }
+  // Sorting or filtering individual spacer rows would detach screenshots from their keys.
+  if (worksheet.rowCount === orderedRows.length + 1) worksheet.autoFilter = { from: "A1", to: "D1" };
   const resolvedOutput = resolve(outputPath);
   await mkdir(dirname(resolvedOutput), { recursive: true });
   const temporary = `${resolvedOutput}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    await workbook.xlsx.writeFile(temporary);
+    await writeWorkbook(workbook, temporary, imageCount);
     await rename(temporary, resolvedOutput);
   } finally {
     await rm(temporary, { force: true });
