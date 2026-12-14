@@ -27,6 +27,14 @@ Vue I18n global Composer
   -> Excel
 ```
 
+## 指定词条提交翻译
+
+```bash
+collect-i18n run --key form.save form.cancel --output /tmp/form.xlsx
+```
+
+只采集并导出指定的完整 Key Path。已有会话可用 [export --key](docs/cli-reference.md#run) 直接导出子集。
+
 ## 文档
 
 - [v0.9 架构设计](docs/architecture-v0.9.md)

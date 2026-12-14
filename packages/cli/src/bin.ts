@@ -210,12 +210,20 @@ async function pathExists(path: string): Promise<boolean> {
   catch { return false; }
 }
 
+async function checkScope(projectRoot: string, sessionId: string, keys?: string[]): Promise<void> {
+  const store = await StateStore.open(projectRoot);
+  try { store.assertSessionScope(sessionId, keys); } finally { store.close(); }
+}
+
 async function prepareWorkflow(
   projectRoot: string,
-  opts: { foreground?: boolean } = {},
+  opts: { foreground?: boolean; key?: string[] } = {},
 ): Promise<{ descriptor: ServiceDescriptor; config: ProjectConfig; reused: boolean; foreground: boolean; sessionId: string }> {
   const existing = await descriptorAlive(projectRoot);
-  if (existing) return { descriptor: existing, config: await loadConfig(projectRoot), reused: true, foreground: false, sessionId: existing.sessionId };
+  if (existing) {
+    await checkScope(projectRoot, existing.sessionId, opts.key);
+    return { descriptor: existing, config: await loadConfig(projectRoot), reused: true, foreground: false, sessionId: existing.sessionId };
+  }
 
   await retireStaleDescriptor(projectRoot);
   const doctor = await doctorProject(projectRoot);
@@ -233,7 +241,7 @@ async function prepareWorkflow(
   let sessionId: string;
   try {
     const projectId = store.syncProject(projectRoot, config, analysis);
-    sessionId = store.createSession(projectId, config.app.baseUrl);
+    sessionId = store.createSession(projectId, config.app.baseUrl, undefined, opts.key);
     store.inheritPlans(sessionId, projectId);
   } finally { store.close(); }
   try {
@@ -372,13 +380,16 @@ program.command("start")
   .option("--background", "后台运行", true)
   .option("--foreground", "前台运行")
   .option("--session <id>", "恢复指定的已停止或中断会话")
-  .action(async (options: { foreground?: boolean; session?: string }, command) => {
+  .option("--key <keyPath...>", "只采集指定的完整 Key Path，可重复")
+  .action(async (options: { foreground?: boolean; session?: string; key?: string[] }, command) => {
+    if (options.session && options.key) throw new Error("恢复会话时不能通过 --key 更改词条范围");
     const projectRoot = projectOf(command);
     const existing = await descriptorAlive(projectRoot);
     if (existing) {
       if (options.session && existing.sessionId !== options.session) {
         throw new Error(`当前服务正在管理另一采集会话：${existing.sessionId}`);
       }
+      if (!options.session) await checkScope(projectRoot, existing.sessionId, options.key);
       output(command, "start", { ...existing, reused: true });
       return;
     }
@@ -388,6 +399,7 @@ program.command("start")
       if (options.session && recovered.sessionId !== options.session) {
         throw new Error(`当前服务正在管理另一采集会话：${recovered.sessionId}`);
       }
+      if (!options.session) await checkScope(projectRoot, recovered.sessionId, options.key);
       output(command, "start", { ...recovered, reused: true });
       return;
     }
@@ -408,7 +420,7 @@ program.command("start")
       } else {
         const analysis = await analyze(config);
         const projectId = store.syncProject(projectRoot, config, analysis);
-        sessionId = store.createSession(projectId, config.app.baseUrl);
+        sessionId = store.createSession(projectId, config.app.baseUrl, undefined, options.key);
       }
     } finally { store.close(); }
     if (options.foreground) {
@@ -458,10 +470,11 @@ program.command("start")
 program.command("run")
   .description("为 Skill 初始化、启动、等待静态采集并生成可立即交付的进度 Excel")
   .option("--output <file>", "Excel 输出路径")
+  .option("--key <keyPath...>", "只采集指定的完整 Key Path，可重复")
   .option("--deadline-minutes <minutes>", "完整工作流截止时间", "120")
   .option("--deterministic-timeout-minutes <minutes>", "等待静态队列的最长时间(默认 max(15, ceil(词条数/60)) 自适应)")
   .option("--foreground", "在当前进程中运行采集服务(调试/受限环境用，替代后台守护进程)")
-  .action(async (options: { output?: string; deadlineMinutes: string; deterministicTimeoutMinutes?: string; foreground?: boolean }, command) => {
+  .action(async (options: { output?: string; key?: string[]; deadlineMinutes: string; deterministicTimeoutMinutes?: string; foreground?: boolean }, command) => {
     const workflowStartedAt = Date.now();
     const projectRoot = projectOf(command);
     // Mirror startBackground's cwd so a foreground service resolves the
@@ -471,7 +484,7 @@ program.command("run")
     const deadlineAt = new Date(workflowStartedAt + deadlineMinutes * 60_000).toISOString();
     const jsonMode = Boolean((command.optsWithGlobals() as GlobalOptions).json);
     if (!jsonMode) process.stderr.write("[collect-i18n] 正在检查项目并启动采集服务…\n");
-    const workflow = await prepareWorkflow(projectRoot, { foreground: options.foreground });
+    const workflow = await prepareWorkflow(projectRoot, { foreground: options.foreground, key: options.key });
     let foregroundService: LocalService | undefined;
     if (workflow.foreground) {
       const service = new LocalService({
@@ -828,9 +841,12 @@ program.command("export")
   .description("导出只有中文、英文、截图、Key Path 四列的 Excel")
   .requiredOption("--session <id>")
   .requiredOption("--output <file>")
-  .action(async (options: { session: string; output: string }, command) => {
+  .option("--key <keyPath...>", "只导出指定的完整 Key Path，可重复")
+  .action(async (options: { session: string; output: string; key?: string[] }, command) => {
     const projectRoot = projectOf(command); const config = await loadConfig(projectRoot); const englishRoot = await findEnglishRoot(config);
-    const store = await StateStore.open(projectRoot); const rows = store.localeCatalog(options.session, englishRoot); store.close();
+    const store = await StateStore.open(projectRoot);
+    let rows;
+    try { rows = store.localeCatalog(options.session, englishRoot, options.key); } finally { store.close(); }
     output(command, "export", await exportTranslationWorkbook(rows, resolve(options.output)));
   });
 

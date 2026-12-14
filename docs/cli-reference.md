@@ -80,6 +80,16 @@ Skill 的默认入口：
 collect-i18n run --output <absolute-xlsx-path> --deadline-minutes 120
 ```
 
+如只提交部分词条翻译，使用完整 Key Path。新建会话时只为所选词条创建采集任务。已有会话可直接筛选导出，原会话保持不变。
+
+```text
+collect-i18n run --key form.save form.cancel --output /tmp/form.xlsx
+collect-i18n start --key form.save --key form.cancel
+collect-i18n export --session <session-id> --key form.save --output /tmp/save.xlsx
+```
+
+`--key` 可重复，按完整路径精确匹配并去重。空值或任一未知路径都会导致命令失败。省略时新建全量会话，导出时包含会话内全部词条。运行中的会话只在范围一致时自动复用。`start --session` 保留原范围，不能同时传入 `--key`。
+
 命令自动检查环境，在缺少配置时初始化，否则刷新索引；随后启动或复用采集服务、等待确定性队列结束并导出首版四列 Excel。非 JSON 模式会在等待期间持续向标准错误输出自动处理进度，包括当前 Key、已处理数、可信截图数、转交数和失败数；JSON 标准输出仍保持单一稳定结果。最终返回 `sessionId`、`studioUrl`、`appUrl`、`deadlineAt`、`nextAction`、状态和工作簿结果。人工项不会阻止导出，未取证词条的截图单元格保持为空。
 
 `nextAction=deterministic_continue` 表示确定性窗口提前结束但会话仍在运行，应继续轮询同一会话 `status` 直至 `pending`/`running` 归零，随后 `export` 刷新工作簿；`--deterministic-timeout-minutes` 默认按词条数自适应 `max(15, ceil(total/60))`。

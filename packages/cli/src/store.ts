@@ -241,6 +241,14 @@ function hydrateEvent(row: Record<string, unknown>): StoredEvent {
   };
 }
 
+function validateSelection(requested: string[] | undefined, rows: { key_path: string }[]): void {
+  if (!requested) return;
+  if (!requested.length || requested.some(key => !key.trim())) throw new Error("指定的 Key Path 不能为空");
+  const found = new Set(rows.map(row => row.key_path));
+  const missing = [...new Set(requested)].filter(key => !found.has(key));
+  if (missing.length) throw new Error(`找不到指定的 Key Path：${missing.join("、")}`);
+}
+
 export class StateStore {
   readonly databasePath: string;
   private readonly db: DatabaseSync;
@@ -459,7 +467,18 @@ export class StateStore {
     return projectId;
   }
 
-  createSession(projectId: string, baseUrl: string, serviceUrl?: string): string {
+  assertSessionScope(sessionId: string, requested?: string[]): void {
+    const expected = requested ?? (this.db.prepare(`
+      SELECT key_path FROM locale_keys WHERE project_id=(SELECT project_id FROM sessions WHERE id=?)
+    `).all(sessionId) as { key_path: string }[]).map(row => row.key_path);
+    const keys = new Set(expected);
+    const actual = this.db.prepare("SELECT key_path FROM session_locale_keys WHERE session_id=?").all(sessionId) as { key_path: string }[];
+    if (!this.session(sessionId) || actual.length !== keys.size || actual.some(row => !keys.has(row.key_path))) {
+      throw new Error(`当前会话 ${sessionId} 的词条范围与请求不一致，请使用 export --key 导出已有词条或停止该会话后重新采集`);
+    }
+  }
+
+  createSession(projectId: string, baseUrl: string, serviceUrl?: string, requested?: string[]): string {
     const id = `session_${randomUUID()}`;
     const now = new Date().toISOString();
     this.transaction(() => {
@@ -472,9 +491,10 @@ export class StateStore {
         INSERT INTO session_locale_keys(session_id,key_path,chinese,english,relative_file,json_path)
         SELECT ?,key_path,chinese,english,relative_file,json_path
         FROM locale_keys
-        WHERE project_id=?
-      `).run(id, projectId);
+        WHERE project_id=? AND (? IS NULL OR key_path IN (SELECT value FROM json_each(?)))
+      `).run(id, projectId, requested ? 1 : null, JSON.stringify(requested ?? []));
       const keys = this.db.prepare("SELECT key_path FROM session_locale_keys WHERE session_id=? ORDER BY key_path").all(id) as Array<{ key_path: string }>;
+      validateSelection(requested, keys);
       const insertTask = this.db.prepare("INSERT INTO tasks(id,session_id,key_path,status,stage,last_error,skip_reason,updated_at) VALUES(?,?,?,?,?,?,?,?)");
       for (const key of keys) {
         insertTask.run(stableId("task", `${id}:${key.key_path}`), id, key.key_path, "pending", "deterministic", null, null, now);
@@ -998,7 +1018,7 @@ export class StateStore {
     if (task) this.addEvent(task.sessionId, "manual.listening", { taskId, keyPath: task.keyPath, stage: "manual", origin: "manual" });
   }
 
-  localeCatalog(sessionId: string, englishRoot: string): Array<{ keyPath: string; chinese: string; english?: string; relativeFile: string; targetFile: string; jsonPath: string[]; screenshotPath?: string; screenshotSha256?: string; deprecated?: boolean; nonVisual?: boolean; deadKey?: boolean; manualReason?: string }> {
+  localeCatalog(sessionId: string, englishRoot: string, requested?: string[]): Array<{ keyPath: string; chinese: string; english?: string; relativeFile: string; targetFile: string; jsonPath: string[]; screenshotPath?: string; screenshotSha256?: string; deprecated?: boolean; nonVisual?: boolean; deadKey?: boolean; manualReason?: string }> {
     const rows = this.db.prepare(`
       SELECT k.*, t.status AS task_status, t.skip_reason, (
         SELECT e.screenshot_path FROM evidence e WHERE e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path ORDER BY e.captured_at DESC,e.rowid DESC LIMIT 1
@@ -1007,9 +1027,10 @@ export class StateStore {
       ) evidence_json
       FROM session_locale_keys k
       JOIN tasks t ON t.session_id=k.session_id AND t.key_path=k.key_path
-      WHERE k.session_id=?
+      WHERE k.session_id=? AND (? IS NULL OR k.key_path IN (SELECT value FROM json_each(?)))
       ORDER BY k.key_path
-    `).all(sessionId) as Array<Record<string, unknown>>;
+    `).all(sessionId, requested ? 1 : null, JSON.stringify(requested ?? [])) as Array<Record<string, unknown> & { key_path: string }>;
+    validateSelection(requested, rows);
     const resolvedEnglishRoot = resolve(englishRoot);
     let singleTargetFileName: string | undefined;
     const resolveSingleTargetName = (): string => {

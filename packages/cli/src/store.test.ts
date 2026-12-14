@@ -95,6 +95,33 @@ function evidence(source: CollectedEvidence["source"] = "deterministic"): Collec
 }
 
 describe("StateStore transactions", () => {
+  it("isolates selected keys across tasks, session reuse and workbook exports", async () => {
+    const project = root();
+    const store = await StateStore.open(project);
+    try {
+      const all = ["form.save", "form.saveAs", "menu.保存"];
+      const id = store.syncProject(project, {}, analysisForKeys(all));
+      const url = "http://localhost";
+      for (const keys of [[], [" "], ["form.save", "unknown"]]) {
+        expect(() => store.createSession(id, url, undefined, keys)).toThrow(/Key Path/);
+      }
+      expect(store.latestSession()).toBeFalsy();
+      const session = store.createSession(id, url, undefined, ["menu.保存", "form.save", "form.save"]);
+      expect(store.listAllTasks(session).map(task => task.keyPath).sort()).toEqual(["form.save", "menu.保存"]);
+      store.assertSessionScope(session, ["form.save", "menu.保存"]);
+      expect(() => store.assertSessionScope(session)).toThrow(/范围/);
+      expect(() => store.assertSessionScope(session, ["menu.保存", "form.saveAs"])).toThrow(/范围/);
+      expect(() => store.localeCatalog(session, project, ["form.save", "form.saveAs"])).toThrow(/form.saveAs/);
+      expect(store.localeCatalog(session, project, ["form.save", "form.save"]).map(row => row.keyPath)).toEqual(["form.save"]);
+      expect(store.localeCatalog(session, project)).toHaveLength(2);
+      store.closeSession(session);
+      const full = store.createSession(id, url);
+      store.assertSessionScope(full);
+      expect(store.localeCatalog(full, project)).toHaveLength(3);
+    } finally { store.close(); }
+  });
+
+
   it("prioritizes retryable and actionable Agent tasks over descriptor-only keys", () => {
     const base: StoredTask = {
       id: "task",
