@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProjectConfigSchema } from "@collect-i18n/core";
-import { createDefaultConfig, findAvailablePort } from "./config.js";
+import { configPath, createDefaultConfig, findAvailablePort, loadConfig } from "./config.js";
 
 const roots: string[] = [];
 
@@ -21,6 +21,41 @@ async function project(source: string): Promise<string> {
   await writeFile(join(root, "src", "i18n.ts"), source, "utf8");
   return root;
 }
+
+describe("worktree configuration", () => {
+  it("uses the selected checkout for project paths without rewriting a copied config", async () => {
+    const root = await project("");
+    const original = `${root}-main`;
+    const saved = JSON.stringify({
+      projectRoot: original,
+      app: { workingDirectory: original, viteMode: "mock" },
+      i18n: { module: join(original, "src", "i18n.ts"), exportName: "appI18n" },
+    });
+    await mkdir(join(root, ".collect-i18n"));
+    await writeFile(configPath(root), saved);
+    await expect(loadConfig(root)).resolves.toMatchObject({
+      projectRoot: root,
+      app: { workingDirectory: root, viteMode: "mock" },
+      i18n: { module: join(root, "src", "i18n.ts"), exportName: "appI18n" },
+    });
+    expect(await readFile(configPath(root), "utf8")).toBe(saved);
+  });
+
+  it("keeps custom working directories and relative or external modules", async () => {
+    const root = await project("");
+    const original = `${root}-main`;
+    const workingDirectory = join(original, "app");
+    await mkdir(join(root, ".collect-i18n"));
+    for (const module of ["src/i18n.ts", join(`${original}-shared`, "i18n.ts")]) {
+      await writeFile(configPath(root), JSON.stringify({
+        projectRoot: original, app: { workingDirectory }, i18n: { module },
+      }));
+      await expect(loadConfig(root)).resolves.toMatchObject({
+        projectRoot: root, app: { workingDirectory }, i18n: { module },
+      });
+    }
+  });
+});
 
 describe("default project configuration", () => {
   it("moves to the next port when the preferred Vite port belongs to another app", async () => {

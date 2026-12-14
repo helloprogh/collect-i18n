@@ -1,6 +1,6 @@
 import { access, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ProjectConfigSchema, type ProjectConfig } from "@collect-i18n/core";
 
 export const CONFIG_DIRECTORY = ".collect-i18n";
@@ -123,7 +123,24 @@ export async function saveConfig(config: ProjectConfig): Promise<string> {
 export async function loadConfig(projectRoot: string): Promise<ProjectConfig> {
   const file = configPath(projectRoot);
   try {
-    return ProjectConfigSchema.parse(JSON.parse(await readFile(file, "utf8")));
+    const config = ProjectConfigSchema.parse(JSON.parse(await readFile(file, "utf8")));
+    // A copied config can still point at the original checkout. The selected
+    // worktree owns the session and must provide the application's Composer.
+    const savedRoot = config.projectRoot;
+    config.projectRoot = resolve(projectRoot);
+    if (savedRoot !== config.projectRoot) {
+      const cwd = config.app.workingDirectory;
+      if (cwd === savedRoot || (cwd && isAbsolute(savedRoot) && isAbsolute(cwd) && relative(savedRoot, cwd) === "")) {
+        config.app.workingDirectory = config.projectRoot;
+      }
+      if (isAbsolute(savedRoot) && isAbsolute(config.i18n.module)) {
+        const modulePath = relative(savedRoot, config.i18n.module);
+        if (modulePath && !isAbsolute(modulePath) && modulePath !== ".." && !modulePath.startsWith(`..${sep}`)) {
+          config.i18n.module = join(config.projectRoot, modulePath);
+        }
+      }
+    }
+    return config;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`项目尚未初始化或配置无效：${file}\n${message}`);

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue'
 import { createI18n } from 'vue-i18n'
 import { decodeKeyMarkers } from '@collect-i18n/marker'
-import { installKeyCapture, type InstalledKeyCapture } from './key-capture.js'
+import { attachI18nInstance, installKeyCapture, type InstalledKeyCapture } from './key-capture.js'
 
 let app: App | undefined
 let capture: InstalledKeyCapture | undefined
@@ -52,4 +52,21 @@ it('captures real Vue $t renders, attributes and live form values across updates
   expect(capture.scanner.api.targets('cancel')[0]?.text).toBe('CANCEL')
   capture.uninstallI18n()
   expect(i18n.global.t('cancel')).toBe('CANCEL')
+})
+
+it('attaches once per instance and shares one scanner with legacy Vue I18n', () => {
+  const modern = createI18n({ legacy: false, locale: 'zh', messages: { zh: { save: '保存' } } })
+  const legacy = createI18n({ legacy: true, locale: 'zh', messages: { zh: { submit: '保存' } } })
+  const first = attachI18nInstance(modern)
+  try {
+    expect(attachI18nInstance(modern)).toBe(first)
+    expect(attachI18nInstance(legacy)).toBe(first)
+    expect(decodeKeyMarkers(modern.global.t('save'))).toEqual({ text: '保存', keys: ['save'] })
+    expect(decodeKeyMarkers(legacy.global.t('submit'))).toEqual({ text: '保存', keys: ['submit'] })
+  } finally {
+    first.destroy()
+  }
+  expect(modern.global.t('save')).toBe('保存')
+  expect(legacy.global.t('submit')).toBe('保存')
+  expect(window).not.toHaveProperty('__COLLECT_I18N__')
 })

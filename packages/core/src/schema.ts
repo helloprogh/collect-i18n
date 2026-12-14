@@ -14,9 +14,9 @@ export const ProjectConfigSchema = z
     version: z.literal(1).default(1),
     projectRoot: z.string().min(1),
     i18n: z.object({
-      module: z.string().min(1).default('src/i18n/index.ts'),
+      module: z.string().min(1).default('auto'),
       exportName: z.string().regex(/^[A-Za-z_$][\w$]*$/u).default('i18n'),
-    }).default({ module: 'src/i18n/index.ts', exportName: 'i18n' }),
+    }).default({ module: 'auto', exportName: 'i18n' }),
     stateDirectory: z.string().min(1).default('.collect-i18n'),
     locales: z
       .object({

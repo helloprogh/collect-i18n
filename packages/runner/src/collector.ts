@@ -186,6 +186,7 @@ interface RuntimeMarkerTarget {
 }
 
 type RuntimeWindow = Window & {
+  __COLLECT_I18N_SETUP__?: "factory-loaded" | "missing-export" | "attach-failed";
   __COLLECT_I18N__?: {
     targets?: (key?: string) => RuntimeMarkerTarget[];
     getSnapshot?: () => Array<{
@@ -1113,13 +1114,14 @@ export class BrowserCollector {
       timeout: navigationTimeout,
     });
     const startedAt = Date.now();
-    const readinessTimeout = navigationTimeout;
-    while (Date.now() - startedAt < readinessTimeout) {
-      const ready = await bounded(page.evaluate(() => {
+    let setup: RuntimeWindow["__COLLECT_I18N_SETUP__"];
+    while (Date.now() - startedAt < navigationTimeout) {
+      const state = await bounded(page.evaluate(() => {
         const view = window as RuntimeWindow;
-        return document.readyState !== "loading" && Boolean(view.__COLLECT_I18N__);
-      }), 2_000, "Page became unresponsive during collector readiness check").catch(() => false);
-      if (ready) {
+        if (document.readyState === "loading") return;
+        return view.__COLLECT_I18N__ ? "ready" as const : view.__COLLECT_I18N_SETUP__;
+      }), 2_000, "Page became unresponsive during collector readiness check").catch(() => undefined);
+      if (state === "ready") {
         // Route components are frequently lazy-loaded (component: () =>
         // import(...)). The collector runtime installs at startup while the
         // route chunk is still fetching; give the chunk time to mount and any
@@ -1127,12 +1129,21 @@ export class BrowserCollector {
         await this.settleNavigation(page);
         return;
       }
+      setup = state;
+      if (setup === "missing-export" || setup === "attach-failed") break;
       await new Promise((done) => setTimeout(done, 125));
     }
+    const reason = setup === "missing-export"
+      ? "找不到配置的 i18n 实例，请检查 i18n.exportName 或将 i18n.module 设为 auto"
+      : setup === "attach-failed"
+        ? "已创建 i18n 实例，但无法安装翻译标记，请检查 Vue I18n 的 postTranslation 接口"
+        : setup === "factory-loaded"
+          ? "已加载 vue-i18n，但未观察到 createI18n 调用，请检查应用入口或显式指定 i18n.module"
+          : "未加载采集模块，请检查 Vite 入口和 i18n.module，自动模式需要应用从 vue-i18n 导入 createI18n";
     throw new CollectorError(
       "collector_not_ready",
-      `Collector runtime did not become ready after navigation: ${page.url()}`,
-      { url: page.url() },
+      `${reason} (${page.url()})`,
+      { url: page.url(), setup },
     );
   }
 

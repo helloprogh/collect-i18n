@@ -14,6 +14,7 @@ import type { ProjectConfig } from "@collect-i18n/core";
 import { resolveStateRoot } from "./state-root.js";
 import { preferredAgentRoute, StateStore, type StoredTask, type TaskStatus } from "./store.js";
 import { acquireServiceLock, type AcquiredServiceLock } from "./service-lock.js";
+import { createCollectorViteServer } from "./vite-cache.js";
 
 /**
  * Structural task view shared by the deterministic passes. The sweep passes
@@ -296,8 +297,8 @@ export class LocalService {
     process.env.VITE_COLLECT_I18N = "1";
     const appUrl = new URL(config.app.baseUrl);
     const runtimeImport = `/@fs/${resolveRuntimeAssetPath().replaceAll("\\", "/")}`;
-    const { createServer: createViteServer } = (await import(pathToFileURL(resolveProjectVite(config.projectRoot)).href)) as typeof import("vite");
-    this.vite = await createViteServer({
+    const vite = (await import(pathToFileURL(resolveProjectVite(config.projectRoot)).href)) as typeof import("vite");
+    this.vite = await createCollectorViteServer(vite, this.stateRoot, {
       root: config.projectRoot,
       logLevel: "info",
       // Apps whose vite.config branches on --mode (mock servers, base paths)

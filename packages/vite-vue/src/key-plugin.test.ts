@@ -16,22 +16,13 @@ describe('collectI18nKeyPlugin', () => {
     })
     const load = plugin.load as (id: string) => string | undefined
     const source = load('\0virtual:collect-i18n/key-bootstrap')!
-    const restore = vi.fn()
-    const destroyScanner = vi.fn()
-    const scanner = { registry: {}, scan: vi.fn(), destroy: destroyScanner }
-    const window: { __COLLECT_I18N_KEYS__?: { destroy(): void } } = {}
-    const install = vi.fn(() => restore)
-    // Execute the generated bootstrap after replacing imports with injected
-    // dependencies; this catches syntax errors and executable option injection.
-    const execute = new Function('__collectI18nModule', 'installI18nKeyCapture', 'createKeyScanner', 'window',
+    const instance = { global: {} }
+    const attach = vi.fn()
+    const execute = new Function('__collectI18nModule', 'attachI18nInstance', 'window',
       source.replace(/^import .*;$/gm, '').replaceAll('import.meta.hot', 'undefined'))
-    execute({ [exportName]: { global: {} } }, install, () => scanner, window)
-    expect(install).toHaveBeenCalledOnce()
-    execute({ [exportName]: { global: {} } }, install, () => scanner, window)
-    expect(destroyScanner).toHaveBeenCalledOnce()
-    expect(restore).toHaveBeenCalledOnce()
-    window.__COLLECT_I18N_KEYS__!.destroy()
-    expect(window.__COLLECT_I18N_KEYS__).toBeUndefined()
+    execute({ [exportName]: instance }, attach)
+    expect(attach).toHaveBeenCalledWith(instance)
+    expect(() => execute({ default: instance }, attach, {})).toThrow(/Expected export/)
     expect(source).toContain('import.meta.hot.dispose')
   })
 
@@ -48,8 +39,23 @@ describe('collectI18nKeyPlugin', () => {
     expect(allow.slice(0, 2)).toEqual(['/workspace-default', '/custom-user-root'])
     expect(allow).toContain(path.resolve('.'))
     expect(allow).toContain(path.resolve('src'))
-    expect(allow.map(value => path.normalize(value))).toContain(path.dirname(runtimeFile))
+    expect(allow.map(value => path.normalize(value))).not.toContain(path.dirname(runtimeFile))
     expect(allow).toHaveLength(new Set(allow).size)
+  })
+
+  it.each(['auto', 'src/i18n/index.ts'])('intercepts the client factory without an HTML entry for %s', i18nModule => {
+    const plugin = collectI18nKeyPlugin({ projectRoot: '/missing', i18nModule, runtimeImport: '/@fs/runtime/index.js' })
+    const resolve = (plugin.resolveId as { handler: Function }).handler
+    const load = plugin.load as (id: string) => string | undefined
+    const facade = resolve('vue-i18n', '/src/main.js', {})
+    expect(facade).toBe('\0virtual:collect-i18n/vue-i18n')
+    expect(resolve('vue-i18n', facade, {})).toBeUndefined()
+    expect(resolve('vue-i18n', '/src/main.js', { ssr: true })).toBeUndefined()
+    expect(resolve('vue-i18n', '/src/main.js', { scan: true })).toBeUndefined()
+    expect(resolve('vue', '/src/main.js', {})).toBeUndefined()
+    expect(load(facade)).toContain('export * from "vue-i18n"')
+    expect(load(facade)).not.toContain('/@fs/')
+    expect((plugin.transformIndexHtml as { handler: Function }).handler()).toBeUndefined()
   })
 
   it('only runs in Vite serve mode', () => {

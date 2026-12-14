@@ -104,8 +104,8 @@ function isVisible(element) {
   if (!view) return false;
   const style = view.getComputedStyle(element);
   if (style.visibility === "hidden" || style.visibility === "collapse") return false;
-  for (let current = element; current; current = current.parentElement) {
-    const ancestorStyle = view.getComputedStyle(current);
+  for (let current2 = element; current2; current2 = current2.parentElement) {
+    const ancestorStyle = view.getComputedStyle(current2);
     if (ancestorStyle.display === "none" || ancestorStyle.contentVisibility === "hidden" || ancestorStyle.opacity !== "" && Number(ancestorStyle.opacity) === 0) return false;
   }
   return [...element.getClientRects()].some((rect) => rect.width > 0 && rect.height > 0);
@@ -143,8 +143,8 @@ var KeyRegistry = class {
   register(binding) {
     let entries = this.#bindings.get(binding.key);
     if (!entries) this.#bindings.set(binding.key, entries = /* @__PURE__ */ new Set());
-    for (const current of entries) {
-      if (current.element === binding.element && current.source === binding.source && current.attribute === binding.attribute) return;
+    for (const current2 of entries) {
+      if (current2.element === binding.element && current2.source === binding.source && current2.attribute === binding.attribute) return;
     }
     entries.add(binding);
     let elementEntries = this.#byElement.get(binding.element);
@@ -262,8 +262,8 @@ function createKeyScanner(options = {}) {
     if (destroyed) return Promise.reject(new Error("Key scanner has been destroyed"));
     const { timeoutMs = 6e4, requireVisible = true } = options2;
     scan();
-    const current = find(target.key, requireVisible);
-    if (current) return Promise.resolve(current);
+    const current2 = find(target.key, requireVisible);
+    if (current2) return Promise.resolve(current2);
     return new Promise((resolve, reject) => {
       const cleanup = () => {
         clearInterval(poll);
@@ -387,8 +387,47 @@ function installKeyCapture(composer, documentRef = document) {
     throw error;
   }
 }
+var current;
+var releases = /* @__PURE__ */ new Map();
+function attachI18nInstance(instance) {
+  const global = instance.global;
+  if (current && releases.has(global)) return current;
+  const composer = "postTranslation" in global ? {
+    getPostTranslationHandler: () => global.postTranslation,
+    setPostTranslationHandler: (handler) => {
+      global.postTranslation = handler;
+    }
+  } : global;
+  const release = installI18nKeyCapture(composer);
+  try {
+    if (!current) {
+      const host = window;
+      host.__COLLECT_I18N_KEYS__?.destroy();
+      const scanner = createKeyScanner();
+      const api = {
+        registry: scanner.registry,
+        rescan: scanner.scan,
+        destroy() {
+          if (current !== api) return;
+          scanner.destroy();
+          for (const restore of releases.values()) restore();
+          releases.clear();
+          if (host.__COLLECT_I18N_KEYS__ === api) delete host.__COLLECT_I18N_KEYS__;
+          current = void 0;
+        }
+      };
+      host.__COLLECT_I18N_KEYS__ = current = api;
+    }
+    releases.set(global, release);
+    return current;
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
 export {
   KeyRegistry,
+  attachI18nInstance,
   createKeyScanner,
   installI18nKeyCapture,
   installKeyCapture,

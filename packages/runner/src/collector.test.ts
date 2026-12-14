@@ -473,3 +473,16 @@ describe("resolveSweepSelectors", () => {
 });
 
 
+
+describe("collector setup diagnostics", () => {
+  it.each([["missing-export", "i18n.exportName"], ["attach-failed", "postTranslation"]])(
+    "reports %s without waiting for navigation timeout", async (state, hint) => {
+      const collector = new BrowserCollector({ baseUrl: "http://localhost", artifactDir: ".", userDataDir: "." });
+      const page = { goto: vi.fn(), evaluate: vi.fn().mockResolvedValue(state), url: () => "http://localhost/" };
+      await expect(collector.open("/", page as unknown as Page)).rejects.toMatchObject({
+        code: "collector_not_ready", message: expect.stringContaining(hint), details: { setup: state },
+      });
+      expect(page.evaluate).toHaveBeenCalledTimes(1);
+    },
+  );
+});

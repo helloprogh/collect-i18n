@@ -67,3 +67,54 @@ export function installKeyCapture<T>(
     throw error
   }
 }
+
+type LegacyGlobal<T> = { postTranslation: PostTranslationHandler<T> | null }
+
+interface PageCapture {
+  registry: KeyScanner['registry']
+  rescan: KeyScanner['scan']
+  destroy(): void
+}
+
+let current: PageCapture | undefined
+const releases = new Map<object, () => void>()
+
+/** Attach to the application's actual instance before app.use()/first render.
+ * Multiple Vue roots share a scanner, but each global handler is installed once.
+ */
+export function attachI18nInstance<T>(instance: { global: PostTranslationComposer<T> | LegacyGlobal<T> }): PageCapture {
+  const global = instance.global
+  if (current && releases.has(global)) return current
+  // Legacy Vue I18n exposes the public postTranslation property instead of
+  // Composer methods. Never reach into its private __composer.
+  const composer: PostTranslationComposer<T> = 'postTranslation' in global ? {
+    getPostTranslationHandler: () => global.postTranslation,
+    setPostTranslationHandler: handler => { global.postTranslation = handler },
+  } : global
+  const release = installI18nKeyCapture(composer)
+  try {
+    if (!current) {
+      const host = window as Window & { __COLLECT_I18N_KEYS__?: PageCapture }
+      host.__COLLECT_I18N_KEYS__?.destroy()
+      const scanner = createKeyScanner()
+      const api: PageCapture = {
+        registry: scanner.registry,
+        rescan: scanner.scan,
+        destroy() {
+          if (current !== api) return
+          scanner.destroy()
+          for (const restore of releases.values()) restore()
+          releases.clear()
+          if (host.__COLLECT_I18N_KEYS__ === api) delete host.__COLLECT_I18N_KEYS__
+          current = undefined
+        },
+      }
+      host.__COLLECT_I18N_KEYS__ = current = api
+    }
+    releases.set(global, release)
+    return current
+  } catch (error) {
+    release()
+    throw error
+  }
+}

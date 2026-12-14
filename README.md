@@ -13,6 +13,10 @@ Collect I18n 是面向 Vue 3 + Vite + Vue I18n 项目的国际化页面采集工
 - 只在独立采集开发服务器中注入捕获逻辑。
 - 不能进入 DOM 的字符串不属于 DOM 采集职责。
 
+## 自动接入 Vue I18n
+
+新建配置默认在独立采集服务中接入应用调用的 `createI18n()`，无需导出实例或修改业务 Vite 配置。支持通过符号链接共享 `node_modules` 的 Git worktree。详见[自动接入与 worktree](docs/cli-reference.md#自动接入与-worktree)。
+
 ## 技术链路
 
 ```text

@@ -258,7 +258,7 @@ collect-i18n import --session <session-id> --file <absolute-xlsx-path> --apply
   "version": 1,
   "projectRoot": "<absolute-project-root>",
   "stateDirectory": ".collect-i18n",
-  "i18n": { "module": "src/i18n/index.ts", "exportName": "i18n" },
+  "i18n": { "module": "auto", "exportName": "i18n" },
   "source": {
     "include": ["src/**/*.{vue,ts,tsx,js,jsx}"],
     "exclude": ["**/node_modules/**", "**/dist/**", "**/.git/**"]
@@ -294,7 +294,13 @@ collect-i18n import --session <session-id> --file <absolute-xlsx-path> --apply
 }
 ```
 
-`i18n.module` 指向项目创建并导出 Vue I18n 实例的模块，`i18n.exportName` 指定具名导出（默认 `i18n`）。采集 Bootstrap 导入同一个 ESM 模块实例，在应用首次挂载前注册全局 Composer Handler；不扫描或改写业务翻译函数。
+### 自动接入与 worktree
+
+新建配置默认使用 `i18n.module: "auto"`。独立采集服务器在客户端加载 `vue-i18n` 时转发原模块的导出，并在应用调用 `createI18n()` 后、首次渲染前为返回的实例安装标记。无需导出实例、修改业务 `vite.config.js` 或向项目安装采集依赖。采集器通过虚拟模块提供运行时，仍要求真实 DOM 中存在对应的 Key 标记才能认定截图成功。
+
+- 如果旧配置保留了默认的 `src/i18n/index.ts` 和 `i18n`，且文件不存在，采集器自动切换到 `auto`。已有自定义模块路径可继续使用，`i18n.exportName` 支持具名导出和 `default`。
+- 如果应用通过预打包 SDK、CDN 或其他入口创建实例，Vite 可能看不到对 `vue-i18n` 的直接导入。此时可以在采集配置中指定实际导出实例的模块，例如 `"i18n": { "module": "src/lang.js", "exportName": "default" }`。遇到 `collector_not_ready` 时，先看错误提示中的加载阶段，再检查页面脚本是否正常运行。纯文本相同不能证明 Key 相同。
+- 使用 Git worktree 时，将 `--project` 指向当前工作树。复制来的配置以当前工作树为根，磁盘配置保持不变。整个 `node_modules` 是符号链接或 Windows junction 时，Vite 预构建缓存按工作树隔离。若只读目录阻止写入 `.vite-temp`，支持 runner 的 Vite 会改用 runner 加载配置。
 
 当前服务以编程方式启动 Vite；`app.devCommand`、`app.workingDirectory` 和 `app.healthPath` 会保存用于项目描述，但不是当前启动器的执行入口。0.1.0 启动器实际消费 `app.baseUrl`、`browser.headless`、`browser.viewport`、`browser.locale`、`browser.cookies`、`browser.localeCookie` 与 `browser.timeoutMs`；`instrumentation.enabled` 必须为 `true`，否则运行时采集会拒绝启动。`instrumentation.devOnly` 当前仅作为版本化配置保留。修改 `baseUrl` 时必须使用回环地址和一个空闲端口。
 
