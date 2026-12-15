@@ -2,7 +2,7 @@
 
 ## 调用约定
 
-正常使用构建后的入口：
+下文用 `collect-i18n` 简写命令入口。源码构建后可直接运行以下命令。
 
 ```text
 node <collect-i18n-repo>/packages/cli/dist/bin.js \
@@ -12,7 +12,7 @@ node <collect-i18n-repo>/packages/cli/dist/bin.js \
   <command>
 ```
 
-所有自动化与 Skill 调用都应使用绝对项目路径、`--json` 和 `--non-interactive`。成功结果写到 stdout，退出码为 0：
+所有自动化与 Skill 调用都应使用绝对项目路径、`--json` 和 `--non-interactive`。命令成功时，stdout 输出 JSON，退出码为 0。
 
 ```json
 {
@@ -24,7 +24,7 @@ node <collect-i18n-repo>/packages/cli/dist/bin.js \
 }
 ```
 
-失败结果写到 stderr，退出码非 0：
+CLI 命令失败时，stderr 输出错误，退出码非 0。
 
 ```json
 {
@@ -40,7 +40,22 @@ node <collect-i18n-repo>/packages/cli/dist/bin.js \
 }
 ```
 
-调用方必须同时检查退出码与 `ok`，不能从控制台文案猜测成功。
+示例中的 `$SESSION_ID` 取自 `run` 或 `start` 返回的 `sessionId`，`$TASK_ID` 取自 `agent next` 返回的 `task.id`。调用方应同时检查退出码和 `ok`。启动脚本在引擎加载前也可能向 stderr 输出纯文本错误。
+
+### Skill 启动脚本与驱动
+
+发布包使用 `node <skill-directory>/cli/bootstrap.mjs`。以下两个选项由启动脚本处理，仅用于打包入口。
+
+```bash
+node /opt/collect-i18n/cli/bootstrap.mjs --project /repo/app --json --non-interactive \
+  run --key form.save --skip-driver-install \
+  --playwright-module /opt/drivers/playwright-core/index.mjs
+```
+
+- `--playwright-module` 或 `COLLECT_I18N_PLAYWRIGHT_MODULE` 指定可信的本地驱动，支持绝对文件路径、包目录和 `file:` URL。显式路径无效时直接报错。
+- `--skip-driver-install` 或 `COLLECT_I18N_SKIP_DRIVER_INSTALL=1` 禁止自动安装。可用驱动仍会复用，缺少驱动时 `run` 和 `start` 会给出配置提示。
+
+未指定路径时，依次查找项目兼容依赖（包括 `playwright` 或 `@playwright/test` 的嵌套依赖）、工具侧依赖和版本缓存。只有缺少驱动且允许安装时，启动脚本才查找 npm 或 pnpm，支持从 `PATH` 查找。安装目录默认为 `~/.collect-i18n/runtime/<版本>/`，可用 `COLLECT_I18N_CACHE` 指定项目与 Skill 以外的缓存根目录。驱动与浏览器程序需分别准备。`doctor`、`scan`、`export` 和帮助命令不会安装驱动。
 
 ## 项目与会话命令
 
@@ -64,64 +79,64 @@ collect-i18n init
 
 ### `scan`
 
-读取现有配置，重新扫描并刷新索引：
+读取现有配置，重新扫描并刷新索引。
 
 ```text
 collect-i18n scan
 ```
 
-扫描刷新项目目录，但不会替正在运行的会话创建新任务；需要完整反映新增词条时，停止旧服务并启动新会话。
+有活动会话时不能刷新项目索引。要纳入新增词条，先停止旧服务，再创建新会话。
+
+`init` 和 `scan` 返回 `routeHints` 数量、识别到的 `routerMode`（`hash` 或 `history`）和 `discoveredRoutes` 列表。分析器会跟踪分文件路由、嵌套子路由、静态链接和页面组件中的完整 Key。即使语言包只配置了 `src/locales`，也会查找应用路由。组件依赖提供导航线索，实际截图仍需验证页面中的 Key。
+
+`--route` 建议传入应用路径，如 `/orders/42`。采集器会拼接 Vite 的 `base`。例如 `base=/admin/` 且使用 Hash 路由时，`/orders` 和 `/#/orders` 都会打开 `/admin/#/orders`。动态路由需要填入可访问的参数值。
 
 ### `run`
 
-Skill 的默认入口：
-
-```text
-collect-i18n run --output <absolute-xlsx-path> --deadline-minutes 120
-```
-
-如只提交部分词条翻译，使用完整 Key Path。新建会话时只为所选词条创建采集任务。已有会话可直接筛选导出，原会话保持不变。
-
-```text
+```bash
+collect-i18n run --output /tmp/translations.xlsx --deadline-minutes 120
 collect-i18n run --key form.save form.cancel --output /tmp/form.xlsx
-collect-i18n start --key form.save --key form.cancel
-collect-i18n export --session <session-id> --key form.save --output /tmp/save.xlsx
+collect-i18n run --key users.edit.title --route /users \
+  --hover '[data-testid="actions"]' --click '[data-testid="edit"]'
+collect-i18n run --key users.edit.title users.filter.tip --plan-file /tmp/plans.json
 ```
 
-`--key` 可重复，按完整路径精确匹配并去重。空值或任一未知路径都会导致命令失败。省略时新建全量会话，导出时包含会话内全部词条。运行中的会话只在范围一致时自动复用。`start --session` 保留原范围，不能同时传入 `--key`。
+`run` 检查项目、按需初始化或刷新索引、启动或复用服务、执行自动采集并导出四列 Excel。默认输出到项目的 `.collect-i18n/collect-i18n-translations.xlsx`。非 JSON 模式下，进度写到 stderr。
 
-命令自动检查环境，在缺少配置时初始化，否则刷新索引；随后启动或复用采集服务、等待确定性队列结束并导出首版四列 Excel。非 JSON 模式会在等待期间持续向标准错误输出自动处理进度，包括当前 Key、已处理数、可信截图数、转交数和失败数；JSON 标准输出仍保持单一稳定结果。最终返回 `sessionId`、`studioUrl`、`appUrl`、`deadlineAt`、`nextAction`、状态和工作簿结果。人工项不会阻止导出，未取证词条的截图单元格保持为空。
+**词条范围**由 `--key` 决定。`run` 和 `start` 可一次传多个完整 Key Path，也可重复传参。路径按精确值去重，空值或任一未知路径都会使请求失败。省略时创建全量会话。复用活动会话要求词条集合一致。只需从现有会话取部分词条时，可直接使用 `export --key`。
 
-`nextAction=deterministic_continue` 表示确定性窗口提前结束但会话仍在运行，应继续轮询同一会话 `status` 直至 `pending`/`running` 归零，随后 `export` 刷新工作簿；`--deterministic-timeout-minutes` 默认按词条数自适应 `max(15, ceil(total/60))`。
+**指定交互**有两种方式。
 
-确定性队列通过 vue-i18n 全局 Composer 的 postTranslation Handler 获取 Key，并附加确定性零宽 Marker。DOM Scanner 直接识别文本节点、属性和表单 value；不依赖 VNode Host roots、Occurrence 或 Canary。只有找到可见 Marker 节点并成功截图，任务才标记完成。
+- `--route`、`--hover`、`--click` 作用于首个 `--key`。可先打开路由，然后按命令行顺序执行任意组合的悬停和点击。选择器使用 CSS，最后自动等待目标 Key。
+- `--plan-file` 接受单个 [TriggerPlan v1](../skill/collect-i18n/references/trigger-plan.md) 或非空计划数组。每个 `targetKey` 必须在本次会话范围内。仅指定计划文件时仍采集全量词条。计划文件不能与 `--route`、`--hover` 或 `--click` 混用。
 
-确定性阶段还包含四条有界的内容展开通路：R3 滚屏（窗口与页面内滚动容器步进，至多 12 步并带稳定性早退）、R7 控件扫描（树展开图标、分页「下一页」按钮、以及逐轮打开的级联/下拉/日期选择面板等纯客户端控件，每轮至多 6 次点击、每路由至多 8 轮，不触碰任何表单或动作按钮）、R8 通用交互扫描（先点击未展开的 [role=tab]，再点击原生 button/[role=button]，每轮 1 个目标、至多 10 轮，点击后等待瞬态内容挂载、批量截图、Escape 收尾；全部基于 ARIA 语义，不依赖任何组件库选择器）。动态拼接来源的 needs_manual 键一旦在 DOM 或镜像中真实实例化即自动转正为 captured；死键永不实例化，留在人工队列。
+自动采集完成后，`run` 按顺序执行明确指定且仍为 `needs_agent` 的计划。已采集的词条会跳过。未指定计划时，不会为每个剩余词条重复打开路由并等待。查看 `interactions` 的逐项状态和错误，确认动作是否执行成功。自动采集等待超时或服务中断时，本轮不执行交互计划。
 
-**中文界面守卫**：上下文 `addInitScript` 在应用脚本前把常见语言存储键预置为 `browser.locale`（默认 `zh-CN`）；会话首个路由若抽样渲染文本与 zh-cn 原文零匹配（如英文占位界面），自动带 `?locale=zh-CN&lang=zh-CN` 重访一次再继续。
+**结果**包含 `sessionId`、`appUrl`、`foreground`、`reused`、`deadlineAt`、`status`、`interactions`、`workbook` 和 `nextAction`。有后台服务时可使用 `studioUrl`，其中包含会话凭据，请勿分享。
 
-**登录门控应用**：在配置 `browser.login`（`path`/选择器/`username`/`password`）后，首个路由访问前自动执行一次确定性登录（已认证则跳过）；凭据可用环境变量 `COLLECT_I18N_LOGIN_USERNAME` / `COLLECT_I18N_LOGIN_PASSWORD` 注入。冷启动 Vite 重优化导致的首次登录失败会在重试预算内自动补登。
+| `nextAction` | 后续操作 |
+| --- | --- |
+| `deterministic_continue` | 等待同一会话的 `pending` 与 `running` 归零，再补充交互并重新导出 |
+| `agent` | 使用 `agent next` 和 `agent execute` |
+| `manual` | 使用 `manual open` 或 `manual capture` |
+| `restart` | 检查服务中断原因，再用 `start --session` 恢复 |
+| `failed` | 查看 `status.lastFailure` 和本地服务日志 |
+| `complete` | 检查工作簿结果，按需停止服务 |
 
-**Agent 队列自动驱动**：确定性队列排空后，`run` 自动为剩余 Agent 任务生成 router-hint 配方计划（goto → waitForKey → capture），批次执行直至队列收敛、路由饱和或会话截止时间（至多 120 个计划）；已验证计划按 key_path 跨会话继承，重复跑批零重新推导。
-
-**状态目录**：状态库、证据截图、浏览器配置与日志位于工程外的 `~/.collect-i18n/projects/<项目哈希>/`（`COLLECT_I18N_STATE_DIR` 覆盖父目录），工程内只保留 `.collect-i18n/config.json` 与导出的 Excel；旧版工程内目录首次打开自动迁移。采集服务托管的 Vite 可用 `COLLECT_I18N_VITE_MODE` 透传 `--mode`（如应用依赖 mock 模式）。
+`--deadline-minutes` 默认 120 分钟。`--deterministic-timeout-minutes` 控制本次自动采集的等待上限，默认取 `max(15, ceil(total/60))`，并受总时限约束。前台 `run` 返回时会关闭本次启动的服务，后续如需继续采集，先用 `start --session "$SESSION_ID"` 恢复。
 
 ### `start`
 
 ```text
 collect-i18n start --background
+collect-i18n start --key form.save --key form.cancel
 collect-i18n start --foreground
 collect-i18n start --session <session-id> --background
 ```
 
-后台是默认模式，要求 CLI 已构建。命令启动或复用：
+`start` 读取已有配置，默认启动后台服务。命令返回 `sessionId`、`serviceUrl`、`studioUrl` 和实际 `appUrl`。同一项目只允许一个活动服务，复用时返回 `reused: true`。`start --session` 保留原任务、交互计划、截图和词条范围，不能同时指定 `--key`。省略 `--session` 且无活动服务时会新建会话。
 
-- 仅监听回环地址的本地工作台/API；
-- 加载目标项目配置并追加采集插件的 Vite 服务；
-- 使用独立 profile 的 Chrome；
-- 当前会话的确定性采集队列。
-
-返回 `sessionId`、`serviceUrl`、`studioUrl`、`appUrl`，复用时还返回 `reused: true`。`--session` 只恢复指定的 `stopped`/`interrupted` 会话，保留原任务 ID、计划和证据；被中断的确定性任务会重新进入 `pending`，被中断的 Agent 任务会按重试次数安全回到 Agent 或人工队列。不带 `--session` 的 `start` 会创建新会话，不能用于恢复。若另一个会话的服务仍在运行，命令拒绝切换。同一项目不要并行启动多个实例。
+后台启动默认等待 60 秒，可用 `COLLECT_I18N_START_TIMEOUT_MS` 设置正整数毫秒数。超时、进程提前退出或健康检查失败时，按错误提示查看项目状态目录里的 `service.log`。只有确认本次后台启动可安全重试时，`run` 才会自动切到前台。也可显式选择 `run --foreground`。需要在另一个终端继续执行交互命令时，使用持续运行的 `start --foreground`。
 
 ### `status`
 
@@ -129,31 +144,23 @@ collect-i18n start --session <session-id> --background
 collect-i18n status --session <session-id>
 ```
 
-省略 `--session` 时读取最新会话。`counts` 的字段是：
+省略 `--session` 时读取最新会话。`run` 返回的 `status` 使用相同结构。
 
 | 字段 | 含义 |
 | --- | --- |
-| `total` | 本会话总任务数 |
-| `pending` | 等待确定性采集 |
-| `running` | 正在执行 |
-| `captured` | 已有运行时截图证据 |
-| `needs_agent` | 等待 Skill/Agent 计划 |
-| `needs_manual` | 等待人工兜底 |
-| `failed` | 记录了终止错误 |
-| `skipped` | 明确跳过 |
-| `evidenceCount` | 已持久化的不同内容证据数 |
-| `capturedKeyCount` | 已有截图的唯一 Key 数，工作台默认使用此值 |
-| `historicalEvidenceCount` | 同一 Key 的不同界面状态历史数 |
-| `duplicateHashCount` | 重复内容哈希数；正常情况下为 0 |
-| `screenshotCount` / `uniqueScreenshotCount` / `duplicateEvidenceCount` | v0.3.x 兼容别名，分别对应上述证据数、唯一 Key 数和重复哈希数 |
-| `coveragePercent` | 已截图词条占比 |
-| `manualPercent` | 当前人工队列占比 |
-| `exportReady` | 确定性队列是否已经结束，可以交付进度 Excel |
+| `scope.mode` | `all` 为全量，`selected` 为指定词条，`snapshot` 为旧会话快照 |
+| `scope.keyCount`、`scope.keys` | 会话词条数，`selected` 模式还返回完整 Key 列表 |
+| `counts.total`、`counts.captured` | 总任务数、已截图任务数 |
+| `counts.pending`、`counts.running` | 等待自动采集、正在执行的任务数 |
+| `counts.needs_agent`、`counts.needs_manual` | 等待交互计划、等待人工处理的任务数 |
+| `counts.failed`、`counts.skipped` | 失败、跳过的任务数 |
+| `lastFailure` | 最近一项仍未解决的错误，含 `keyPath`、`stage`、`message` |
+| `automatic` | 当前阶段、进度、处理数量和 `currentKey` |
+| `evidenceCount`、`capturedKeyCount` | 已保存的截图证据数、已截图的唯一 Key 数 |
+| `coveragePercent`、`manualPercent` | 截图覆盖率、人工队列占比 |
+| `exportReady` | `pending` 与 `running` 均归零，可以导出进度表 |
 
-`automatic` 提供工作台和调用方使用的实时阶段数据：`phase`、`processed`、
-`total`、`percent`、`captured`、`deferred`、`failed` 和 `currentKey`。
-
-在 `pending` 与 `running` 都归零后再消费 Agent 队列。
+核对 `scope` 后再比较覆盖率。指定词条会话的覆盖率只以本次选中的词条为分母。
 
 ### `stop`
 
@@ -161,7 +168,7 @@ collect-i18n status --session <session-id>
 collect-i18n stop --session <session-id>
 ```
 
-停止与指定 ID 匹配的目标项目当前服务并删除服务描述；若另一个会话已经接管服务则拒绝停止。省略 `--session` 只为兼容人工诊断场景，不建议 Agent 使用。命令不删除 SQLite、截图或浏览器 profile。
+仅停止匹配指定 ID 的采集服务并删除服务描述。SQLite、截图与浏览器配置保留。若复用了外部 Vite，该服务仍由外部进程管理。
 
 ## Agent 命令
 
@@ -171,27 +178,31 @@ collect-i18n stop --session <session-id>
 collect-i18n agent next --session <session-id>
 ```
 
-返回下一个 `needs_agent` 任务以及当前状态。`done: true` 表示队列为空。任务只包含受限事实：Key Path、中文、语言文件、源码 occurrence、路由/动作提示、尝试次数、保存的计划和最后错误。
+等自动采集结束后调用。返回下一项 `needs_agent` 任务、同路由的 `routeBatch`、剩余时间和状态。路由反复访问没有新增截图时会列入 `saturatedRoutes`，该路由上的未完成词条仍可领取。`requiresInteraction: true` 表示需要新的操作，请按 `guidance` 打开菜单、弹窗或切换页签。`done: true` 时检查 `reason`，区分队列已空（`queue_empty`）和时间已到（`deadline_reached`）。
 
 ### `agent submit`
 
 ```text
 collect-i18n agent submit \
   --session <session-id> \
-  --task <task-id> \
+  --task "$TASK_ID" \
   --plan-file <absolute-plan-json>
 ```
 
-校验 TriggerPlan v1、任务归属和 `targetKey` 一致性，保存计划但不执行。计划应保存到目标项目 `.collect-i18n/plans/`，完整格式见 [TriggerPlan 规范](../skill/collect-i18n/references/trigger-plan.md)。
+校验单个 TriggerPlan v1、任务归属和 `targetKey` 一致性，仅保存计划。完整格式见 [TriggerPlan 规范](../skill/collect-i18n/references/trigger-plan.md)。
 
 ### `agent execute`
 
-```text
-collect-i18n agent execute --session <session-id> --task <task-id>
-collect-i18n agent execute --session <session-id> --task <task-id> --plan-file <absolute-plan-json>
+```bash
+collect-i18n agent execute --session "$SESSION_ID" --task "$TASK_ID"
+collect-i18n agent execute --session "$SESSION_ID" --key users.edit.title --route /users \
+  --hover '[data-testid="actions"]' --click '[data-testid="edit"]'
+collect-i18n agent execute --session "$SESSION_ID" --task "$TASK_ID" --plan-file /tmp/edit.json
 ```
 
-默认执行已提交的计划，也可临时提供计划文件。执行期间 CLI 独占项目浏览器。若目标会话的服务已停止且没有其他活动服务，命令会自动恢复同一会话；若另一个会话仍在运行则拒绝劫持。首次失败保留在 Agent 队列供一次基于证据的修正；再次失败进入人工队列。
+`--task` 和 `--key` 必须二选一。可以使用已保存的计划、指定一个计划文件，或按顺序重复传入 `--hover` 和 `--click`。显式计划未指定路由且首步不是 `goto` 时，优先使用任务路由提示，其次使用 `/`。计划文件与交互参数互斥。
+
+首次执行失败后任务留在 Agent 队列，允许修正一次，再次失败转入人工队列。只在采集浏览器内出现可见目标并成功保存截图后，任务才标为 `captured`。
 
 ### `finalize`
 
@@ -199,27 +210,22 @@ collect-i18n agent execute --session <session-id> --task <task-id> --plan-file <
 collect-i18n finalize --session <session-id>
 ```
 
-只能在 `pending` 与 `running` 都归零后执行。会话创建时会预分类可证明的死键和非可视词条；命令收拢仍为 `needs_agent` 的任务并复核同样的判定：
+在 `pending` 和 `running` 均归零且不再执行 Agent 计划后调用。剩余的 `needs_agent` 转为 `needs_manual`，已有截图保留。返回 `settled`、`keys` 和更新后的 `status`。未观察到目标不能证明词条已废弃，勿据此删除语言包内容。
 
-- 没有任何源码 occurrence 且项目不存在未解析动态调用的词条记为 `skipped`，原因是 `no_source_occurrence`；
-- 项目存在未解析动态调用时，无 occurrence 词条进入 `needs_manual`，原因是 `unresolved_dynamic_source`；
-- occurrence 全部是 `aria-*` 或原生元素 `title` 的非可视词条记为 `skipped`，原因是 `non_visual_source_only`；
-- 其余词条进入 `needs_manual`，原因是 `assisted_manual_fallback`。
+## 人工采集
 
-返回 `settled` 数量、三类 Key Path 清单和最新 `status`。另返回 `deadKeys`（可删除死键清单，每项含 `keyPath` 与所在 locale 文件 `file`——无任何源码引用，可直接从语言包删除）。该命令不创建截图，不把任务状态写入 Excel，也不会改变已经进入人工队列的任务。
-
-## 人工兜底
-
-```text
-collect-i18n manual open --session <session-id>
-collect-i18n manual open --session <session-id> --key <key-path> --route <path>
+```bash
+collect-i18n manual open --session "$SESSION_ID" --key users.edit.title --route /users
+collect-i18n manual capture --session "$SESSION_ID" --key users.edit.title
+collect-i18n manual capture --session "$SESSION_ID" --key users.edit.title \
+  --hover '[data-testid="actions"]' --click '[data-testid="edit"]'
+collect-i18n manual capture --session "$SESSION_ID" --key users.edit.title --plan-file /tmp/edit.json
 ```
 
-不指定 key 时，从人工、Agent 或失败队列取下一个任务。命令激活目标 key 的运行时监听并返回工作台、中文、源码、路由和动作提示；它不录制人工步骤，也不生成可复用“教习路径”。
+- `manual open` 启用持续监听。省略 `--key` 时从人工、Agent 或失败任务中取一项。可在采集浏览器中手动操作，目标出现后自动高亮并保存截图。
+- `manual capture` 指定一个 Key，直接验证并截图，无需 Studio。默认使用当前页面，保留已打开的菜单或弹窗。若浏览器为空白页，会打开任务提示路由或 `/`。需要导航时传入 `--route`，需要动作时使用与 `agent execute` 相同的 CSS 参数或单个计划。已完成的词条返回 `reused: true`。
 
-人工可以在工作台为当前任务设置最小请求 Mock。Mock 只作用于采集器浏览器；目标 key 出现后自动高亮、截图和更新任务。
-
-登录引导（`browser.login`）失败时不再终止整轮采集：受影响的待处理任务降级到 Agent 队列并携带失败原因，确定性路由扫描继续执行，Agent/人工可重试登录流程。
+`agent execute`、`manual open` 和 `manual capture` 会尝试恢复已停止的同一会话，其他会话占用服务时会报错。恢复后页面状态可能已改变。补采完成后再执行 `export` 更新 Excel。
 
 ## Excel 命令
 
@@ -229,13 +235,17 @@ collect-i18n manual open --session <session-id> --key <key-path> --route <path>
 collect-i18n export --session <session-id> --output <absolute-xlsx-path>
 ```
 
-导出一个可见工作表和严格四列：`中文`、`英文`、`截图`、`Key Path`。英文列逐行复制中文原文，不读取当前 `en-us` 作为初值。命令返回输出路径、行数和嵌入图片数，并附 `stats` 汇总：`total` / `captured` / `deprecated` / `deadKey` / `nonVisual` / `dynamic`（动态拼接键）/ `manual`（其余人工兜底），便于按原因批量评审或分组外包。
+导出单个可见工作表，四列固定为 `中文`、`英文`、`截图`、`Key Path`。英文列逐行复制中文。返回 `sessionId`、`outputPath`、`rowCount`、`imageCount` 与 `stats`。省略 `--key` 时 `scope` 为 `session`，包含本会话全部词条。指定 `--key` 时 `scope` 为 `subset`，只导出会话内的所选词条，原会话保持不变。
+
+```bash
+collect-i18n export --session "$SESSION_ID" --key form.save form.cancel --output /tmp/form.xlsx
+```
 
 截图按原始像素宽高直接嵌入 C 列，带图工作表的默认视图缩放为 75%。切换到 100% 可按原尺寸查看。复制时点选图片对象，再按 Ctrl+C 或 ⌘C。若需要逐字节一致的源文件，可解压工作簿副本，从 `xl/media/` 提取。接收应用可能会重新压缩粘贴的图片。
 
 Excel 单行最高约 409 磅。大图跨越的空白行只用于留出显示空间，翻译填写在有 Key Path 的行。此时工作表不启用自动筛选，避免排序或隐藏空行导致图片重叠。图片超出 Excel 最大列宽时，Key Path 位于图片上边缘的上方。
 
-finalize 判定为废弃的词条（无源码引用且无未决动态渲染，`no_source_occurrence`）在导出中集中排在列表末尾，其截图列填写「词条废弃」；非可视词条（全部 occurrence 为 `aria-*` 或原生元素 `title`，`non_visual_source_only`）保持原有排序，截图列填写「非可视」；死键（`needs_manual` 且无任何源码 occurrence，被未解析动态调用保护挡在 skipped 之外的键）排在正常词条之后、废弃词条之前，截图列填写「死键」；其余无截图词条保持原有排序与空截图列。
+缺少截图文件的词条保留空白截图单元格。等待人工处理的词条可在截图列显示「人工」。
 
 ### `import`
 
@@ -244,18 +254,18 @@ collect-i18n import --session <session-id> --file <absolute-xlsx-path> --dry-run
 collect-i18n import --session <session-id> --file <absolute-xlsx-path> --apply
 ```
 
-`--session` 可省略，此时使用最新会话。省略 `--apply` 与显式 `--dry-run` 都不会写文件。报告包括：
+建议指定导出时的会话 ID。省略时使用最新会话。默认按 `--dry-run` 校验，只有 `--apply` 才会写入。报告包含以下内容。
 
-- `totalRows`、`translatedRows`、`unchangedRows`；
-- 待应用 `changes`；
-- 重复、未知、缺失、中文改动、非法目录等 `issues`；
+- `totalRows`、`translatedRows`、`unchangedRows`
+- 待应用 `changes`
+- 重复、未知、缺失、中文改动、非法目录等 `issues`
 - `canApply`、`applied` 与 `writtenFiles`。
 
-只有英文非空且不等于中文的行会形成 change。存在 fatal issue 时不得应用。
+仅写入英文非空且与中文不同的行。子集回稿可能报告未包含的 Key，缺失项不会阻止应用有效翻译。存在致命错误时不写入。
 
 ## 配置
 
-`init` 生成的 `.collect-i18n/config.json` 使用版本 1：
+`init` 在 `.collect-i18n/config.json` 创建版本 1 配置。以下示例包含可选的语言 Cookie 和加载提示配置。
 
 ```json
 {
@@ -263,10 +273,6 @@ collect-i18n import --session <session-id> --file <absolute-xlsx-path> --apply
   "projectRoot": "<absolute-project-root>",
   "stateDirectory": ".collect-i18n",
   "i18n": { "module": "auto", "exportName": "i18n" },
-  "source": {
-    "include": ["src/**/*.{vue,ts,tsx,js,jsx}"],
-    "exclude": ["**/node_modules/**", "**/dist/**", "**/.git/**"]
-  },
   "locales": {
     "source": "zh-cn",
     "target": "en-us",
@@ -274,7 +280,6 @@ collect-i18n import --session <session-id> --file <absolute-xlsx-path> --apply
   },
   "app": {
     "baseUrl": "http://127.0.0.1:5173",
-    "devCommand": "pnpm dev",
     "workingDirectory": "<absolute-project-root>",
     "healthPath": "/"
   },
@@ -288,7 +293,6 @@ collect-i18n import --session <session-id> --file <absolute-xlsx-path> --apply
     "localeCookie": { "name": "x-gde-locale", "value": "zh_CN" },
     "timeoutMs": 15000,
     "loadingSelectors": [".custom-spinner"],
-    "loadingCropMarginPx": 48,
     "loadingClearWaitMs": 5000
   },
   "instrumentation": {
@@ -298,20 +302,42 @@ collect-i18n import --session <session-id> --file <absolute-xlsx-path> --apply
 }
 ```
 
-### 自动接入与 worktree
+### Vite 与 Worktree
 
-新建配置默认使用 `i18n.module: "auto"`。独立采集服务器在客户端加载 `vue-i18n` 时转发原模块的导出，并在应用调用 `createI18n()` 后、首次渲染前为返回的实例安装标记。无需导出实例、修改业务 `vite.config.js` 或向项目安装采集依赖。采集器通过虚拟模块提供运行时，仍要求真实 DOM 中存在对应的 Key 标记才能认定截图成功。
+采集器通过目标项目的 Vite API 启动独立开发服务，加载项目配置并添加采集插件。`instrumentation.enabled` 必须为 `true`。新配置不再生成 `app.devCommand`，旧值可读取，启动时不会执行。需要项目特定模式时使用 `app.viteMode` 或 `COLLECT_I18N_VITE_MODE`，配置文件优先。开发脚本里的其他环境变量需在启动采集器前设置。
 
-- 如果旧配置保留了默认的 `src/i18n/index.ts` 和 `i18n`，且文件不存在，采集器自动切换到 `auto`。已有自定义模块路径可继续使用，`i18n.exportName` 支持具名导出和 `default`。
-- 如果应用通过预打包 SDK、CDN 或其他入口创建实例，Vite 可能看不到对 `vue-i18n` 的直接导入。此时可以在采集配置中指定实际导出实例的模块，例如 `"i18n": { "module": "src/lang.js", "exportName": "default" }`。遇到 `collector_not_ready` 时，先看错误提示中的加载阶段，再检查页面脚本是否正常运行。纯文本相同不能证明 Key 相同。
-- 使用 Git worktree 时，将 `--project` 指向当前工作树。复制来的配置以当前工作树为根，磁盘配置保持不变。整个 `node_modules` 是符号链接或 Windows junction 时，Vite 预构建缓存按工作树隔离。若只读目录阻止写入 `.vite-temp`，支持 runner 的 Vite 会改用 runner 加载配置。
+`app.baseUrl` 只允许不含凭据的本机 HTTP(S) 回环地址。默认独立启动时，如果首选端口已占用，Vite 会尝试其他端口。以命令返回的 `appUrl` 为准。
 
-当前服务以编程方式启动 Vite；`app.devCommand`、`app.workingDirectory` 和 `app.healthPath` 会保存用于项目描述，但不是当前启动器的执行入口。0.1.0 启动器实际消费 `app.baseUrl`、`browser.headless`、`browser.viewport`、`browser.locale`、`browser.cookies`、`browser.localeCookie` 与 `browser.timeoutMs`；`instrumentation.enabled` 必须为 `true`，否则运行时采集会拒绝启动。`instrumentation.devOnly` 当前仅作为版本化配置保留。修改 `baseUrl` 时必须使用回环地址和一个空闲端口。
+如需复用自行启动的 Vite 服务，须同时满足以下条件。
 
-`browser.cookies` 会在采集上下文创建后写入目标应用源，可用于设置语言选择等非敏感 Cookie。`browser.localeCookie` 是其中用于语言选择的单个 Cookie；采集器会在每次打开页面/导航前重新注入它，防止应用被持久化配置切走源语言。`localeCookie` 与 `cookies` 都要求值以明文保存在目标项目的 `.collect-i18n/config.json` 中；不要在这里保存生产会话或长期访问令牌，并确保整个 `.collect-i18n/` 已被目标项目忽略。
+1. 外部服务已为同一工作树启用 `collectI18nKeyPlugin`，`app.baseUrl` 指向其实际回环地址和端口。
+2. 服务端与采集器通过环境变量 `COLLECT_I18N_SERVER_TOKEN` 使用同一随机令牌，至少 32 个字符。请勿写入项目配置、日志或前端变量。
+3. 采集器另设 `COLLECT_I18N_REUSE_SERVER=1`。验证失败会停止启动。取消该变量即可恢复独立启动。
 
-加载遮罩检测支持按项目定制：内置选择器覆盖 `.el-loading-mask`、`.el-loading-spinner`、`.el-skeleton`、`.el-skeleton__item`、`.el-icon.is-loading`、`.ant-spin-spinning`（Element Plus / Ant Design）、`.n-spin-body`（naive-ui）、`.arco-spin-mask`、`.arco-spin-loading`（Arco Design）、`#nprogress`（NProgress）与页面标记 `[data-collect-i18n-loading]`；`browser.loadingSelectors` 可在此基础上追加项目自定义 spinner 选择器。目标矩形按中心+四角共 5 点采样，任一点命中遮罩即视为阻塞（any-hit 规则）；`browser.loadingCropMarginPx` 控制整帧闸门未通过（页面其他区域仍有加载遮罩）时裁剪兜底截图向外扩展的像素（默认 48）；`browser.loadingClearWaitMs` 控制截图前等待覆盖遮罩清除的有界窗口（默认 5000ms，与改造前固定等待一致）。全部为可选字段，省略时使用上述默认值。
+使用 Git Worktree 时，`--project` 指向当前工作树。复制配置后，旧工程根目录及其内部的绝对 i18n 模块路径会在内存中映射到当前工作树。整个 `node_modules` 是软链接或 Windows junction 时，Vite 预构建缓存按工作树隔离。若只读依赖阻止写入 `.vite-temp`，支持 `runner` 的 Vite 会切换配置加载器再试一次。首次初始化仍需能够写入项目的 `.collect-i18n/config.json`。
 
-确定性控件扫描（R7）依赖组件库 DOM 结构提示来展开折叠树、翻到下一页并打开级联/下拉/日期面板。内置默认值面向 Element Plus（`.el-tree-node__expand-icon:not(.is-leaf)`、`.el-pagination .btn-next`、`.el-cascader,.el-select,.el-select__wrapper,.el-date-editor,.el-sub-menu__title` 及 popper 关闭集合；侧边栏折叠子菜单展开为纯客户端状态，点击只展开不导航）；`browser.sweep` 可逐项覆盖（`treeExpandSelector` / `paginationNextSelector` / `deepWidgetSelector` / `closePopperSelector`）或整体关闭（`enabled: false`）。这样深度扫描对任一套组件库都可通过配置适配，引擎本身不再硬绑任何库。
+SQLite、截图、独立浏览器配置、日志和隔离缓存位于 `~/.collect-i18n/projects/<项目哈希>/`。`COLLECT_I18N_STATE_DIR` 可覆盖 `~/.collect-i18n`。导出到其他目录时可使用 `--output`。
 
-交互定位层（下拉选项解析、歧义点击的对话框限定、exact-text 兜底的 toast/通知宿主）内置 Element Plus + ARIA 角色 + Ant Design/naive-ui/Arco 类名兜底；`browser.controls` 可按组追加项目自定义选择器（`dropdownOptionSelector` / `dialogSelector` / `toastHostSelector`，逗号分隔多个），追加语义与 `browser.loadingSelectors` 一致——内置选择器永不回退，任意组件库无需修改引擎即可适配。
+### i18n 接入与故障定位
+
+默认 `i18n.module: "auto"` 会在应用调用 `createI18n()` 时接入返回的实例。支持全局 Composer 和 legacy `postTranslation`，无需导出实例、修改业务 Vite 配置或安装采集依赖。旧配置若使用 `src/i18n/index.ts` 和 `i18n` 且文件不存在，会自动切换到 `auto`。
+
+如果应用通过预打包 SDK 或 CDN 创建实例，可用 `i18n.module` 指向实际导出实例的模块，`i18n.exportName` 填具名导出或 `default`。默认导出名 `i18n` 找不到有效实例时也会尝试 `default`。
+
+遇到 `collector_not_ready` 时，先看 `status.lastFailure` 和本地日志。诊断会附上可用的初始化阶段和浏览器报错摘要。
+
+| 阶段 | 排查方向 |
+| --- | --- |
+| 未加载 | 检查 Vite 页面入口、模块解析、应用启动错误 |
+| `factory-loaded` | 已加载 Vue I18n，未观察到工厂调用，检查实例创建入口 |
+| `factory-failed` | `createI18n()` 抛错，检查应用初始化参数 |
+| `missing-export` | 对照实际导出名，修正模块路径和 `exportName` |
+| `attach-failed` | 实例已创建，检查是否提供可用的全局翻译后处理接口 |
+
+### 页面、交互与截图
+
+- **语言与登录** 采集器预设 `browser.locale`（默认 `zh-CN`），并在导航前重设 `browser.localeCookie`。`browser.cookies` 可加入非敏感 Cookie。需要登录时配置 `browser.login` 的路径和选择器，凭据建议用 `COLLECT_I18N_LOGIN_USERNAME`、`COLLECT_I18N_LOGIN_PASSWORD` 提供。登录失败时待处理任务转入 Agent 队列并记录原因。
+- **识别与清理** 采集器按完整 Key 标记识别节点。解码后清理文本和展示属性里的标记，包括 `aria-label`、`aria-description`、`aria-placeholder`、`aria-valuetext`、`title` 和 `placeholder`。Key 与节点的对应关系保留在内存中。可编辑表单的实时值只读，避免改变输入内容或光标。
+- **自动交互** 自动采集会滚动页面、展开树和下拉面板，并尝试打开弹窗、悬停菜单或提示、切换页签和点击按钮。请使用隔离测试环境。`browser.sweep.enabled: false` 关闭控件和交互扫描，`interactionEnabled: false` 仅关闭通用交互扫描。`unsafeButtonPattern` 可补充要跳过的按钮文字正则。
+- **控件适配** `browser.sweep` 下可覆盖 `treeExpandSelector`、`paginationNextSelector`、`deepWidgetSelector`、`closePopperSelector`。`browser.controls` 下可用 `dropdownOptionSelector`、`dialogSelector`、`toastHostSelector` 追加控件选择器。
+- **截图范围** 截图保留完整浏览器视口和目标高亮，小图标和弹窗也保留周边界面。其他区域存在加载提示时不会裁剪截图。`browser.loadingCropMarginPx` 仅兼容旧配置。可在 `browser.loadingSelectors` 追加遮罩选择器。若目标在 `browser.loadingClearWaitMs`（默认 5000 毫秒）后仍被遮挡，本次截图失败，等待重试或人工处理。

@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
-import { closeSync, openSync } from "node:fs";
 import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,8 +11,10 @@ import { configPath, createDefaultConfig, doctorProject, loadConfig, saveConfig 
 import { callService, readServiceDescriptor, serviceDescriptorPath, type ServiceDescriptor } from "./service-client.js";
 import { LocalService } from "./service.js";
 import { hasLiveServiceLock } from "./service-lock.js";
-import { resolveStateRoot } from "./state-root.js";
-import { StateStore } from "./store.js";
+import { BackgroundStartError, launchBackground, removeDescriptorIfMatches } from "./background-service.js";
+import { buildServeCommand } from "./service-command.js";
+import { preferredAgentRoute, StateStore } from "./store.js";
+import { executeRunPlans, interactionPlans, withInteractions, withTaskRoute, type InteractionOptions } from "./interactions.js";
 
 interface GlobalOptions { json?: boolean; project?: string }
 
@@ -57,19 +57,6 @@ async function descriptorAlive(projectRoot: string): Promise<ServiceDescriptor |
   } catch { return undefined; }
 }
 
-async function removeDescriptorIfMatches(projectRoot: string, expected?: ServiceDescriptor): Promise<void> {
-  if (!expected) { await rm(serviceDescriptorPath(projectRoot), { force: true }); return; }
-  try {
-    const current = await readServiceDescriptor(projectRoot);
-    if (current.pid === expected.pid && current.sessionId === expected.sessionId && current.capability === expected.capability) {
-      await rm(serviceDescriptorPath(projectRoot), { force: true });
-    }
-  } catch {
-    // Missing or malformed descriptors are already unusable.
-    await rm(serviceDescriptorPath(projectRoot), { force: true });
-  }
-}
-
 async function closeDescriptorSession(projectRoot: string, descriptor: ServiceDescriptor, status: "interrupted" | "failed" = "interrupted"): Promise<void> {
   const store = await StateStore.open(projectRoot);
   try {
@@ -107,51 +94,12 @@ async function writeDescriptor(projectRoot: string, descriptor: ServiceDescripto
   await writeFile(serviceDescriptorPath(projectRoot), `${JSON.stringify(descriptor, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
 }
 
-async function waitForDescriptor(projectRoot: string, sessionId: string): Promise<ServiceDescriptor> {
-  const started = Date.now();
-  let lastError = "";
-  while (Date.now() - started < 25_000) {
-    try {
-      const descriptor = await readServiceDescriptor(projectRoot);
-      if (descriptor.sessionId !== sessionId) throw new Error("后台服务描述属于另一个会话");
-      await callService(projectRoot, "/api/health", { signal: AbortSignal.timeout(1_000) });
-      return descriptor;
-    } catch (error) { lastError = error instanceof Error ? error.message : String(error); }
-    await new Promise((done) => setTimeout(done, 250));
-  }
-  throw new Error(`后台服务启动超时。${lastError}`);
-}
-
-/**
- * Build the detached daemon argv for `serve`. Kept in service-command.ts so
- * it is unit-testable without importing the CLI entry module.
- */
-import { buildServeCommand } from "./service-command.js";
-
 async function startBackground(projectRoot: string, sessionId: string): Promise<ServiceDescriptor> {
   const executable = fileURLToPath(import.meta.url);
-  // Source checkouts run the CLI through tsx; the background daemon then
-  // boots the same tsx loader so live source edits apply to the service too.
-  const tsxCli = executable.endsWith(".ts")
-    ? join(resolve(dirname(executable), "..", "..", ".."), "node_modules", "tsx", "dist", "cli.mjs")
-    : undefined;
-  const commandLine = buildServeCommand(executable, projectRoot, sessionId, tsxCli);
-  const logPath = join(resolveStateRoot(projectRoot), "service.log");
-  await mkdir(dirname(logPath), { recursive: true });
-  const log = openSync(logPath, "a");
-  const child = spawn(process.execPath, commandLine, {
-    cwd: projectRoot,
-    detached: true,
-    // The service has no inherited stdio, so no console window is needed.
-    // windowsHide:false would force a new console on Windows, which fails
-    // silently when the parent is a non-console worker (the watcher host);
-    // the Playwright browser still gets its own windows via playwright-core.
-    windowsHide: true,
-    stdio: ["ignore", log, log],
-  });
-  closeSync(log);
-  child.unref();
-  return waitForDescriptor(projectRoot, sessionId);
+  // Keep the service in the spawned process. The tsx CLI would fork a second
+  // process, making child.pid different from the owner of the service lock.
+  const loader = executable.endsWith(".ts") ? import.meta.resolve("tsx") : undefined;
+  return launchBackground(projectRoot, sessionId, buildServeCommand(executable, projectRoot, sessionId, loader));
 }
 
 async function resumeStoredSession(projectRoot: string, sessionId: string): Promise<void> {
@@ -217,11 +165,20 @@ async function checkScope(projectRoot: string, sessionId: string, keys?: string[
 
 async function prepareWorkflow(
   projectRoot: string,
-  opts: { foreground?: boolean; key?: string[] } = {},
+  opts: { foreground?: boolean; key?: string[]; planKeys: string[] },
 ): Promise<{ descriptor: ServiceDescriptor; config: ProjectConfig; reused: boolean; foreground: boolean; sessionId: string }> {
   const existing = await descriptorAlive(projectRoot);
   if (existing) {
     await checkScope(projectRoot, existing.sessionId, opts.key);
+    if (opts.planKeys.length) {
+      const store = await StateStore.open(projectRoot);
+      try {
+        for (const key of opts.planKeys) {
+          if (!store.taskByKey(existing.sessionId, key)) throw new Error(`交互计划的词条不在会话范围内：${key}`);
+        }
+      } finally { store.close(); }
+    }
+    await ensureSessionService(projectRoot, existing.sessionId);
     return { descriptor: existing, config: await loadConfig(projectRoot), reused: true, foreground: false, sessionId: existing.sessionId };
   }
 
@@ -237,6 +194,10 @@ async function prepareWorkflow(
   if (!config.instrumentation.enabled) throw new Error("运行时采集要求 instrumentation.enabled=true，请修改 .collect-i18n/config.json");
 
   const analysis = await analyze(config);
+  const catalog = new Set(analysis.catalog.keys.map(key => key.keyPath));
+  for (const key of opts.planKeys) {
+    if (!catalog.has(key)) throw new Error(`交互计划包含未知词条：${key}`);
+  }
   const store = await StateStore.open(projectRoot);
   let sessionId: string;
   try {
@@ -244,19 +205,23 @@ async function prepareWorkflow(
     sessionId = store.createSession(projectId, config.app.baseUrl, undefined, opts.key);
     store.inheritPlans(sessionId, projectId);
   } finally { store.close(); }
-  try {
-    if (opts.foreground) {
-        // In-process run: the caller boots LocalService itself; return a
-        // placeholder descriptor (urls filled once the service has started).
-        return { descriptor: { pid: process.pid, projectRoot, sessionId, startedAt: new Date().toISOString() } as ServiceDescriptor, config, reused: false, foreground: true, sessionId };
-      }
+  if (!opts.foreground) {
+    try {
       return { descriptor: await startBackground(projectRoot, sessionId), config, reused: false, foreground: false, sessionId };
     } catch (error) {
-      const failedStore = await StateStore.open(projectRoot);
-      try { failedStore.closeSession(sessionId, "failed"); } finally { failedStore.close(); }
-      throw error;
+      if (!(error instanceof BackgroundStartError && error.canRetryForeground)) {
+        const failedStore = await StateStore.open(projectRoot);
+        try { failedStore.closeSession(sessionId, "failed"); } finally { failedStore.close(); }
+        throw error;
+      }
+      process.stderr.write(`[collect-i18n] ${error.message} 已切换到前台运行。\n`);
+      await resumeStoredSession(projectRoot, sessionId);
     }
   }
+  // The in-process service fills in its descriptor immediately after startup.
+  return { descriptor: { pid: process.pid, projectRoot, sessionId, startedAt: new Date().toISOString() } as ServiceDescriptor,
+    config, reused: false, foreground: true, sessionId };
+}
 
 interface AutomaticProgress {
   processed: number;
@@ -356,6 +321,8 @@ program.command("init")
       configFile,
       localeKeys: analysis.catalog.keys.length,
       routeHints: analysis.source.routeHints.length,
+      routerMode: analysis.routerMode,
+      discoveredRoutes: analysis.discoveredRoutes,
       actionHints: analysis.source.actionHints.length,
       unusedKeys: analysis.unusedKeys.length,
       unknownKeys: analysis.unknownKeys,
@@ -372,7 +339,12 @@ program.command("scan")
     const store = await StateStore.open(projectRoot);
     const projectId = store.syncProject(projectRoot, config, analysis);
     store.close();
-    output(command, "scan", { projectId, keys: analysis.catalog.keys.length, routes: analysis.source.routeHints.length, actions: analysis.source.actionHints.length, diagnostics: [...analysis.catalog.diagnostics, ...analysis.source.diagnostics] });
+    output(command, "scan", {
+      projectId, keys: analysis.catalog.keys.length,
+      routes: analysis.source.routeHints.length, routeHints: analysis.source.routeHints.length,
+      routerMode: analysis.routerMode, discoveredRoutes: analysis.discoveredRoutes,
+      actions: analysis.source.actionHints.length, diagnostics: [...analysis.catalog.diagnostics, ...analysis.source.diagnostics],
+    });
   });
 
 program.command("start")
@@ -467,15 +439,21 @@ program.command("start")
     }
   });
 
-program.command("run")
+withInteractions(program.command("run"))
   .description("为 Skill 初始化、启动、等待静态采集并生成可立即交付的进度 Excel")
   .option("--output <file>", "Excel 输出路径")
   .option("--key <keyPath...>", "只采集指定的完整 Key Path，可重复")
   .option("--deadline-minutes <minutes>", "完整工作流截止时间", "120")
   .option("--deterministic-timeout-minutes <minutes>", "等待静态队列的最长时间(默认 max(15, ceil(词条数/60)) 自适应)")
   .option("--foreground", "在当前进程中运行采集服务(调试/受限环境用，替代后台守护进程)")
-  .action(async (options: { output?: string; key?: string[]; deadlineMinutes: string; deterministicTimeoutMinutes?: string; foreground?: boolean }, command) => {
+  .action(async (options: InteractionOptions & { output?: string; key?: string[]; deadlineMinutes: string; deterministicTimeoutMinutes?: string; foreground?: boolean }, command) => {
     const workflowStartedAt = Date.now();
+    const plans = await interactionPlans(options, options.planFile ? undefined : options.key?.[0], true);
+    const planKeys = plans.map(plan => plan.targetKey);
+    for (const key of planKeys) {
+      if (options.key && !options.key.includes(key)) throw new Error(`交互计划的词条不在 --key 范围内：${key}`);
+    }
+    const outputPath = options.output ? resolve(options.output) : undefined;
     const projectRoot = projectOf(command);
     // Mirror startBackground's cwd so a foreground service resolves the
     // project's vite config (index.html, plugins) from the right directory.
@@ -484,7 +462,7 @@ program.command("run")
     const deadlineAt = new Date(workflowStartedAt + deadlineMinutes * 60_000).toISOString();
     const jsonMode = Boolean((command.optsWithGlobals() as GlobalOptions).json);
     if (!jsonMode) process.stderr.write("[collect-i18n] 正在检查项目并启动采集服务…\n");
-    const workflow = await prepareWorkflow(projectRoot, { foreground: options.foreground, key: options.key });
+    const workflow = await prepareWorkflow(projectRoot, { foreground: options.foreground, key: options.key, planKeys });
     let foregroundService: LocalService | undefined;
     if (workflow.foreground) {
       const service = new LocalService({
@@ -513,194 +491,102 @@ program.command("run")
         throw error;
       }
     }
-    const deadlineStore = await StateStore.open(projectRoot);
-    deadlineStore.setDeadline(workflow.descriptor.sessionId, deadlineAt);
-    // R6: adaptive deterministic window. At the measured 34-87 keys/min a
-    // fixed 15min default under-budgets 2000+ key projects (research t1),
-    // leaving hundreds of pending tasks every run.
-    const sessionStatus = deadlineStore.status(workflow.descriptor.sessionId);
-    const totalKeys = Number(((sessionStatus.counts as Record<string, number> | undefined)?.total) ?? 0);
-    const adaptiveTimeout = Math.max(15, Math.ceil(totalKeys / 60));
-    const deterministicTimeoutMinutes = Math.max(1, Number(options.deterministicTimeoutMinutes) || adaptiveTimeout);
-    deadlineStore.close();
-    if (!jsonMode) process.stderr.write("[collect-i18n] 自动处理已开始。\n");
-    const status = await waitForDeterministicQueue(
-      projectRoot,
-      workflow.descriptor.sessionId,
-      deterministicTimeoutMinutes * 60_000,
-      jsonMode
-        ? undefined
-        : (progress) => {
-            const current = progress.currentKey ? ` · 当前 ${progress.currentKey}` : "";
-            process.stderr.write(
-              `[collect-i18n] 自动处理 ${progress.processed}/${progress.total} (${progress.percent.toFixed(1)}%)` +
-              ` · 已截图 ${progress.captured} · 待 Agent/人工 ${progress.deferred}` +
-              `${progress.failed ? ` · 失败 ${progress.failed}` : ""}${current}\n`,
-            );
-          },
-    );
-    // Auto-drive the Agent queue with generated fallback plans (bounded by
-    // the session deadline and route saturation). Plans are deterministic
-    // recipes: router-hint goto + waitForKey + capture; the service executes
-    // them through the same TriggerPlan pipeline as interactive agents.
+    const finishForeground = async () => {
+      if (!foregroundService) return;
+      try { await foregroundService.stop(); }
+      finally { await removeDescriptorIfMatches(projectRoot, workflow.descriptor); }
+      foregroundService = undefined;
+    };
     try {
-      const driveStore = await StateStore.open(projectRoot);
-      const sessionId = workflow.descriptor.sessionId;
-      const maxPlans = 120;
-      let executed = 0;
-      let consecutiveFailures = 0;
-      // Settle guard: the deterministic queue dispatches route groups in
-      // bursts; a transient pending/running == 0 gap between groups is not
-      // completion. Three consecutive calm samples (2s apart) confirm the
-      // queue really drained before the auto-drive touches the browser.
-      {
-        let calm = 0;
-        for (let probe = 0; probe < 12; probe += 1) {
-          const snapshot = driveStore.status(sessionId);
-          const counts = (snapshot.counts ?? {}) as Record<string, number>;
-          if (Number(counts.pending ?? 0) === 0 && Number(counts.running ?? 0) === 0) {
-            calm += 1;
-            if (calm >= 3) break;
-          } else {
-            calm = 0;
-          }
-          await new Promise((done) => setTimeout(done, 2_000));
-        }
-      }
-      // The drive is deadline-bounded, so the Anchor route budget (meant for
-      // sustained interactive phases) must not cut it off early; pass a higher
-      // per-route cap and let the deadline be the real limit.
-      const driveAttempted = new Set<string>();
-      while (executed < maxPlans) {
-        if (Date.now() > Date.parse(deadlineAt) - 30_000) break;
-        const saturated = driveStore.saturatedRoutes(sessionId);
-        // one-shot picks: nextAgentTask excludes anything already attempted
-        const task = driveStore.nextAgentTask(sessionId, saturated, 48, driveAttempted);
-        if (!task) break;
-        driveAttempted.add(String(task.id));
-        const planStartedAt = Date.now();
-        const hints = (task.routeHints ?? []) as Array<{ path?: string; source?: string }>;
-        const route = hints.find((hint) => hint.source === "router_config")?.path ?? hints[0]?.path ?? "/";
-        const plan = {
-          version: 1 as const,
-          targetKey: String(task.keyPath),
-          route,
-          steps: [
-            { type: "goto" as const, path: route },
-            { type: "wait" as const, milliseconds: 900 },
-            { type: "waitForKey" as const, key: String(task.keyPath), timeoutMs: 4_000 },
-            { type: "capture" as const },
-          ],
-          rationale: "run auto-drive: router-hint goto + waitForKey + capture",
-        };
-        // Persist the plan for cross-session reuse; savePlan keeps the task
-        // needs_agent so the service-side executeAgent can submit (mark
-        // running) exactly once. An earlier pre-submit here left tasks stuck.
-        driveStore.savePlan(String(task.id), plan as never);
-        try {
-          await callService(projectRoot, "/api/agent/execute", {
-            method: "POST",
-            body: JSON.stringify({ taskId: task.id, plan }),
-          });
-          consecutiveFailures = 0;
-        } catch (error) {
-          // The service may have executed the plan and captured the key even
-          // though the response failed (timeout, dropped connection): judge by
-          // the task's actual state, not the call outcome.
-          const current = driveStore.task(String(task.id));
-          const captured = current?.status === "captured";
-          if (captured) {
-            consecutiveFailures = 0;
-          } else {
-            // A slow execution failure (waits ran, key not found) is data, not
-            // an outage; only fast rejects (connection/route errors) count
-            // against the run as likely service problems.
-            if (Date.now() - planStartedAt < 2_000) {
-              consecutiveFailures += 1;
-              if (consecutiveFailures >= 5) break;
-            }
-            // Backstop only for a task the service left stuck in 'running'
-            // (crashed mid-execute): the service writes its own, more specific
-            // failure reason for everything it processed, and needs_manual
-            // demotions (dynamic keys) must never be overridden here.
-            driveStore.markTask(String(task.id), "needs_agent", "自动驱动未能执行计划", ["running"]);
-          }
-          if (!jsonMode && !captured) {
-            process.stderr.write(`[collect-i18n] 计划执行失败 ${task.keyPath}: ${error instanceof Error ? error.message : String(error)}\n`);
-          }
-        }
-        executed += 1;
-      }
-      if (executed > 0 && !jsonMode) process.stderr.write(`[collect-i18n] 自动计划执行 ${executed} 个。\n`);
-      driveStore.close();
-    } catch (error) {
-      if (!jsonMode) process.stderr.write(`[collect-i18n] 自动计划驱动跳过：${error instanceof Error ? error.message : String(error)}\n`);
-    }
-    if (!jsonMode) process.stderr.write("[collect-i18n] 自动处理已结束，正在生成 Excel…\n");
-    const englishRoot = await findEnglishRoot(workflow.config);
-    const store = await StateStore.open(projectRoot);
-    const rows = store.localeCatalog(workflow.descriptor.sessionId, englishRoot);
-    store.close();
-    const outputPath = resolve(options.output ?? join(projectRoot, ".collect-i18n", "collect-i18n-translations.xlsx"));
-    const exported = await exportTranslationWorkbook(rows, outputPath);
-    const counts = status.counts as Record<string, number>;
-    const unresolved = counts.pending + counts.running + counts.needs_agent + counts.needs_manual + counts.failed;
-    const nextAction = counts.failed > 0 || String(status.status) === "failed"
-      ? "failed"
-      : String(status.status) !== "running" && unresolved > 0
-        ? "restart"
-        // R6: deterministic work still pending inside a live session means the
-        // window ended early; the Skill continues polling the same session
-        // instead of mistaking it for Agent/manual work.
-        : counts.pending > 0
-          ? "deterministic_continue"
-          : counts.needs_agent > 0
-            ? "agent"
-            : counts.needs_manual > 0
-              ? "manual"
-              : "complete";
-    output(command, "run", {
-      sessionId: workflow.descriptor.sessionId,
-      studioUrl: workflow.descriptor.studioUrl,
-      appUrl: workflow.descriptor.appUrl,
-      reused: workflow.reused,
-      deadlineAt,
-      nextAction,
-      status,
-      workbook: exported,
-    });
-    // Settle the session lifecycle to match the Skill protocol. When work
-    // remains and the background service is alive (deterministic_continue /
-    // agent / manual), the session MUST stay running: the Skill keeps polling
-    // `status` on it, and agent/manual evidence writes require a running
-    // session (v0.7.0 and earlier closed it here, wedging every documented
-    // post-run flow). Only a finished workflow closes it.
-    if (nextAction === "deterministic_continue" || nextAction === "agent" || nextAction === "manual") {
-      if (!workflow.foreground && nextAction === "deterministic_continue") {
-        // The run's own queue pass consumed its window; re-kick it on the live
-        // service so polling observes continuous progress. Foreground runs
-        // exit this process — the Skill's `start --session` resume path
-        // re-drives the queue at service boot instead.
+      const deadlineStore = await StateStore.open(projectRoot);
+      let sessionStatus;
+      try {
+        deadlineStore.setDeadline(workflow.sessionId, deadlineAt);
+        sessionStatus = deadlineStore.status(workflow.sessionId);
+      } finally { deadlineStore.close(); }
+      // R6: adaptive deterministic window. At the measured 34-87 keys/min a
+      // fixed 15min default under-budgets 2000+ key projects (research t1),
+      // leaving hundreds of pending tasks every run.
+      const totalKeys = Number(((sessionStatus.counts as Record<string, number> | undefined)?.total) ?? 0);
+      const adaptiveTimeout = Math.max(15, Math.ceil(totalKeys / 60));
+      const deterministicTimeoutMinutes = Math.max(1, Number(options.deterministicTimeoutMinutes) || adaptiveTimeout);
+      if (!jsonMode) process.stderr.write("[collect-i18n] 自动处理已开始。\n");
+      const initial = await waitForDeterministicQueue(
+        projectRoot,
+        workflow.descriptor.sessionId,
+        Math.min(deterministicTimeoutMinutes * 60_000, Math.max(0, Date.parse(deadlineAt) - Date.now())),
+        jsonMode
+          ? undefined
+          : (progress) => {
+              const current = progress.currentKey ? ` · 当前 ${progress.currentKey}` : "";
+              process.stderr.write(
+                `[collect-i18n] 自动处理 ${progress.processed}/${progress.total} (${progress.percent.toFixed(1)}%)` +
+                ` · 已截图 ${progress.captured} · 待 Agent/人工 ${progress.deferred}` +
+                `${progress.failed ? ` · 失败 ${progress.failed}` : ""}${current}\n`,
+              );
+            },
+      );
+      // Deterministic collection has already visited these routes. Blindly
+      // reloading them would exhaust the Agent budget for dialogs and menus.
+      const englishRoot = await findEnglishRoot(workflow.config);
+      const store = await StateStore.open(projectRoot);
+      let rows, interactions, status;
+      try {
+        interactions = initial.deterministicWaitTimedOut || initial.serviceInterrupted
+          ? [] : await executeRunPlans(store, projectRoot, workflow.sessionId, plans, deadlineAt);
+        status = { ...initial, ...store.status(workflow.sessionId) };
+        rows = store.localeCatalog(workflow.sessionId, englishRoot);
+      } finally { store.close(); }
+      if (!jsonMode) process.stderr.write("[collect-i18n] 自动处理已结束，正在生成 Excel…\n");
+      const exported = await exportTranslationWorkbook(rows, outputPath ?? join(projectRoot, ".collect-i18n", "collect-i18n-translations.xlsx"));
+      const counts = status.counts as Record<string, number>;
+      const unresolved = counts.pending + counts.running + counts.needs_agent + counts.needs_manual + counts.failed;
+      const nextAction = counts.failed > 0 || String(status.status) === "failed"
+        ? "failed"
+        : String(status.status) !== "running" && unresolved > 0
+          ? "restart"
+          // R6: deterministic work still pending inside a live session means the
+          // window ended early; the Skill continues polling the same session
+          // instead of mistaking it for Agent/manual work.
+          : counts.pending > 0 || counts.running > 0
+            ? "deterministic_continue"
+            : counts.needs_agent > 0
+              ? "agent"
+              : counts.needs_manual > 0
+                ? "manual"
+                : "complete";
+      if (workflow.foreground) {
+        await finishForeground();
+        const finalStore = await StateStore.open(projectRoot);
+        try { status = { ...status, ...finalStore.status(workflow.sessionId) }; }
+        finally { finalStore.close(); }
+      } else if (nextAction === "deterministic_continue") {
         try {
           await callService(projectRoot, `/api/deterministic/resume?session=${encodeURIComponent(workflow.sessionId)}`, {
-            method: "POST",
-            body: "{}",
-            signal: AbortSignal.timeout(5_000),
+            method: "POST", body: "{}", signal: AbortSignal.timeout(5_000),
           });
         } catch (error) {
           if (!jsonMode) process.stderr.write(`[collect-i18n] 确定性队列续跑触发失败：${error instanceof Error ? error.message : String(error)}\n`);
         }
-      }
-    } else {
-      try {
+      } else if (nextAction === "complete" || nextAction === "failed") {
         const finalStore = await StateStore.open(projectRoot);
-        finalStore.closeSession(workflow.sessionId, "stopped");
-        finalStore.close();
-      } catch { /* best effort */ }
-    }
-    if (foregroundService) {
-      await removeDescriptorIfMatches(projectRoot, workflow.descriptor).catch(() => undefined);
-      await foregroundService.stop().catch(() => undefined);
+        try { finalStore.closeSession(workflow.sessionId, "stopped"); }
+        finally { finalStore.close(); }
+      }
+      output(command, "run", {
+        sessionId: workflow.descriptor.sessionId,
+        studioUrl: workflow.foreground ? undefined : workflow.descriptor.studioUrl,
+        foreground: workflow.foreground,
+        interactions,
+        appUrl: workflow.descriptor.appUrl,
+        reused: workflow.reused,
+        deadlineAt,
+        nextAction,
+        status,
+        workbook: exported,
+      });
+    } finally {
+      await finishForeground();
     }
   });
 
@@ -726,8 +612,11 @@ program.command("serve", { hidden: true })
       await writeDescriptor(projectRoot, descriptor);
     } catch (error) {
       await service.stop().catch(() => undefined);
-      const failedStore = await StateStore.open(projectRoot);
-      try { failedStore.closeSession(options.session, "failed"); } finally { failedStore.close(); }
+      // A different process may have won the startup lock for a resumed session.
+      if (!hasLiveServiceLock(projectRoot)) {
+        const failedStore = await StateStore.open(projectRoot);
+        try { failedStore.closeSession(options.session, "interrupted"); } finally { failedStore.close(); }
+      }
       await removeDescriptorIfMatches(projectRoot, descriptor);
       throw error;
     }
@@ -779,7 +668,8 @@ agent.command("next")
     const remainingSeconds = deadlineAt ? Math.max(0, Math.floor((Date.parse(deadlineAt) - Date.now()) / 1_000)) : undefined;
     const deadlineReached = remainingSeconds === 0;
     const saturatedRoutes = store.saturatedRoutes(options.session);
-    const task = deadlineReached ? undefined : store.nextAgentTask(options.session, saturatedRoutes);
+    const task = deadlineReached ? undefined : store.nextInteractiveAgentTask(options.session);
+    const requiresInteraction = !!task && saturatedRoutes.includes(preferredAgentRoute(task) ?? "/");
     const routeBatch = task ? store.agentRouteBatch(options.session, task) : undefined;
     const status = store.status(options.session); store.close();
     output(command, "agent.next", {
@@ -788,6 +678,8 @@ agent.command("next")
       deadlineAt,
       remainingSeconds,
       saturatedRoutes,
+      requiresInteraction,
+      guidance: requiresInteraction ? "该路由重复导航未能采集。请通过 agent execute --hover/--click 或 --plan-file 打开弹窗，或用 manual capture 采集当前页面。" : undefined,
       task,
       routeBatch,
       status,
@@ -805,16 +697,20 @@ agent.command("submit")
     if (plan.targetKey !== task.keyPath) throw new Error(`计划目标 ${plan.targetKey} 与任务 ${task.keyPath} 不一致`);
     store.savePlan(task.id, plan); store.close(); output(command, "agent.submit", { accepted: true, taskId: task.id, plan });
   });
-agent.command("execute")
+withInteractions(agent.command("execute"))
   .requiredOption("--session <id>")
-  .requiredOption("--task <id>")
-  .option("--plan-file <file>")
-  .action(async (options: { session: string; task: string; planFile?: string }, command) => {
+  .option("--task <id>")
+  .option("--key <keyPath>")
+  .action(async (options: InteractionOptions & { session: string; task?: string; key?: string }, command) => {
+    if (Boolean(options.task) === Boolean(options.key)) throw new Error("请提供 --task 或 --key 中的一个");
     const projectRoot = projectOf(command);
-    const store = await StateStore.open(projectRoot); const task = store.task(options.task); store.close();
-    if (!task || task.sessionId !== options.session) throw new Error(`任务不属于会话：${options.task}`);
-    const plan = options.planFile ? parseTriggerPlan(JSON.parse(await readFile(resolve(options.planFile), "utf8"))) : task.plan;
-    if (!plan) throw new Error("任务尚未提交 TriggerPlan");
+    const store = await StateStore.open(projectRoot);
+    const task = options.task ? store.task(options.task) : store.taskByKey(options.session, options.key!);
+    store.close();
+    if (!task || task.sessionId !== options.session) throw new Error(`任务不属于会话：${options.task ?? options.key}`);
+    const [explicit] = await interactionPlans(options, task.keyPath);
+    if (!explicit && !task.plan) throw new Error("请提供 --click、--hover 或 --plan-file，或先提交 TriggerPlan");
+    const plan = withTaskRoute(explicit ?? parseTriggerPlan(task.plan), task);
     await ensureSessionService(projectRoot, options.session);
     const result = await callService(projectRoot, "/api/agent/execute", { method: "POST", body: JSON.stringify({ taskId: task.id, plan }) });
     output(command, "agent.execute", result);
@@ -830,11 +726,34 @@ manual.command("open")
     const store = await StateStore.open(projectRoot);
     const task = options.key ? store.taskByKey(options.session, options.key) : (store.nextTask(options.session, ["needs_manual", "needs_agent", "failed"]));
     store.close();
+    if (!task && options.key) throw new Error(`会话中不存在词条：${options.key}`);
     if (!task) { output(command, "manual.open", { done: true }); return; }
     await ensureSessionService(projectRoot, options.session);
     const listening = await callService(projectRoot, "/api/manual/open", { method: "POST", body: JSON.stringify({ sessionId: options.session, keyPath: task.keyPath, route: options.route }) });
     const descriptor = await readServiceDescriptor(projectRoot);
     output(command, "manual.open", { done: false, studioUrl: descriptor.studioUrl, ...listening as object });
+  });
+
+withInteractions(manual.command("capture"))
+  .description("立即验证目标 Key 并保存高亮截图，无需 Studio")
+  .requiredOption("--session <id>")
+  .requiredOption("--key <keyPath>")
+  .action(async (options: InteractionOptions & { session: string; key: string }, command) => {
+    const projectRoot = projectOf(command);
+    const [plan] = await interactionPlans(options, options.key);
+    const store = await StateStore.open(projectRoot);
+    const task = store.taskByKey(options.session, options.key);
+    store.close();
+    if (!task) throw new Error(`会话中不存在词条：${options.key}`);
+    if (task.status === "captured") {
+      output(command, "manual.capture", { taskId: task.id, keyPath: task.keyPath, captured: true, reused: true });
+      return;
+    }
+    await ensureSessionService(projectRoot, options.session);
+    const result = await callService(projectRoot, "/api/manual/capture", {
+      method: "POST", body: JSON.stringify({ sessionId: options.session, keyPath: task.keyPath, plan }),
+    });
+    output(command, "manual.capture", result);
   });
 
 program.command("export")
@@ -847,7 +766,10 @@ program.command("export")
     const store = await StateStore.open(projectRoot);
     let rows;
     try { rows = store.localeCatalog(options.session, englishRoot, options.key); } finally { store.close(); }
-    output(command, "export", await exportTranslationWorkbook(rows, resolve(options.output)));
+    output(command, "export", {
+      ...await exportTranslationWorkbook(rows, resolve(options.output)),
+      sessionId: options.session, scope: options.key ? "subset" : "session",
+    });
   });
 
 program.command("import")

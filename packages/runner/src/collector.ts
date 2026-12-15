@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, readFile, rename, rm } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { BrowserContext, Locator, Page, Route } from "playwright-core";
+import type { BrowserContext, ConsoleMessage, Locator, Page, Route } from "playwright-core";
 import { parseTriggerPlan, mockRuleSchema, type MockRule, type ParsedTriggerPlan, type PlanLocator, type TriggerPlan } from "./plan.js";
 
 export interface BrowserCollectorOptions {
@@ -34,8 +34,7 @@ export interface BrowserCollectorOptions {
    * to keep only the built-ins.
    */
   extraLoadingSelectors?: string[];
-  /** Pixels of padding added around the target rectangle in the crop fallback
-   * capture. Default 48, clamped to the viewport. */
+  /** @deprecated Ignored. Evidence always shows the entire viewport. */
   loadingCropMarginPx?: number;
   /** Bounded window (ms) to wait for a covering overlay to clear before a
    * capture is skipped with loading_overlay_timeout. Default 5_000 (matches
@@ -139,7 +138,9 @@ function buildProjectUrl(
   hashRouter: boolean,
 ): URL {
   const basePath = basePathFromViteBase(viteBase);
-  const routePath = path.startsWith("/") ? path : `/${path}`;
+  // Manual and Agent plans may include the hash-history prefix already.
+  const route = hashRouter ? path.replace(/^\/?#(?=\/|$)/, "") : path;
+  const routePath = route.startsWith("/") ? route : `/${route}`;
   const url = hashRouter
     ? `${origin}${basePath}/#${routePath}`
     : `${origin}${basePath}${routePath}`;
@@ -186,7 +187,8 @@ interface RuntimeMarkerTarget {
 }
 
 type RuntimeWindow = Window & {
-  __COLLECT_I18N_SETUP__?: "factory-loaded" | "missing-export" | "attach-failed";
+  __COLLECT_I18N_SETUP__?: "factory-loaded" | "factory-failed" | "missing-export" | "attach-failed";
+  __COLLECT_I18N_SETUP_ERROR__?: string;
   __COLLECT_I18N__?: {
     targets?: (key?: string) => RuntimeMarkerTarget[];
     getSnapshot?: () => Array<{
@@ -422,9 +424,8 @@ export function computeTargetBlocked(blockedPoints: number, sampledPoints: numbe
 }
 
 /**
- * Crop fallback geometry (F2): inflate the target rect by marginPx and clamp
- * it to the viewport so a page with a loading overlay anywhere else can still
- * produce a clean cropped screenshot of the translated target.
+ * @deprecated Kept for callers of the geometry helper. The collector no
+ * longer crops evidence, even when an unrelated loading indicator is present.
  */
 export function cropClipForTarget(
   rect: { x: number; y: number; width: number; height: number },
@@ -478,7 +479,7 @@ export function collectorErrorCode(error: unknown): CollectorErrorCode | undefin
 /**
  * One snapshot of the loading-overlay state around a capture (F2/F3/F4):
  * - frameBlocked: any visible loading overlay is painted anywhere in the
- *   viewport (full-frame gate). When true, the capture falls back to a crop.
+ *   viewport. A stable overlay away from the target does not prevent capture.
  * - targetBlocked: any of the sampled points inside the target rectangle
  *   (center plus the four corners, any-hit rule) resolves to a loading overlay.
  * - overlayRects: visible overlay rectangles clipped to the viewport, used to
@@ -502,13 +503,6 @@ function sameRectIn(
     Math.abs(candidate.width - other.width) <= 1 &&
     Math.abs(candidate.height - other.height) <= 1,
   );
-}
-
-function rectsIntersect(
-  a: { x: number; y: number; width: number; height: number },
-  b: { x: number; y: number; width: number; height: number },
-): boolean {
-  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 
 /**
@@ -622,6 +616,20 @@ export function isBrowserGoneError(error: unknown): boolean {
   return BROWSER_GONE_PATTERNS.some((pattern) => pattern.test(message));
 }
 
+// Only retain a single-line cause while navigating. Never serialize browser
+// console arguments, cookies, full URL parameters or stacks into task errors.
+function browserDiagnostic(message: string): string {
+  return message.split(/[\r\n]/, 1)[0]!
+    .replace(/(https?:\/\/)[^/\s]+@/gi, "$1")
+    .replace(/[?#][^\s"']+/g, "")
+    .replace(/\b(?:Bearer|Basic)\s+\S+/gi, "[redacted]")
+    .replace(/\b(?:authorization|(?:set-)?cookie|password|passwd|secret|(?:access|refresh|id)?[_-]?token|api[_-]?key|session(?:id)?)["']?\s*[:=].*/gi, "[redacted]")
+    .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, "[redacted]")
+    .trim().slice(0, 400);
+}
+
+const setupFailurePattern = /Expected export .+ with a global Composer|does not provide an export named ['"]createI18n['"]|Failed to resolve module specifier ['"]vue-i18n['"]/i;
+
 export class BrowserCollector {
   private context?: BrowserContext;
   private page?: Page;
@@ -631,7 +639,6 @@ export class BrowserCollector {
   /** Resolved loading-overlay selectors (F1): built-ins plus project extras. */
   private readonly loadingSelectorList: string[];
   private readonly loadingSelectors: string;
-  private readonly loadingCropMarginPx: number;
   private readonly loadingClearWaitMs: number;
   /** Resolved interaction-layer selectors: built-ins plus browser.controls extras. */
   private readonly dropdownOptionSelectors: string;
@@ -640,7 +647,6 @@ export class BrowserCollector {
   constructor(private readonly options: BrowserCollectorOptions) {
     this.loadingSelectorList = mergedLoadingSelectors(options.extraLoadingSelectors);
     this.loadingSelectors = this.loadingSelectorList.join(",");
-    this.loadingCropMarginPx = options.loadingCropMarginPx ?? 48;
     this.loadingClearWaitMs = options.loadingClearWaitMs ?? 5_000;
     this.dropdownOptionSelectors = mergedDropdownOptionSelectors(options.extraDropdownOptionSelectors).join(", ");
     this.dialogSelectors = mergedDialogSelectors(options.extraDialogSelectors).join(", ");
@@ -772,6 +778,10 @@ export class BrowserCollector {
   get activePage(): Page {
     if (!this.page) throw new Error("Browser collector is not running");
     return this.page;
+  }
+
+  isBlank(): boolean {
+    return !this.page || this.page.isClosed() || !this.page.url() || /^about:blank(?:[?#]|$)/.test(this.page.url());
   }
 
   setMockRules(rules: MockRule[]): void {
@@ -953,7 +963,10 @@ export class BrowserCollector {
       // full re-navigation costs a Vite rebuild + settle (seconds per plan)
       // and consecutive anchors on the same route were the largest Agent
       // throughput waste measured in the research.
-      if (plan.route && !sameRouteUrl(this.activePage.url(), plan.route, this.options)) {
+      // A leading goto is already an explicit navigation (possibly a reset).
+      const first = plan.steps[0];
+      const startsOnRoute = first?.type === "goto" && first.path === plan.route;
+      if (plan.route && !startsOnRoute && !sameRouteUrl(this.activePage.url(), plan.route, this.options)) {
         await this.open(plan.route);
       }
 
@@ -1102,6 +1115,32 @@ export class BrowserCollector {
     // Re-apply it on each navigation so a cleared/stale profile cannot switch
     // the UI away from the source locale mid-run.
     await this.applyLocaleCookie();
+    const diagnostic: { error?: string } = {};
+    const onPageError = (error: Error) => {
+      if (!diagnostic.error || !setupFailurePattern.test(diagnostic.error)) {
+        diagnostic.error = browserDiagnostic(error.message);
+      }
+    };
+    const onConsole = (entry: ConsoleMessage) => {
+      if (entry.type() !== "error") return;
+      const text = entry.text();
+      if (setupFailurePattern.test(text) || (!diagnostic.error && /i18n|Composer|failed to (?:resolve|import|fetch dynamically imported) module/i.test(text))) {
+        diagnostic.error = browserDiagnostic(text);
+      }
+    };
+    // A module may fail before the bootstrap can publish any window fields.
+    // Subscribe before navigation and never carry errors across route visits.
+    page.on("pageerror", onPageError);
+    page.on("console", onConsole);
+    try {
+      await this.navigateAndWait(path, page, diagnostic);
+    } finally {
+      page.off("pageerror", onPageError);
+      page.off("console", onConsole);
+    }
+  }
+
+  private async navigateAndWait(path: string, page: Page, diagnostic: { error?: string }): Promise<void> {
     const navigationTimeout = Math.max(90_000, (this.options.defaultTimeoutMs ?? 15_000) * 6);
     await page.goto(this.sameOriginUrl(path), {
       // `domcontentloaded` is allowed to remain pending when a transformed
@@ -1118,32 +1157,37 @@ export class BrowserCollector {
     while (Date.now() - startedAt < navigationTimeout) {
       const state = await bounded(page.evaluate(() => {
         const view = window as RuntimeWindow;
-        if (document.readyState === "loading") return;
-        return view.__COLLECT_I18N__ ? "ready" as const : view.__COLLECT_I18N_SETUP__;
+        return {
+          ready: document.readyState !== "loading" && Boolean(view.__COLLECT_I18N__),
+          setup: view.__COLLECT_I18N_SETUP__,
+          error: view.__COLLECT_I18N_SETUP_ERROR__,
+        };
       }), 2_000, "Page became unresponsive during collector readiness check").catch(() => undefined);
-      if (state === "ready") {
-        // Route components are frequently lazy-loaded (component: () =>
-        // import(...)). The collector runtime installs at startup while the
-        // route chunk is still fetching; give the chunk time to mount and any
-        // v-loading/skeleton overlay to clear before the first inspection.
+      if (state?.ready) {
+        // The runtime can install before a lazy route chunk mounts.
         await this.settleNavigation(page);
         return;
       }
-      setup = state;
-      if (setup === "missing-export" || setup === "attach-failed") break;
+      setup = state?.setup ?? setup;
+      if (typeof state?.error === "string" && state.error) diagnostic.error = browserDiagnostic(state.error);
+      if (setup === "missing-export" || setup === "attach-failed" || setup === "factory-failed") break;
+      if (diagnostic.error && setupFailurePattern.test(diagnostic.error)) break;
       await new Promise((done) => setTimeout(done, 125));
     }
-    const reason = setup === "missing-export"
-      ? "找不到配置的 i18n 实例，请检查 i18n.exportName 或将 i18n.module 设为 auto"
-      : setup === "attach-failed"
-        ? "已创建 i18n 实例，但无法安装翻译标记，请检查 Vue I18n 的 postTranslation 接口"
-        : setup === "factory-loaded"
-          ? "已加载 vue-i18n，但未观察到 createI18n 调用，请检查应用入口或显式指定 i18n.module"
-          : "未加载采集模块，请检查 Vite 入口和 i18n.module，自动模式需要应用从 vue-i18n 导入 createI18n";
+    const hints = {
+      "missing-export": "找不到配置的 i18n 实例，请检查 i18n.exportName 或将 i18n.module 设为 auto",
+      "attach-failed": "已创建 i18n 实例，但无法安装翻译标记，请检查 Vue I18n 的 postTranslation 接口",
+      "factory-failed": "createI18n 调用失败，请检查应用的 Vue I18n 初始化配置",
+      "factory-loaded": "已加载 vue-i18n，但未观察到 createI18n 调用，请检查应用入口或显式指定 i18n.module",
+    };
+    const reason = (setup && hints[setup]) || "未加载采集模块，请检查 Vite 入口和 i18n.module，自动模式需要应用从 vue-i18n 导入 createI18n";
+    const current = new URL(page.url());
+    const url = current.origin + current.pathname;
+    const browserError = diagnostic.error;
     throw new CollectorError(
       "collector_not_ready",
-      `${reason} (${page.url()})`,
-      { url: page.url(), setup },
+      `${reason} (${url})${browserError ? ` — ${browserError}` : ""}`,
+      { url, setup, browserError },
     );
   }
 
@@ -1353,6 +1397,13 @@ export class BrowserCollector {
         markerElement.setAttribute("aria-hidden", "true");
         markerElement.style.cssText = marker.style;
         document.documentElement.append(markerElement);
+        // A native modal dialog is above every z-index. Use a non-interactive
+        // top-layer marker for these pages so the red outline is still visible.
+        if (markerElement.showPopover && document.querySelector("dialog:modal, :popover-open")) {
+          markerElement.popover = "manual";
+          markerElement.style.cssText += ";margin:0;padding:0;background:transparent;right:auto;bottom:auto";
+          markerElement.showPopover();
+        }
         // F4: double requestAnimationFrame -- after the marker is painted and
         // any in-flight layout work settles, the gate below observes the same
         // frame the screenshot will capture.
@@ -1486,16 +1537,20 @@ export class BrowserCollector {
       if (currentUrl !== lastUrl) first = true
       const evaluation = page.evaluate(({ targetKey, initialize }) => {
         const collector = (window as RuntimeWindow).__COLLECT_I18N__
-        if (initialize) {
-          collector?.rescan?.(document)
-          collector?.focus?.(targetKey)
-        }
+        if (initialize) collector?.rescan?.(document)
         const intersectsViewport = (rect: { x: number; y: number; width: number; height: number }) =>
           rect.width > 0 && rect.height > 0 && rect.x < innerWidth && rect.y < innerHeight &&
           rect.x + rect.width > 0 && rect.y + rect.height > 0
-        const candidates = collector?.targets?.(targetKey) ?? []
-        for (const candidate of candidates) {
-          if (!candidate.rect || candidate.key !== targetKey || candidate.kind !== "marker" || candidate.visible !== true || !intersectsViewport(candidate.rect)) continue
+        const visible = () => collector?.targets?.(targetKey)?.find(item =>
+          item.key === targetKey && item.kind === "marker" && item.visible === true && item.rect && intersectsViewport(item.rect))
+        let candidate = visible()
+        // Scrolling an already visible trigger can close hover-only UI or
+        // displace the dialog an operator just opened in manual mode.
+        if (!candidate && initialize && collector?.focus) {
+          collector.focus(targetKey)
+          candidate = visible()
+        }
+        if (candidate?.rect) {
           return {
             key: candidate.key ?? targetKey,
             binding: candidate.kind,
@@ -1720,58 +1775,66 @@ export class BrowserCollector {
   }
 
   /**
-   * Deterministic scroll step for a visited route (R3): intermediate steps
-   * push the viewport down by about 80% of its height and the final step
-   * jumps to the bottom, bringing lazily rendered and virtualized rows into
-   * view so the follow-up inspection can batch-capture them. Bounded by
-   * design; the caller decides the step count and re-inspects after each.
-   */
-  /**
-   * R8 interaction sweep, one target per call: the service clicks, waits for
-   * the transient content (toast/dialog/tab panel), batch-captures, then
-   * dismisses overlays before asking for the next target. Tabs (ARIA role)
-   * come before plain buttons so tab panels are walked first; swept targets
-   * are marked so later rounds advance instead of re-clicking.
-   * Generic by construction: ARIA roles and native buttons, no selectors
-   * tied to any component library.
+   * One bounded interaction per pass. Prefer declared dialog openers, then
+   * hover triggers, tabs and ordinary buttons. Never force a click through
+   * an overlay or click a confirmation inside the dialog we just opened.
    */
   async interactionSweepStep(unsafeButtonPattern?: string): Promise<boolean> {
-    const defaultUnsafePattern = "删除|销毁|清空|注销|退出登录|登出|log\\s*out|sign\\s*out";
-    const patternSource = unsafeButtonPattern ?? defaultUnsafePattern;
-    return this.activePage.evaluate((patternText) => {
-      const unsafeRegex = patternText ? new RegExp(patternText, "i") : null;
-      const visible = (el: Element): el is HTMLElement =>
-        el instanceof HTMLElement &&
-        el.offsetParent !== null &&
-        el.getClientRects().length > 0;
-      const isSafeButton = (el: HTMLElement): boolean => {
-        if (el.getAttribute("role") === "tab") return true;
-        if (el.hasAttribute("data-collect-i18n-ignore")) return false;
-        if (unsafeRegex) {
-          const label = (el.getAttribute("aria-label") || el.textContent || "").trim();
-          if (label && unsafeRegex.test(label)) return false;
-        }
-        return true;
-      };
-      const clickable = [
-        ...document.querySelectorAll<HTMLElement>('[role="tab"]'),
-        ...document.querySelectorAll<HTMLElement>('button, [role="button"]'),
-      ].filter((el) =>
-        visible(el) &&
-        !el.hasAttribute("data-ci18n-ix-swept") &&
-        !el.hasAttribute("disabled") &&
-        el.getAttribute("aria-disabled") !== "true" &&
-        isSafeButton(el));
-      const next = clickable[0];
-      if (!next) return false;
-      next.setAttribute("data-ci18n-ix-swept", "1");
-      next.click();
-      return true;
-    }, patternSource);
+    this.assertSameOrigin();
+    const id = randomUUID();
+    const page = this.activePage;
+    const action = await bounded(page.evaluate(({ id, unsafeButtonPattern }) => {
+      const unsafe = /删除|销毁|清空|注销|退出登录|登出|确定|确认|保存|提交|支付|重置|发送|购买|发布|撤销|\b(?:delete|remove|destroy|confirm|ok|submit|save|send|pay|publish|reset|log\s*out|sign\s*out)\b/i;
+      const customUnsafe = unsafeButtonPattern ? new RegExp(unsafeButtonPattern, "i") : undefined;
+      const dialog = '[aria-haspopup="dialog"], [popovertarget], [command="show-modal"], [data-bs-toggle="modal"]';
+      const hover = '[aria-haspopup="menu"], [aria-haspopup="true"], [data-trigger~="hover"], [data-bs-trigger~="hover"], [data-bs-toggle="tooltip"], .el-tooltip__trigger, .ant-dropdown-trigger';
+      const buttons = 'button, [role="button"]';
+      const tabs = '[role="tab"]';
+      const all = [dialog, hover, tabs, buttons, "[aria-describedby]", "[aria-controls]"].join(", ");
+      let chosen: { element: HTMLElement; action: "click" | "hover"; rank: number } | undefined;
+      for (const el of document.querySelectorAll<HTMLElement>(all)) {
+        if (!(el instanceof HTMLElement) || el.hasAttribute("data-ci18n-ix-swept")) continue;
+        if (el.closest('[data-collect-i18n-ignore], [inert], [hidden], [disabled], [aria-disabled="true"], [aria-hidden="true"]')) continue;
+        if (el.matches('[aria-expanded="true"], [type="submit"], [type="reset"], [formaction], a[href]')) continue;
+        if (el instanceof HTMLButtonElement && el.form && el.type !== "button") continue;
+        if (!el.getClientRects().length || getComputedStyle(el).visibility !== "visible") continue;
+        const references = (attribute: string) => (el.getAttribute(attribute) || "").split(/\s+/)
+          .filter(Boolean).map(ref => document.getElementById(ref));
+        const labels = [el.getAttribute("aria-label"), el.title, el.textContent,
+          ...references("aria-labelledby").map(node => node?.textContent)]
+          .map(text => text?.replace(/[\u2060-\u2064]/g, "").trim()).filter(Boolean);
+        if (labels.some(label => label && (unsafe.test(label) || customUnsafe?.test(label)))) continue;
+        const opener = el.matches(buttons) && (el.matches(dialog) ||
+          references("aria-controls").some(node => node?.matches('dialog, [role="dialog"]')));
+        const tooltip = el.matches(hover) || references("aria-describedby").some(node => node?.matches('[role="tooltip"]'));
+        const rank = opener ? 0 : tooltip ? 1 : el.matches(tabs) ? 2 : el.matches(buttons) ? 3 : 4;
+        if (rank === 4 || (rank === 3 && !labels.length) || (chosen && chosen.rank <= rank)) continue;
+        if (rank !== 1 && el.closest('dialog, [role="dialog"], [role="alertdialog"], [role="menu"]')) continue;
+        chosen = { element: el, action: rank === 1 ? "hover" : "click", rank };
+        if (rank === 0) break;
+      }
+      if (!chosen) return;
+      chosen.element.setAttribute("data-ci18n-ix-swept", id);
+      return chosen.action;
+    }, { id, unsafeButtonPattern }), 2_000, "Page became unresponsive during the interaction sweep");
+    if (!action) return false;
+    this.assertSameOrigin();
+    const target = page.locator(`[data-ci18n-ix-swept="${id}"]`);
+    try {
+      if (action === "hover") await target.hover({ timeout: 1_500 });
+      else await target.click({ timeout: 1_500 });
+    } catch (error) {
+      // A target can become covered or disappear. Leave it marked and let
+      // the next bounded round try another candidate rather than force it.
+      if (!(error instanceof Error && error.name === "TimeoutError")) throw error;
+    }
+    this.assertSameOrigin();
+    return true;
   }
 
   /** Close transient overlays (dialogs, popups) opened by the sweep. */
   async dismissOverlays(): Promise<void> {
+    await this.activePage.mouse.move(0, 0).catch(() => undefined);
     await this.activePage.keyboard.press("Escape").catch(() => undefined);
     await this.activePage.evaluate(() => {
       document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -1779,6 +1842,13 @@ export class BrowserCollector {
     }).catch(() => undefined);
   }
 
+  /**
+   * Deterministic scroll step for a visited route (R3): intermediate steps
+   * push the viewport down by about 80% of its height and the final step
+   * jumps to the bottom, bringing lazily rendered and virtualized rows into
+   * view so the follow-up inspection can batch-capture them. Bounded by
+   * design; the caller decides the step count and re-inspects after each.
+   */
   async scrollForCapture(step: number, totalSteps: number): Promise<void> {
     this.assertSameOrigin();
     await bounded(
@@ -1824,7 +1894,6 @@ export class BrowserCollector {
     plan?: ParsedTriggerPlan,
   ): Promise<CollectedEvidence> {
     const page = this.activePage;
-    resolvedTarget = await this.liveTarget(resolvedTarget.key);
     const viewport = page.viewportSize();
     const { rect } = resolvedTarget;
     const inViewport = Boolean(
@@ -1868,111 +1937,70 @@ export class BrowserCollector {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const marker = captureMarkerSpec(rect);
       let gate: FrameLoadingSample;
+      let screenshot: Buffer;
       try {
-        // F4: marker painting and the frame gate happen in one evaluation, so
-        // the screenshot cannot slip past a check that predates the marker.
         await this.liveTarget(resolvedTarget.key, resolvedTarget);
         gate = await this.drawMarkerAndSample(resolvedTarget, marker);
+        if (gate.targetBlocked) {
+          throw new CollectorError(
+            "loading_overlay_persists",
+            `Loading overlay still covers target ${resolvedTarget.key} at paint time; skipping to avoid a spinner screenshot`,
+            { key: resolvedTarget.key },
+          );
+        }
+        await page.waitForTimeout(50);
+        await this.liveTarget(resolvedTarget.key, resolvedTarget);
+        // Always capture the viewport for context, including tiny icons in
+        // dialogs. A loading indicator elsewhere must never trigger a crop.
+        // Keep bytes in memory until validated. A late Playwright completion
+        // after our deadline thus cannot leave a stale screenshot on disk.
+        const timeout = Math.min(this.options.defaultTimeoutMs ?? 15_000, 30_000);
+        screenshot = await bounded(
+          page.screenshot({ fullPage: false, type: "png", timeout }),
+          timeout + 250,
+          `Timed out capturing screenshot for i18n key: ${resolvedTarget.key}`,
+        );
       } catch (error) {
-        await removeMarker(marker.id);
         if (error instanceof CollectorError) throw error;
         throw new CollectorError(
           error instanceof Error && error.message.includes("Live key marker changed before capture") ? "target_changed" : "capture_timeout",
           error instanceof Error ? error.message : String(error),
           { key: resolvedTarget.key },
         );
-      }
-      if (gate.targetBlocked) {
+      } finally {
         await removeMarker(marker.id);
-        throw new CollectorError(
-          "loading_overlay_persists",
-          `Loading overlay still covers target ${resolvedTarget.key} at paint time; skipping to avoid a spinner screenshot`,
-          { key: resolvedTarget.key },
-        );
       }
-      // F2: full-frame gate passes -> full viewport screenshot; the frame is
-      // dirty but the target itself is clean -> crop fallback around the
-      // target so the rest of the page cannot pollute the evidence.
-      const clip = gate.frameBlocked
-        ? cropClipForTarget(rect, viewport, this.loadingCropMarginPx)
-        : undefined;
-      await page.waitForTimeout(50);
 
-      const timestamp = new Date().toISOString().replaceAll(":", "-");
-      const temporaryScreenshotPath = resolve(
+      await this.liveTarget(resolvedTarget.key, resolvedTarget);
+      const after = await this.sampleTargetAndFrame(rect);
+      // Retry once if the target was covered or a new overlay appeared while
+      // the screenshot was in flight. Stable unrelated loaders are allowed.
+      if (after.targetBlocked || after.overlayRects.some(overlay => !sameRectIn(overlay, gate.overlayRects))) continue;
+
+      const screenshotSha256 = createHash("sha256").update(screenshot).digest("hex");
+      const screenshotPath = resolve(
         this.options.artifactDir,
-        `${safeFilePart(resolvedTarget.key)}-${timestamp}-${randomUUID()}.tmp.png`,
+        `${safeFilePart(resolvedTarget.key)}-${screenshotSha256}.png`,
       );
+      const temporaryPath = resolve(this.options.artifactDir, `${randomUUID()}.tmp.png`);
       try {
-        await this.liveTarget(resolvedTarget.key, resolvedTarget);
-        await bounded(
-          page.screenshot(clip
-            ? { path: temporaryScreenshotPath, fullPage: false, clip }
-            : { path: temporaryScreenshotPath, fullPage: false }),
-          30_000,
-          `Timed out capturing screenshot for i18n key: ${resolvedTarget.key}`,
-        );
+        await writeFile(temporaryPath, screenshot, { flag: "wx" });
+        await rename(temporaryPath, screenshotPath);
       } catch (error) {
-        await removeMarker(marker.id);
-        await rm(temporaryScreenshotPath, { force: true }).catch(() => undefined);
-        if (error instanceof CollectorError) throw error;
-        throw new CollectorError(
-          "capture_timeout",
-          error instanceof Error ? error.message : String(error),
-          { key: resolvedTarget.key },
-        );
+        await rm(temporaryPath, { force: true }).catch(() => undefined);
+        // On Windows a concurrent identical capture may already occupy the
+        // content-addressed path. Only accept it if its bytes also match.
+        const existing = await readFile(screenshotPath).catch(() => undefined);
+        if (!existing?.equals(screenshot)) throw error;
       }
-      await removeMarker(marker.id);
-
-      // F4 race closure: re-sample the frame immediately after the capture.
-      // A loading overlay that was absent at gate time and now intersects the
-      // captured region means the evidence may show a spinner: discard it and
-      // retry once; two consecutive races abort with loading_overlay_race.
-      let after: FrameLoadingSample;
-      try {
-        await this.liveTarget(resolvedTarget.key, resolvedTarget);
-        after = await this.sampleTargetAndFrame(rect);
-      } catch (error) {
-        await rm(temporaryScreenshotPath, { force: true }).catch(() => undefined);
-        throw error;
-      }
-      const newOverlayInClip = after.frameBlocked && after.overlayRects.some((overlay) =>
-        !sameRectIn(overlay, gate.overlayRects) && (clip ? rectsIntersect(overlay, clip) : true));
-      const raced =
-        newOverlayInClip ||
-        (after.targetBlocked && !gate.targetBlocked) ||
-        (!clip && after.frameBlocked && !gate.frameBlocked);
-      if (!raced) {
-        const screenshotSha256 = createHash("sha256")
-          .update(await readFile(temporaryScreenshotPath))
-          .digest("hex");
-        const screenshotPath = resolve(
-          this.options.artifactDir,
-          `${safeFilePart(resolvedTarget.key)}-${screenshotSha256}.png`,
-        );
-        try {
-          await rename(temporaryScreenshotPath, screenshotPath);
-        } catch (error) {
-          // On Windows rename does not replace an existing destination. Identical
-          // content already has the canonical path, so discard only the temporary
-          // file after verifying the destination exists.
-          try {
-            await access(screenshotPath);
-            await rm(temporaryScreenshotPath, { force: true });
-          } catch {
-            throw error;
-          }
-        }
-        return {
-          ...resolvedTarget,
-          screenshotPath,
-          screenshotSha256,
-          capturedAt: new Date().toISOString(),
-          source,
-          plan,
-        };
-      }
-      await rm(temporaryScreenshotPath, { force: true }).catch(() => undefined);
+      return {
+        ...resolvedTarget,
+        screenshotPath,
+        screenshotSha256,
+        capturedAt: new Date().toISOString(),
+        source,
+        plan,
+      };
     }
     throw new CollectorError(
       "loading_overlay_race",

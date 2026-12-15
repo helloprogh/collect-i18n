@@ -119,9 +119,6 @@ function valueFor(binding) {
   }
   return [...binding.element.childNodes].map((node) => node.nodeType === 3 ? node.nodeValue ?? "" : "\0").join("");
 }
-function isCurrent(binding) {
-  return binding.element.isConnected && !binding.element.closest("script,style,noscript,template") && decodeKeyMarkers(valueFor(binding)).keys.includes(binding.key);
-}
 function textFor(binding) {
   return decodeKeyMarkers(valueFor(binding)).text.replaceAll("\0", "");
 }
@@ -136,10 +133,17 @@ function snapshot(binding) {
   };
 }
 var KeyRegistry = class {
+  constructor(flushMutations, hasOrigin) {
+    this.flushMutations = flushMutations;
+    this.hasOrigin = hasOrigin;
+  }
+  flushMutations;
+  hasOrigin;
   #bindings = /* @__PURE__ */ new Map();
   #byElement = /* @__PURE__ */ new WeakMap();
   #connectedElements = /* @__PURE__ */ new Set();
   #captured = /* @__PURE__ */ new Set();
+  #isCurrent = (binding) => binding.element.isConnected && !binding.element.closest("script,style,noscript,template") && (this.hasOrigin?.(binding) || decodeKeyMarkers(valueFor(binding)).keys.includes(binding.key));
   register(binding) {
     let entries = this.#bindings.get(binding.key);
     if (!entries) this.#bindings.set(binding.key, entries = /* @__PURE__ */ new Set());
@@ -170,21 +174,26 @@ var KeyRegistry = class {
     }
   }
   get(key) {
-    const bindings = new Set([...this.#bindings.get(key) ?? []].filter(isCurrent));
+    this.flushMutations?.();
+    const bindings = new Set([...this.#bindings.get(key) ?? []].filter(this.#isCurrent));
     return bindings.size ? { key, bindings, captured: this.#captured.has(key) } : void 0;
   }
   getVisibleTargets(key) {
-    return [...this.#bindings.get(key) ?? []].filter((binding) => isCurrent(binding) && isVisible(binding.element)).map(snapshot);
+    this.flushMutations?.();
+    return [...this.#bindings.get(key) ?? []].filter((binding) => this.#isCurrent(binding) && isVisible(binding.element)).map(snapshot);
   }
   getAllVisibleTargets() {
+    this.flushMutations?.();
     return [...this.#bindings.values()].flatMap(
-      (bindings) => [...bindings].filter((binding) => isCurrent(binding) && isVisible(binding.element)).map(snapshot)
+      (bindings) => [...bindings].filter((binding) => this.#isCurrent(binding) && isVisible(binding.element)).map(snapshot)
     );
   }
   getSnapshot() {
-    return [...this.#bindings.values()].flatMap((bindings) => [...bindings].filter(isCurrent).map(snapshot));
+    this.flushMutations?.();
+    return [...this.#bindings.values()].flatMap((bindings) => [...bindings].filter(this.#isCurrent).map(snapshot));
   }
   getPendingKeys() {
+    this.flushMutations?.();
     return [...this.#bindings.keys()].filter((key) => !this.#captured.has(key));
   }
   markCaptured(key) {
@@ -200,6 +209,99 @@ var KeyRegistry = class {
   }
 };
 
+// src/rendered-markers.ts
+var RenderedMarkers = class {
+  #origins = /* @__PURE__ */ new WeakMap();
+  #clean = /* @__PURE__ */ new WeakMap();
+  #writes = /* @__PURE__ */ new WeakSet();
+  // Observe our own cleanup too. Ignore exactly its mutation, not an application
+  // write of the same clean string immediately afterwards.
+  consume(record) {
+    const node = record.type === "characterData" ? record.target : record.type === "attributes" && record.attributeName ? record.target.getAttributeNode(record.attributeName) : null;
+    if (!node) return false;
+    if (this.#writes.delete(node)) return true;
+    this.#origins.delete(node);
+    this.#clean.delete(node);
+    return false;
+  }
+  #remember(key, nodes) {
+    const origin = { key, nodes };
+    for (const node of nodes) {
+      const entries = this.#origins.get(node) ?? [];
+      entries.push(origin);
+      this.#origins.set(node, entries);
+    }
+  }
+  #write(node, clean) {
+    this.#clean.set(node, clean);
+    this.#writes.add(node);
+    node.nodeValue = clean;
+  }
+  // Preserve Text node boundaries (Vue holds references to the individual
+  // nodes). A marker may span several adjacent nodes after splitText().
+  #cleanRun(nodes, raw, keys) {
+    const spans = [];
+    for (const key of keys) {
+      const marker = encodeKeyMarker(key);
+      for (let i = raw.indexOf(marker); i >= 0; i = raw.indexOf(marker, i + marker.length)) {
+        spans.push({ start: i, end: i + marker.length, key });
+      }
+    }
+    const values = nodes.map((node) => node.nodeValue ?? "");
+    for (const { start, end, key } of spans.sort((a, b) => b.start - a.start)) {
+      const parts = [];
+      let offset = 0;
+      nodes.forEach((node, i) => {
+        const next = offset + (node.nodeValue?.length ?? 0);
+        if (offset < end && next > start) {
+          parts.push(node);
+          const value = values[i];
+          values[i] = value.slice(0, Math.max(0, start - offset)) + value.slice(end - offset);
+        }
+        offset = next;
+      });
+      this.#remember(key, parts);
+    }
+    nodes.forEach((node, i) => {
+      if (node.nodeValue !== values[i]) this.#write(node, values[i]);
+      else if (this.#origins.has(node)) this.#clean.set(node, values[i]);
+    });
+  }
+  #current(origin) {
+    return origin.nodes.every((node, index) => this.#origins.get(node)?.includes(origin) && this.#clean.get(node) === node.nodeValue && (index === 0 || node.previousSibling === origin.nodes[index - 1]));
+  }
+  has({ key, source, element, attribute }) {
+    const matches = (node) => !!node && !!this.#origins.get(node)?.some((origin) => origin.key === key && this.#current(origin));
+    if (source === "attribute" && attribute) return matches(element.getAttributeNode(attribute));
+    return source === "text" && [...element.childNodes].some(matches);
+  }
+  read(nodes) {
+    for (const node of nodes) {
+      if (this.#origins.has(node) && this.#clean.get(node) !== node.nodeValue) {
+        this.#origins.delete(node);
+        this.#clean.delete(node);
+      }
+    }
+    const raw = nodes.map((node) => node.nodeValue ?? "").join("");
+    if (raw.includes(MARKER_BOUNDARY)) {
+      const { keys: keys2, text } = decodeKeyMarkers(raw);
+      if (keys2.length && nodes.length === 1) {
+        for (const key of keys2) this.#remember(key, nodes);
+        this.#write(nodes[0], text);
+      } else if (keys2.length) {
+        this.#cleanRun(nodes, raw, keys2);
+      }
+    }
+    const keys = /* @__PURE__ */ new Set();
+    for (const node of nodes) {
+      for (const origin of this.#origins.get(node) ?? []) {
+        if (this.#current(origin)) keys.add(origin.key);
+      }
+    }
+    return keys;
+  }
+};
+
 // src/key-scanner.ts
 var SKIPPED_SELECTOR = "script,style,noscript,template";
 var TEXT_ATTRIBUTES = /* @__PURE__ */ new Set([
@@ -212,29 +314,32 @@ var TEXT_ATTRIBUTES = /* @__PURE__ */ new Set([
   "aria-valuetext",
   "label"
 ]);
-function registerValue(registry, element, value, source, attribute) {
-  for (const key of decodeKeyMarkers(value).keys) registry.register({ key, element, source, attribute });
-}
-function scanElement(registry, element) {
+function scanElement(registry, markers, element) {
   if (element.closest(SKIPPED_SELECTOR)) return;
-  for (const attribute of element.attributes) {
-    if (TEXT_ATTRIBUTES.has(attribute.name)) {
-      registerValue(registry, element, attribute.value, "attribute", attribute.name);
-    }
-  }
   const tag = element.tagName.toUpperCase();
   const input = element;
-  if (tag === "TEXTAREA" || tag === "INPUT" && !["hidden", "password", "checkbox", "radio", "file"].includes(input.type)) {
-    registerValue(registry, element, input.value, "value", "value");
+  const button = tag === "INPUT" && ["button", "submit", "reset"].includes(input.type);
+  for (const attribute of element.attributes) {
+    if (TEXT_ATTRIBUTES.has(attribute.name) || button && attribute.name === "value") {
+      for (const key of markers.read([attribute])) {
+        registry.register({ key, element, source: "attribute", attribute: attribute.name });
+      }
+    }
+  }
+  if (tag === "TEXTAREA" || tag === "INPUT" && !button && !["hidden", "password", "checkbox", "radio", "file"].includes(input.type)) {
+    for (const key of decodeKeyMarkers(input.value).keys) {
+      registry.register({ key, element, source: "value", attribute: "value" });
+    }
   }
   if (tag === "TEXTAREA" || tag === "INPUT") return;
-  let text = "";
+  let text = [];
   const flush = () => {
-    if (text) registerValue(registry, element, text, "text");
-    text = "";
+    if (!text.length) return;
+    for (const key of markers.read(text)) registry.register({ key, element, source: "text" });
+    text = [];
   };
   for (const node of element.childNodes) {
-    if (node.nodeType === 3) text += node.nodeValue ?? "";
+    if (node.nodeType === 3) text.push(node);
     else flush();
   }
   flush();
@@ -244,18 +349,25 @@ function createKeyScanner(options = {}) {
   if (!documentRef) throw new Error("Key scanner requires a browser Document");
   const Observer = documentRef.defaultView?.MutationObserver;
   if (!Observer) throw new Error("Key scanner requires MutationObserver");
-  const registry = new KeyRegistry();
+  const markers = new RenderedMarkers();
+  const observer = new Observer(onMutations);
+  const flushMutations = () => onMutations(observer.takeRecords());
+  const registry = new KeyRegistry(flushMutations, (binding) => markers.has(binding));
   let destroyed = false;
   const pending = /* @__PURE__ */ new Set();
-  const scan = (root = documentRef) => {
+  const scanTree = (root) => {
     if (destroyed) return;
     registry.pruneDisconnected();
     const visit = (element) => {
       registry.removeElement(element);
-      if (element.isConnected) scanElement(registry, element);
+      if (element.isConnected) scanElement(registry, markers, element);
     };
     if (root.nodeType === 1) visit(root);
     for (const element of root.querySelectorAll("*")) visit(element);
+  };
+  const scan = (root = documentRef) => {
+    flushMutations();
+    scanTree(root);
   };
   const find = (key, requireVisible = true) => requireVisible ? registry.getVisibleTargets(key)[0] : registry.getSnapshot().find((target) => target.key === key);
   const waitForTarget = (target, options2 = {}) => {
@@ -289,20 +401,22 @@ function createKeyScanner(options = {}) {
       pending.add(cancel);
     });
   };
-  scan();
-  const observer = new Observer((records) => {
+  function onMutations(records) {
+    if (!records.length || destroyed) return;
     const roots = /* @__PURE__ */ new Set();
     for (const record of records) {
+      if (markers.consume(record)) continue;
       const element = record.target.nodeType === 1 ? record.target : record.target.parentElement;
       if (element) roots.add(element);
     }
     registry.pruneDisconnected();
     for (const root of roots) {
       if ([...roots].some((other) => other !== root && other.contains(root))) continue;
-      scan(root);
+      scanTree(root);
     }
-  });
+  }
   observer.observe(documentRef, { subtree: true, childList: true, characterData: true, attributes: true });
+  scan();
   const onInput = (event) => {
     if (event.target && event.target.nodeType === 1) scan(event.target);
   };
@@ -390,7 +504,10 @@ function installKeyCapture(composer, documentRef = document) {
 var current;
 var releases = /* @__PURE__ */ new Map();
 function attachI18nInstance(instance) {
-  const global = instance.global;
+  const global = instance?.global;
+  if (!global || typeof global !== "object") {
+    throw new Error("[collect-i18n] \u672A\u627E\u5230 Vue I18n \u5168\u5C40 Composer\uFF0C\u8BF7\u786E\u8BA4\u6A21\u5757\u5BFC\u51FA\u7684\u662F createI18n() \u8FD4\u56DE\u7684\u5B9E\u4F8B");
+  }
   if (current && releases.has(global)) return current;
   const composer = "postTranslation" in global ? {
     getPostTranslationHandler: () => global.postTranslation,
@@ -398,6 +515,9 @@ function attachI18nInstance(instance) {
       global.postTranslation = handler;
     }
   } : global;
+  if (typeof composer.getPostTranslationHandler !== "function" || typeof composer.setPostTranslationHandler !== "function") {
+    throw new Error("[collect-i18n] \u5168\u5C40 Composer \u7F3A\u5C11 getPostTranslationHandler / setPostTranslationHandler \u6216 legacy postTranslation \u63A5\u53E3");
+  }
   const release = installI18nKeyCapture(composer);
   try {
     if (!current) {

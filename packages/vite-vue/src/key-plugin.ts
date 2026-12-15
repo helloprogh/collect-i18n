@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Plugin } from 'vite'
+import { registerServerProbe } from './reuse.js'
 
 export interface CollectI18nKeyPluginOptions {
   projectRoot: string
@@ -13,6 +14,16 @@ const FACADE = '\0virtual:collect-i18n/vue-i18n'
 const RUNTIME = 'virtual:collect-i18n/runtime'
 const BOOTSTRAP_ID = 'virtual:collect-i18n/key-bootstrap'
 const RESOLVED_BOOTSTRAP_ID = `\0${BOOTSTRAP_ID}`
+
+// The runner reads these fields even when initialization fails before the
+// scanner exists. Preserve the browser's message without serializing the app.
+const setupDiagnostics = [
+  'function reportSetupFailure(stage, error) {',
+  '  if (typeof window === "undefined") return;',
+  '  window.__COLLECT_I18N_SETUP__ = stage;',
+  '  window.__COLLECT_I18N_SETUP_ERROR__ = String(error?.message ?? error).slice(0, 1000);',
+  '}',
+].join('\n')
 
 /**
  * Injects a capture bootstrap into the dev server without rewriting application
@@ -33,6 +44,7 @@ export function collectI18nKeyPlugin(options: CollectI18nKeyPluginOptions): Plug
     (options.i18nModule === 'src/i18n/index.ts' && exportName === 'i18n' && !existsSync(i18nModule))
   const runtime = JSON.stringify(runtimeFile ? RUNTIME : options.runtimeImport)
   return {
+    configureServer(server) { registerServerProbe(server, projectRoot) },
     configResolved(config) {
       // Extend Vite's resolved defaults instead of replacing its automatic
       // workspace allow list. Keep Vite type-only: packaged CLI commands load
@@ -67,12 +79,15 @@ export function collectI18nKeyPlugin(options: CollectI18nKeyPluginOptions): Plug
           'import { createI18n as original } from "vue-i18n";',
           'export * from "vue-i18n";',
           `import { attachI18nInstance } from ${runtime};`,
+          setupDiagnostics,
           'if (typeof window !== "undefined") window.__COLLECT_I18N_SETUP__ = "factory-loaded";',
           'export function createI18n(...args) {',
-          '  const instance = original(...args);',
+          '  let instance;',
+          '  try { instance = original(...args); }',
+          '  catch (error) { reportSetupFailure("factory-failed", error); throw error; }',
           '  if (typeof window !== "undefined") {',
           '    try { attachI18nInstance(instance); }',
-          '    catch (error) { window.__COLLECT_I18N_SETUP__ = "attach-failed"; console.error("[collect-i18n]", error); }',
+          '    catch (error) { reportSetupFailure("attach-failed", error); console.error("[collect-i18n]", error); }',
           '  }',
           '  return instance;',
           '}',
@@ -80,15 +95,22 @@ export function collectI18nKeyPlugin(options: CollectI18nKeyPluginOptions): Plug
         ].join('\n')
       }
       if (automatic || id !== RESOLVED_BOOTSTRAP_ID) return undefined
+      const expected = `Expected export ${JSON.stringify(exportName)} with a global Composer from ${options.i18nModule}.`
       return [
         `import * as __collectI18nModule from ${JSON.stringify(i18nSpecifier)};`,
         `import { attachI18nInstance } from ${runtime};`,
-        `const __collectI18n = __collectI18nModule[${JSON.stringify(exportName)}]${exportName === 'i18n' ? ' ?? __collectI18nModule.default' : ''};`,
+        setupDiagnostics,
+        `let __collectI18n = __collectI18nModule[${JSON.stringify(exportName)}];`,
+        ...(exportName === 'i18n' ? ['if (!__collectI18n?.global) __collectI18n = __collectI18nModule.default;'] : []),
         'if (!__collectI18n?.global) {',
-        '  window.__COLLECT_I18N_SETUP__ = "missing-export";',
-        `  throw new Error(${JSON.stringify(`[collect-i18n] Expected export ${JSON.stringify(exportName)} with a global Composer from ${options.i18nModule}`)});`,
+        '  const names = Object.keys(__collectI18nModule).slice(0, 12).join(", ") || "(无)";',
+        `  const error = new Error(${JSON.stringify(`[collect-i18n] ${expected} 实际导出：`)} + names);`,
+        '  reportSetupFailure("missing-export", error);',
+        '  throw error;',
         '}',
-        'const capture = attachI18nInstance(__collectI18n);',
+        'let capture;',
+        'try { capture = attachI18nInstance(__collectI18n); }',
+        'catch (error) { reportSetupFailure("attach-failed", error); throw error; }',
         'if (import.meta.hot) import.meta.hot.dispose(() => capture.destroy());',
       ].join('\n')
     },

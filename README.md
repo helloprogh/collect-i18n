@@ -39,6 +39,16 @@ collect-i18n run --key form.save form.cancel --output /tmp/form.xlsx
 
 只采集并导出指定的完整 Key Path。已有会话可用 [export --key](docs/cli-reference.md#run) 直接导出子集。
 
+## 弹窗与悬停提示采集
+
+```bash
+collect-i18n run --key form.title form.save --route /users --hover '#menu' --click '#create'
+collect-i18n manual capture --session "$SESSION_ID" --key form.save
+collect-i18n export --session "$SESSION_ID" --output /tmp/form.xlsx
+```
+
+将示例选择器替换成项目中的实际控件。首条命令按顺序悬停和点击，采集目标及同一弹窗内其他可见的会话词条。已有会话可以用第二条命令补拍，再用第三条导出。截图保留整个视口并高亮目标。详见 [CLI 参考](docs/cli-reference.md)。
+
 ## 文档
 
 - [v0.9 架构设计](docs/architecture-v0.9.md)

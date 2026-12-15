@@ -20,10 +20,9 @@ describe("buildServeCommand", () => {
       "D:/repo/packages/cli/src/bin.ts",
       "D:/target-project",
       "session_2",
-      "D:/repo/node_modules/tsx/dist/cli.mjs",
+      "file:///D:/repo/node_modules/tsx/dist/loader.mjs",
     );
-    expect(argv[0]).toBe("D:/repo/node_modules/tsx/dist/cli.mjs");
-    expect(argv[1]).toBe("D:/repo/packages/cli/src/bin.ts");
-    expect(argv.slice(2)).toEqual(["--project", "D:/target-project", "serve", "--session", "session_2"]);
+    expect(argv.slice(0, 3)).toEqual(["--import", "file:///D:/repo/node_modules/tsx/dist/loader.mjs", "D:/repo/packages/cli/src/bin.ts"]);
+    expect(argv.slice(3)).toEqual(["--project", "D:/target-project", "serve", "--session", "session_2"]);
   });
 });

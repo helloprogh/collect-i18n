@@ -251,9 +251,12 @@ describe("collector scheduling", () => {
       startManual: () => undefined,
       markTask: () => undefined,
       addEvidence: (taskId: string) => { evidenceTaskIds.push(taskId); return `evidence_${taskId}`; },
+      listAllTasks: () => [],
       nextTask: () => undefined,
     };
     const fakeCollector = {
+      isBlank: () => true,
+      inspectRuntime: async () => ({ snapshots: [] }),
       setMockRules: () => undefined,
       open: async () => undefined,
       waitForKey: async () => {

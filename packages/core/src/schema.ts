@@ -28,14 +28,14 @@ export const ProjectConfigSchema = z
     app: z
       .object({
         baseUrl: z.string().url().default('http://127.0.0.1:5173'),
-        devCommand: z.string().min(1).default('pnpm dev'),
+        // Retained for legacy configs. Vite is launched via its API.
+        devCommand: z.string().min(1).optional(),
         workingDirectory: z.string().min(1).optional(),
         healthPath: z.string().default('/'),
         viteMode: z.string().min(1).optional(),
       })
       .default({
         baseUrl: 'http://127.0.0.1:5173',
-        devCommand: 'pnpm dev',
         healthPath: '/',
       }),
     browser: z

@@ -399,6 +399,13 @@ export class StateStore {
     if (!sessionColumns.some((column) => column.name === "deadline_at")) {
       this.db.exec("ALTER TABLE sessions ADD COLUMN deadline_at TEXT");
     }
+    if (!sessionColumns.some((column) => column.name === "scope_kind")) {
+      this.db.exec("ALTER TABLE sessions ADD COLUMN scope_kind TEXT NOT NULL DEFAULT 'snapshot'");
+    }
+    const keyColumns = this.db.prepare("PRAGMA table_info(locale_keys)").all() as Array<{ name: string }>;
+    if (!keyColumns.some((column) => column.name === "route_hints_json")) {
+      this.db.exec("ALTER TABLE locale_keys ADD COLUMN route_hints_json TEXT");
+    }
     const projectColumns = this.db.prepare("PRAGMA table_info(projects)").all() as Array<{ name: string }>;
     if (!projectColumns.some((column) => column.name === "router_mode")) {
       this.db.exec("ALTER TABLE projects ADD COLUMN router_mode TEXT");
@@ -413,6 +420,9 @@ export class StateStore {
     const taskColumns = this.db.prepare("PRAGMA table_info(tasks)").all() as Array<{ name: string }>;
     if (!taskColumns.some((column) => column.name === "skip_reason")) {
       this.db.exec("ALTER TABLE tasks ADD COLUMN skip_reason TEXT");
+    }
+    if (!taskColumns.some((column) => column.name === "route_hints_json")) {
+      this.db.exec("ALTER TABLE tasks ADD COLUMN route_hints_json TEXT");
     }
     const routeColumns = this.db.prepare("PRAGMA table_info(agent_route_stats)").all() as Array<{ name: string }>;
     if (!routeColumns.some((column) => column.name === "plans")) {
@@ -459,9 +469,10 @@ export class StateStore {
       // task-to-key joins observe a half-new snapshot, so the active-session
       // guard and the replacement live in this same write transaction.
       this.db.prepare("DELETE FROM locale_keys WHERE project_id=?").run(projectId);
-      const insertKey = this.db.prepare("INSERT INTO locale_keys(project_id,key_path,chinese,english,relative_file,json_path) VALUES(?,?,?,?,?,?)");
+      const insertKey = this.db.prepare("INSERT INTO locale_keys(project_id,key_path,chinese,english,relative_file,json_path,route_hints_json) VALUES(?,?,?,?,?,?,?)");
       for (const key of analysis.catalog.keys) {
-        insertKey.run(projectId, key.keyPath, key.sourceText, key.targetText ?? null, key.relativeFile, JSON.stringify(key.jsonPath));
+        insertKey.run(projectId, key.keyPath, key.sourceText, key.targetText ?? null, key.relativeFile, JSON.stringify(key.jsonPath),
+          JSON.stringify(analysis.keyRouteHints?.[key.keyPath] ?? []));
       }
     });
     return projectId;
@@ -484,8 +495,8 @@ export class StateStore {
     this.transaction(() => {
       const active = this.db.prepare("SELECT id FROM sessions WHERE project_id=? AND status='running' LIMIT 1").get(projectId) as { id: string } | undefined;
       if (active) throw new Error(`项目已存在活动采集会话：${active.id}`);
-      this.db.prepare("INSERT INTO sessions(id,project_id,status,service_url,base_url,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
-        .run(id, projectId, "running", serviceUrl ?? null, baseUrl, now, now);
+      this.db.prepare("INSERT INTO sessions(id,project_id,status,service_url,base_url,created_at,updated_at,scope_kind) VALUES(?,?,?,?,?,?,?,?)")
+        .run(id, projectId, "running", serviceUrl ?? null, baseUrl, now, now, requested ? "selected" : "all");
 
       this.db.prepare(`
         INSERT INTO session_locale_keys(session_id,key_path,chinese,english,relative_file,json_path)
@@ -493,11 +504,15 @@ export class StateStore {
         FROM locale_keys
         WHERE project_id=? AND (? IS NULL OR key_path IN (SELECT value FROM json_each(?)))
       `).run(id, projectId, requested ? 1 : null, JSON.stringify(requested ?? []));
-      const keys = this.db.prepare("SELECT key_path FROM session_locale_keys WHERE session_id=? ORDER BY key_path").all(id) as Array<{ key_path: string }>;
+      const keys = this.db.prepare(`
+        SELECT sk.key_path,k.route_hints_json FROM session_locale_keys sk
+        JOIN locale_keys k ON k.project_id=? AND k.key_path=sk.key_path
+        WHERE sk.session_id=? ORDER BY sk.key_path
+      `).all(projectId, id) as Array<{ key_path: string; route_hints_json: string | null }>;
       validateSelection(requested, keys);
-      const insertTask = this.db.prepare("INSERT INTO tasks(id,session_id,key_path,status,stage,last_error,skip_reason,updated_at) VALUES(?,?,?,?,?,?,?,?)");
+      const insertTask = this.db.prepare("INSERT INTO tasks(id,session_id,key_path,status,stage,route_hints_json,updated_at) VALUES(?,?,?,?,?,?,?)");
       for (const key of keys) {
-        insertTask.run(stableId("task", `${id}:${key.key_path}`), id, key.key_path, "pending", "deterministic", null, null, now);
+        insertTask.run(stableId("task", `${id}:${key.key_path}`), id, key.key_path, "pending", "deterministic", key.route_hints_json, now);
       }
       this.addEvent(id, "session.created", { projectId, keyCount: keys.length, origin: "system" });
     });
@@ -509,8 +524,9 @@ export class StateStore {
       .run(sessionId, type, JSON.stringify(data), new Date().toISOString());
   }
 
-  updateService(sessionId: string, serviceUrl: string): void {
-    this.db.prepare("UPDATE sessions SET service_url=?,updated_at=? WHERE id=?").run(serviceUrl, new Date().toISOString(), sessionId);
+  updateService(sessionId: string, serviceUrl: string, appUrl?: string): void {
+    this.db.prepare("UPDATE sessions SET service_url=?,base_url=COALESCE(?,base_url),updated_at=? WHERE id=?")
+      .run(serviceUrl, appUrl ?? null, new Date().toISOString(), sessionId);
   }
 
   setDeadline(sessionId: string, deadlineAt: string): void {
@@ -603,7 +619,7 @@ export class StateStore {
 
   /**
    * Copy verified TriggerPlans from the same project's previous sessions
-   * into this session's tasks, so repeat runs execute known recipes without
+   * into this session's tasks, so an Agent can select a known recipe without
    * re-deriving them. Plans match by key_path; only tasks without a plan
    * inherit, and the newest plan wins.
    */
@@ -613,7 +629,8 @@ export class StateStore {
         SELECT t2.plan_json FROM tasks t2
         JOIN sessions s2 ON s2.id = t2.session_id
         WHERE s2.project_id = ? AND s2.id != ? AND t2.key_path = tasks.key_path
-          AND t2.plan_json IS NOT NULL
+          AND t2.plan_json IS NOT NULL AND t2.status='captured' AND t2.stage='agent'
+          AND EXISTS (SELECT 1 FROM evidence e WHERE e.task_id=t2.id AND e.source='agent')
         ORDER BY s2.created_at DESC LIMIT 1
       )
       WHERE session_id = ? AND plan_json IS NULL
@@ -647,6 +664,18 @@ export class StateStore {
       : Number(((automaticProcessed / counts.total) * 100).toFixed(2));
     return {
       ...session,
+      scope: {
+        mode: session.scope_kind,
+        keyCount: counts.total,
+        keys: session.scope_kind === "selected"
+          ? (this.db.prepare("SELECT key_path FROM session_locale_keys WHERE session_id=? ORDER BY key_path").all(sessionId) as { key_path: string }[]).map(row => row.key_path)
+          : undefined,
+      },
+      lastFailure: this.db.prepare(`
+        SELECT key_path AS keyPath,stage,last_error AS message FROM tasks
+        WHERE session_id=? AND last_error IS NOT NULL AND status IN ('failed','needs_agent','needs_manual')
+        ORDER BY updated_at DESC LIMIT 1
+      `).get(sessionId),
       counts,
       evidenceCount,
       capturedKeyCount,
@@ -802,6 +831,11 @@ export class StateStore {
       )[0]?.task;
   }
 
+  // Saturation limits automatic retries, never a person/agent asking for a new interaction.
+  nextInteractiveAgentTask(sessionId: string): StoredTask | undefined {
+    return this.nextAgentTask(sessionId) ?? this.nextTask(sessionId, ["needs_agent"]);
+  }
+
   agentRouteBatch(sessionId: string, anchor: StoredTask, limit = 12): AgentRouteBatch {
     const route = preferredAgentRoute(anchor);
     // Cursor-paginated so the route census covers queues beyond the
@@ -843,7 +877,8 @@ export class StateStore {
   private hydrateTask(
     row: Record<string, unknown>,
   ): StoredTask {
-    const routeHints: unknown[] = [];
+    const hints = parseJson<unknown>(row.route_hints_json, []);
+    const routeHints = Array.isArray(hints) ? hints : [];
     const actionHints: unknown[] = [];
     return {
       id: row.id as string,
@@ -1013,12 +1048,15 @@ export class StateStore {
   }
 
   startManual(taskId: string): void {
-    this.db.prepare("UPDATE tasks SET status='needs_manual',stage='manual',last_error=NULL,updated_at=? WHERE id=?").run(new Date().toISOString(), taskId);
+    const result = this.db.prepare("UPDATE tasks SET status='needs_manual',stage='manual',last_error=NULL,updated_at=? WHERE id=? AND status IN ('pending','needs_manual','needs_agent','failed')")
+      .run(new Date().toISOString(), taskId);
+    if (!result.changes) throw new Error("任务已完成、正在执行或不存在，不能切换到手动采集");
     const task = this.task(taskId);
     if (task) this.addEvent(task.sessionId, "manual.listening", { taskId, keyPath: task.keyPath, stage: "manual", origin: "manual" });
   }
 
   localeCatalog(sessionId: string, englishRoot: string, requested?: string[]): Array<{ keyPath: string; chinese: string; english?: string; relativeFile: string; targetFile: string; jsonPath: string[]; screenshotPath?: string; screenshotSha256?: string; deprecated?: boolean; nonVisual?: boolean; deadKey?: boolean; manualReason?: string }> {
+    if (!this.session(sessionId)) throw new Error(`会话不存在：${sessionId}`);
     const rows = this.db.prepare(`
       SELECT k.*, t.status AS task_status, t.skip_reason, (
         SELECT e.screenshot_path FROM evidence e WHERE e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path ORDER BY e.captured_at DESC,e.rowid DESC LIMIT 1

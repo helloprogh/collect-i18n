@@ -54,6 +54,12 @@ it('captures real Vue $t renders, attributes and live form values across updates
   expect(i18n.global.t('cancel')).toBe('CANCEL')
 })
 
+it('reports incompatible Vue I18n exports before creating the scanner', () => {
+  expect(() => attachI18nInstance({ global: null as never })).toThrow('createI18n()')
+  expect(() => attachI18nInstance({ global: {} as never })).toThrow('getPostTranslationHandler')
+  expect(window).not.toHaveProperty('__COLLECT_I18N__')
+})
+
 it('attaches once per instance and shares one scanner with legacy Vue I18n', () => {
   const modern = createI18n({ legacy: false, locale: 'zh', messages: { zh: { save: '保存' } } })
   const legacy = createI18n({ legacy: true, locale: 'zh', messages: { zh: { submit: '保存' } } })

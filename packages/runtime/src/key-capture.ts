@@ -83,7 +83,10 @@ const releases = new Map<object, () => void>()
  * Multiple Vue roots share a scanner, but each global handler is installed once.
  */
 export function attachI18nInstance<T>(instance: { global: PostTranslationComposer<T> | LegacyGlobal<T> }): PageCapture {
-  const global = instance.global
+  const global = instance?.global
+  if (!global || typeof global !== 'object') {
+    throw new Error('[collect-i18n] 未找到 Vue I18n 全局 Composer，请确认模块导出的是 createI18n() 返回的实例')
+  }
   if (current && releases.has(global)) return current
   // Legacy Vue I18n exposes the public postTranslation property instead of
   // Composer methods. Never reach into its private __composer.
@@ -91,6 +94,9 @@ export function attachI18nInstance<T>(instance: { global: PostTranslationCompose
     getPostTranslationHandler: () => global.postTranslation,
     setPostTranslationHandler: handler => { global.postTranslation = handler },
   } : global
+  if (typeof composer.getPostTranslationHandler !== 'function' || typeof composer.setPostTranslationHandler !== 'function') {
+    throw new Error('[collect-i18n] 全局 Composer 缺少 getPostTranslationHandler / setPostTranslationHandler 或 legacy postTranslation 接口')
+  }
   const release = installI18nKeyCapture(composer)
   try {
     if (!current) {

@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ViteDevServer } from "vite";
 import { discoverLocaleFiles } from "@collect-i18n/analyzer";
-import { collectI18nKeyPlugin } from "@collect-i18n/vite-vue";
+import { collectI18nKeyPlugin, verifyExistingViteServer } from "@collect-i18n/vite-vue";
 import { BrowserCollector, collectorErrorCode, isBrowserGoneError, parseTriggerPlan, type MockRule } from "@collect-i18n/runner";
 import { exportTranslationWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
 import type { ProjectConfig } from "@collect-i18n/core";
@@ -252,6 +252,10 @@ export class LocalService {
   private readonly capabilityCookie: string;
   private vite?: ViteDevServer;
   private viteBase = "/";
+  private boundAppUrl?: string;
+  private get appUrl(): string {
+    return this.boundAppUrl ?? this.options.config.app.baseUrl;
+  }
   private get stateRoot(): string {
     return resolveStateRoot(this.options.config.projectRoot);
   }
@@ -270,7 +274,7 @@ export class LocalService {
   private stopPromise?: Promise<void>;
   // Startup mutex: claimed before Vite boots so a concurrent start fails fast
   // with an actionable message instead of interrupting this service's
-  // sessions or colliding on the app's strict port.
+  // sessions or racing on the same project application.
   private serviceLock?: AcquiredServiceLock;
 
   constructor(private readonly options: ServiceOptions) {
@@ -285,22 +289,37 @@ export class LocalService {
     try {
       return await this.startLocked();
     } catch (error) {
+      this.http?.close();
+      await this.vite?.close().catch(() => undefined);
+      this.store?.close();
+      this.store = undefined;
       this.serviceLock.release();
       this.serviceLock = undefined;
       throw error;
     }
   }
 
-  private async startLocked(): Promise<{ serviceUrl: string; studioUrl: string; appUrl: string; capability: string }> {
+  private async startApplication(): Promise<void> {
     const { config } = this.options;
+    const appUrl = new URL(config.app.baseUrl);
+    if (appUrl.hostname === "localhost") appUrl.hostname = "127.0.0.1";
+    if (!["http:", "https:"].includes(appUrl.protocol) || !["127.0.0.1", "[::1]"].includes(appUrl.hostname)
+      || appUrl.username || appUrl.password) {
+      throw new Error("app.baseUrl 必须是本机 HTTP(S) 回环地址，且不能包含凭据");
+    }
+    if (process.env.COLLECT_I18N_REUSE_SERVER === "1") {
+      this.viteBase = await verifyExistingViteServer(config.projectRoot, appUrl.origin);
+      this.boundAppUrl = appUrl.origin;
+      return;
+    }
+
     process.env.COLLECT_I18N = "1";
     process.env.VITE_COLLECT_I18N = "1";
-    const appUrl = new URL(config.app.baseUrl);
     const runtimeImport = `/@fs/${resolveRuntimeAssetPath().replaceAll("\\", "/")}`;
     const vite = (await import(pathToFileURL(resolveProjectVite(config.projectRoot)).href)) as typeof import("vite");
     this.vite = await createCollectorViteServer(vite, this.stateRoot, {
       root: config.projectRoot,
-      logLevel: "info",
+      logLevel: "warn",
       // Apps whose vite.config branches on --mode (mock servers, base paths)
       // need the same mode their dev script uses; read app.viteMode first,
       // falling back to COLLECT_I18N_VITE_MODE instead of Vite's default.
@@ -312,9 +331,12 @@ export class LocalService {
         runtimeImport,
       })],
       server: {
-        host: appUrl.hostname,
+        host: appUrl.hostname === "[::1]" ? "::1" : appUrl.hostname,
         port: Number(appUrl.port || 5173),
-        strictPort: true,
+        // Never attach cookies to an arbitrary listener on the preferred port.
+        // Vite retries EADDRINUSE by binding a new socket of its own.
+        strictPort: false,
+        open: false,
         // The in-project .collect-i18n folder only ever holds the config file
         // and one-shot export/import deliverables; ignoring it keeps the
         // project's own HMR from reacting to collection deliverables.
@@ -326,6 +348,21 @@ export class LocalService {
     // route behind a `#`. Capture both before the first navigation.
     this.viteBase = this.vite.config.base ?? "/";
     await this.vite.listen();
+    const address = this.vite.httpServer?.address();
+    if (!address || typeof address === "string" || !["127.0.0.1", "::1"].includes(address.address)) {
+      throw new Error("无法确定采集服务实际绑定的本机回环地址");
+    }
+    const scheme = this.vite.config.server.https ? "https" : "http";
+    const host = address.address === "::1" ? "[::1]" : address.address;
+    this.boundAppUrl = new URL(`${scheme}://${host}:${address.port}`).origin;
+    if (Number(appUrl.port || 5173) !== address.port) {
+      console.warn(`[collect-i18n] 首选端口不可用，独立采集服务已改用 ${this.appUrl}`);
+    }
+  }
+
+  private async startLocked(): Promise<{ serviceUrl: string; studioUrl: string; appUrl: string; capability: string }> {
+    const { config } = this.options;
+    await this.startApplication();
     this.store = await StateStore.open(config.projectRoot);
     const session = this.store.session(this.options.sessionId);
     if (!session || session.status !== "running") throw new Error(`采集会话不可启动：${this.options.sessionId}`);
@@ -342,7 +379,7 @@ export class LocalService {
     const address = this.http.address();
     if (!address || typeof address === "string") throw new Error("Unable to determine service port");
     this.serviceUrl = `http://127.0.0.1:${address.port}`;
-    this.store.updateService(this.options.sessionId, this.serviceUrl);
+    this.store.updateService(this.options.sessionId, this.serviceUrl, this.appUrl);
     void this.runDeterministicQueue(this.options.sessionId).catch((error) => {
       // The background queue is best-effort. A navigation/compiler failure must
       // never take down the Studio/API that the Agent and human fallback use.
@@ -350,7 +387,7 @@ export class LocalService {
     });
     const studioUrl = new URL("/auth", this.serviceUrl);
     studioUrl.searchParams.set("capability", this.capability);
-    return { serviceUrl: this.serviceUrl, studioUrl: studioUrl.toString(), appUrl: config.app.baseUrl, capability: this.capability };
+    return { serviceUrl: this.serviceUrl, studioUrl: studioUrl.toString(), appUrl: this.appUrl, capability: this.capability };
   }
 
   async stop(): Promise<void> {
@@ -403,7 +440,7 @@ export class LocalService {
       ? this.store!.projectRouterMode(String(session.project_id ?? ""))
       : undefined;
     const collector = new BrowserCollector({
-      baseUrl: config.app.baseUrl,
+      baseUrl: this.appUrl,
       viteBase: this.viteBase,
       hashRouter: routerMode === "hash",
       // Evidence screenshots are high-frequency writes: keep them in the
@@ -514,7 +551,7 @@ export class LocalService {
   }
 
   private async runDeterministicQueue(sessionId: string): Promise<void> {
-    if (this.deterministicRunning || this.stopping) return;
+    if (this.deterministicRunning || this.stopping || this.manualActive) return;
     this.deterministicRunning = true;
     const store = this.store!;
     try {
@@ -559,7 +596,13 @@ export class LocalService {
         ? store.projectDiscoveredRoutes(projectId)
         : [];
       const loginRoutePath = login?.path ?? "/login";
-      const extraRoutes = discoveredRoutes.filter((candidate) => candidate !== "/" && (!login || candidate !== loginRoutePath));
+      // A scoped run with exact route hints need not visit unrelated pages.
+      // For unknown keys, probe the remaining discovered routes once.
+      const waiting = discoveredRoutes.length ? store.listAllTasks(sessionId, ["pending"]) : [];
+      const scheduled = new Set(waiting.map(task => this.reliableRoute(task)));
+      const extraRoutes = waiting.some(task => !task.routeHints.length)
+        ? discoveredRoutes.filter(candidate => !scheduled.has(candidate) && (!login || candidate !== loginRoutePath))
+        : [];
       if (extraRoutes.length > 0 && store.listTaskSummaries(sessionId, ["pending"]).length > 0) {
         for (const extraRoute of extraRoutes) {
           if (this.manualActive || this.stopping) break;
@@ -581,8 +624,7 @@ export class LocalService {
       let sweepCaptured = 0;
       for (;;) {
         if (this.manualActive) break;
-        // Route grouping uses available route hints; Keys without route hints are
-        // pass must be complete: use the cursor-paginated listing instead of
+        // Group the full queue by route, using the cursor-paginated listing instead of
         // the interactive LIMIT caps, which silently dropped the tail beyond
         // 500 pending keys on large projects.
         const pending = store.listAllTasks(sessionId, ["pending"]);
@@ -631,7 +673,7 @@ export class LocalService {
             if (newlyCaptured === 0) zeroYieldRoutes.add(route);
           }));
         } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
+          const message = describeFailure(error);
           for (const task of group.filter((candidate) => candidate.status === "pending" || candidate.status === "running")) {
             // The CLI auto-drive can write concurrently; the guard keeps this
             // demotion from clobbering a task another writer already moved.
@@ -976,13 +1018,14 @@ export class LocalService {
     const store = this.store!;
     const task = store.task(taskId);
     if (!task) throw new Error(`任务不存在：${taskId}`);
+    if (task.sessionId !== this.options.sessionId) throw new Error("任务不属于当前服务");
     const plan = parseTriggerPlan(planValue);
     if (plan.targetKey !== task.keyPath) throw new Error(`计划目标 ${plan.targetKey} 与任务 ${task.keyPath} 不一致`);
     this.cancelManual();
     store.submitPlan(taskId, plan);
     const additionalEvidence: Array<{ taskId: string; keyPath: string; evidenceId: string }> = [];
     try {
-      const evidence = await this.exclusive(() => this.withBrowser(task.sessionId, async (collector) => {
+      const { evidence, evidenceId } = await this.exclusive(() => this.withBrowser(task.sessionId, async (collector) => {
         const captureCheckpoint = async () => {
           additionalEvidence.push(...await this.captureVisibleBatch(
             task.sessionId,
@@ -992,15 +1035,14 @@ export class LocalService {
             collector,
           ));
         };
-        const primary = await collector.executePlan(plan, "agent", captureCheckpoint);
-        await captureCheckpoint();
-        return primary;
-      }));
-      const evidenceId = store.addEvidence(taskId, evidence);
+        const evidence = await collector.executePlan(plan, "agent", captureCheckpoint);
+        const evidenceId = store.addEvidence(taskId, evidence);
+        await captureCheckpoint().catch(error => console.error("[collect-i18n] final batch failed", describeFailure(error)));
+        return { evidence, evidenceId };
+      }, 0));
       this.recordRouteCapture(task.sessionId, task.keyPath, 1 + additionalEvidence.length);
       return { taskId, evidenceId, evidence, additionalEvidence };
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
       const next = task.attempts >= 1 ? "needs_manual" : "needs_agent";
       const failure = describeFailure(error);
       store.markTask(taskId, next, failure, ["running"]);
@@ -1008,9 +1050,9 @@ export class LocalService {
       // checkpoint captures so a consistently low-yield route is skipped
       // instead of grinding every anchor on it to needs_manual.
       this.recordRouteCapture(task.sessionId, task.keyPath, additionalEvidence.length);
-      throw new Error(message);
+      throw new Error(failure);
     } finally {
-      void this.runDeterministicQueue(task.sessionId);
+      this.kickDeterministicQueue(task.sessionId);
     }
   }
 
@@ -1051,7 +1093,7 @@ export class LocalService {
         .listTaskSummaries(sessionId, ["pending", "needs_agent", "needs_manual"])
         .map((task) => [task.keyPath, task]),
     );
-    const batchKeys = [...eligibleKeys].slice(0, 250).filter((key) => pendingByKey.has(key));
+    const batchKeys = [...eligibleKeys].filter((key) => pendingByKey.has(key)).slice(0, 250);
     if (batchKeys.length === 0) return [];
 
     const captured: Array<{ taskId: string; keyPath: string; evidenceId: string }> = [];
@@ -1072,26 +1114,77 @@ export class LocalService {
     return captured;
   }
 
+  /** Capture the current live page without opening Studio or reloading a dialog. */
+  private async captureManual(sessionId: string, keyPath: string, planValue?: unknown): Promise<Record<string, unknown>> {
+    if (sessionId !== this.options.sessionId) throw new Error("会话不属于当前服务");
+    const store = this.store!;
+    const task = store.taskByKey(sessionId, keyPath);
+    if (!task) throw new Error(`会话中不存在词条：${keyPath}`);
+    const plan = planValue === undefined ? undefined : parseTriggerPlan(planValue);
+    if (plan && plan.targetKey !== keyPath) throw new Error("计划目标与手动采集词条不一致");
+    if (task.status === "captured") return { taskId: task.id, keyPath, captured: true, reused: true };
+    store.startManual(task.id);
+    const generation = ++this.manualGeneration;
+    this.manualActive = true;
+    try {
+      return await this.exclusive(() => this.withBrowser(sessionId, async (collector) => {
+        if (generation !== this.manualGeneration) throw new Error("手动采集已切换到其他任务");
+        if (!plan?.route && plan?.steps[0]?.type !== "goto" && collector.isBlank()) {
+          await collector.open(preferredAgentRoute(task) ?? "/");
+        }
+        const evidence = plan
+          ? await collector.executePlan(plan, "manual")
+          : await collector.listenAndCapture(keyPath, 5_000);
+        if (generation !== this.manualGeneration) throw new Error("手动采集已切换到其他任务");
+        const evidenceId = store.addEvidence(task.id, evidence);
+        const additionalEvidence = await this.manualBatch(sessionId, keyPath, generation, collector);
+        return { taskId: task.id, keyPath, captured: true, evidenceId, evidence, additionalEvidence };
+      }, 0));
+    } catch (error) {
+      const reason = describeFailure(error);
+      if (generation === this.manualGeneration) store.markTask(task.id, "needs_manual", reason, ["needs_manual"]);
+      throw new Error(reason);
+    } finally {
+      if (generation === this.manualGeneration) {
+        this.manualActive = false;
+        this.kickDeterministicQueue(sessionId);
+      }
+    }
+  }
+
+  private async manualBatch(sessionId: string, key: string, generation: number, collector: BrowserCollector) {
+    // The primary evidence is committed. A transient sibling or dialog closing
+    // during the optional batch must never demote it to needs_manual again.
+    try {
+      return await this.captureVisibleBatch(sessionId, key, "manual", () => generation === this.manualGeneration, collector);
+    } catch (error) {
+      console.error("[collect-i18n] manual batch failed", describeFailure(error));
+      return [];
+    }
+  }
+
   private async startManual(sessionId: string, keyPath: string, route?: string, mocks: MockRule[] = []): Promise<Record<string, unknown>> {
     const store = this.store!;
     const task = store.taskByKey(sessionId, keyPath);
     if (!task) throw new Error(`会话中不存在词条：${keyPath}`);
+    if (sessionId !== this.options.sessionId) throw new Error("会话不属于当前服务");
+    if (task.status === "captured") return { taskId: task.id, keyPath, captured: true, listening: false };
+    store.startManual(task.id);
     const generation = ++this.manualGeneration;
     this.manualActive = true;
-    store.startManual(task.id);
     try {
       await this.exclusive(async () => {
         if (generation !== this.manualGeneration) return;
         await this.withBrowser(sessionId, async (collector) => {
           collector.setMockRules(mocks);
-          if (route) await collector.open(route);
+          if (route || collector.isBlank()) await collector.open(route || preferredAgentRoute(task) || "/");
         });
       });
     } catch (error) {
       if (generation === this.manualGeneration) {
         this.manualActive = false;
-        store.markTask(task.id, "needs_manual", error instanceof Error ? error.message : String(error));
-        void this.runDeterministicQueue(sessionId);
+        store.markTask(task.id, "needs_manual", describeFailure(error), ["needs_manual"]);
+        this.kickDeterministicQueue(sessionId);
       }
       throw error;
     }
@@ -1105,7 +1198,7 @@ export class LocalService {
       actionHints: task.actionHints,
       listening: true,
       generation,
-      appUrl: this.options.config.app.baseUrl,
+      appUrl: this.appUrl,
     };
   }
 
@@ -1120,35 +1213,28 @@ export class LocalService {
           const evidence = await collector.capture(target, "manual");
           if (generation !== this.manualGeneration) return false;
           this.store!.addEvidence(taskId, evidence);
-          await this.captureVisibleBatch(
-            sessionId,
-            keyPath,
-            "manual",
-            () => generation === this.manualGeneration,
-            collector,
-          );
+          await this.manualBatch(sessionId, keyPath, generation, collector);
           return true;
         }));
         if (captured) {
           if (generation === this.manualGeneration) this.manualActive = false;
-          void this.runDeterministicQueue(sessionId);
+          this.kickDeterministicQueue(sessionId);
           return;
         }
       } catch (error) {
         if (this.stopping || generation !== this.manualGeneration) return;
-        const message = error instanceof Error ? error.message : String(error);
-        if (!/timed out|timeout/i.test(message)) {
+        if (collectorErrorCode(error) !== "key_not_found") {
           // Navigation can briefly replace the execution context; keep the
           // listener alive, but retain the latest diagnostic for the operator.
-          this.store?.markTask(taskId, "needs_manual", describeFailure(error));
+          this.store?.markTask(taskId, "needs_manual", describeFailure(error), ["needs_manual"]);
         }
       }
       await new Promise((done) => setTimeout(done, 150));
     }
     if (!this.stopping && generation === this.manualGeneration) {
       this.manualActive = false;
-      this.store?.markTask(taskId, "needs_manual", `人工监听超时：${keyPath}`);
-      void this.runDeterministicQueue(sessionId);
+      this.store?.markTask(taskId, "needs_manual", `人工监听超时：${keyPath}`, ["needs_manual"]);
+      this.kickDeterministicQueue(sessionId);
     }
   }
 
@@ -1272,6 +1358,11 @@ export class LocalService {
       this.store!.resumeSession(sessionId);
       this.kickDeterministicQueue(sessionId);
       sendJson(response, 200, { ok: true, data: { resumed: true, sessionId } }); return;
+    }
+    if (url.pathname === "/api/manual/capture" && request.method === "POST") {
+      const body = await bodyJson(request);
+      const data = await this.captureManual(String(body.sessionId ?? this.options.sessionId), String(body.keyPath ?? ""), body.plan);
+      sendJson(response, 200, { ok: true, data }); return;
     }
     if (url.pathname === "/api/manual/open" && request.method === "POST") {
       const body = await bodyJson(request);

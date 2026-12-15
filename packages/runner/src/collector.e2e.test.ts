@@ -32,6 +32,10 @@ describe('real browser Key-only collection', () => {
           element.textContent = appendKeyMarker(element.textContent, element.dataset.fixtureKey);
           element.removeAttribute('data-fixture-key');
         });
+        document.querySelectorAll('[data-fixture-aria-key]').forEach(element => {
+          element.setAttribute('aria-label', appendKeyMarker(element.getAttribute('aria-label'), element.dataset.fixtureAriaKey));
+          element.removeAttribute('data-fixture-aria-key');
+        });
         createKeyScanner();`, resolveDir: path.dirname(runtimePath) },
       bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2022',
       alias: { '@collect-i18n/marker': markerPath },
@@ -42,6 +46,10 @@ describe('real browser Key-only collection', () => {
     await mkdir(artifactDir, { recursive: true })
     server = createServer((request, response) => {
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+      if (request.url?.startsWith('/setup-error')) {
+        response.end(`<script>throw new Error('Expected export "i18n" with a global Composer from src/lang.js')</script>`)
+        return
+      }
       const batch = (request.url ?? '').startsWith('/batch')
       const body = batch
         ? Array.from({ length: 100 }, (_v, index) =>
@@ -51,6 +59,10 @@ describe('real browser Key-only collection', () => {
           <section id="dialog" hidden>
             <h1 id="target" data-fixture-key="smoke.dialog.title">采集烟测</h1>
           </section>
+          <dialog id="confirm">
+            <p>继续保存？</p>
+            <button data-fixture-aria-key="smoke.dialog.confirm" aria-label="确定" style="width:16px;height:16px;padding:0">✓</button>
+          </dialog>
           <p id="plain" data-i18n-key="plain.key">采集烟测</p>
           <p id="hidden" hidden data-fixture-key="hidden.key">采集烟测</p>
           <p style="position:absolute;top:2000px" data-fixture-key="offscreen.key">采集烟测</p>`
@@ -96,6 +108,7 @@ describe('real browser Key-only collection', () => {
     expect(createHash('sha256').update(bytes).digest('hex')).toBe(evidence.screenshotSha256)
     expect(path.basename(evidence.screenshotPath)).toContain(evidence.screenshotSha256)
     expect(evidence).toMatchObject({ key: 'smoke.dialog.title', binding: 'marker', source: 'agent', text: '采集烟测' })
+    expect(await collector.activePage.getByRole('button', { name: '打开', exact: true }).count()).toBe(1)
     for (const legacy of ['occurrenceId', 'evidenceGrade', 'evidenceProof']) expect(evidence).not.toHaveProperty(legacy)
     expect(await collector.activePage.locator('[data-collect-i18n-capture-marker]').count()).toBe(0)
   })
@@ -147,7 +160,45 @@ describe('real browser Key-only collection', () => {
     expect((await collector.captureDeterministic('smoke.dialog.title')).source).toBe('deterministic')
   })
 
-  it('rejects loading-covered targets, but crops away unrelated loading regions', async () => {
+  it('reports the browser startup exception even if no collector runtime loaded', async () => {
+    await expect(collector.open('/setup-error?token=private')).rejects.toMatchObject({
+      code: 'collector_not_ready',
+      message: expect.stringContaining('Expected export "i18n" with a global Composer from src/lang.js'),
+    })
+  })
+
+  it('sweeps declared dialogs and real hover triggers before ordinary controls, skipping unsafe actions', async () => {
+    await collector.open('/')
+    const page = collector.activePage
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML('beforeend', `
+        <form><button aria-haspopup="dialog">Submit form</button></form>
+        <button aria-haspopup="dialog">删除</button>
+        <button aria-haspopup="dialog">确定</button>
+        <button aria-haspopup="dialog">Blocked</button>
+        <div aria-describedby="tip" id="help">Help</div>
+        <span id="tip" role="tooltip" hidden>Tooltip</span>
+        <button id="show" aria-haspopup="dialog">Open the modal</button>
+      `)
+      document.getElementById('show')!.onclick = () => document.querySelector('dialog')!.showModal()
+      document.getElementById('help')!.onmouseenter = event => {
+        if (event.isTrusted) document.getElementById('tip')!.hidden = false
+      }
+    })
+    expect(await collector.interactionSweepStep('Blocked')).toBe(true)
+    expect(await page.locator('dialog').isVisible()).toBe(true)
+    expect(await page.locator('#dialog').isVisible()).toBe(false)
+    await collector.dismissOverlays()
+    expect(await collector.interactionSweepStep('Blocked')).toBe(true)
+    expect(await page.locator('#tip').isVisible()).toBe(true)
+    expect(await page.locator('#dialog').isVisible()).toBe(false)
+    await collector.dismissOverlays()
+    expect(await collector.interactionSweepStep('Blocked')).toBe(true)
+    expect(await page.locator('#dialog').isVisible()).toBe(true)
+    expect(await collector.interactionSweepStep('Blocked')).toBe(false)
+  })
+
+  it('rejects loading-covered targets but preserves the viewport for unrelated loaders', async () => {
     await collector.open('/')
     await collector.activePage.getByTestId('open-dialog').click()
     const target = await collector.waitForKey('smoke.dialog.title', 1_000)
@@ -166,9 +217,43 @@ describe('real browser Key-only collection', () => {
     })
     const evidence = await collector.capture(target)
     const bytes = await readFile(evidence.screenshotPath)
-    // PNG IHDR records the actual crop dimensions, not the full 1000x700 frame.
-    expect(bytes.readUInt32BE(16)).toBeLessThan(1000)
-    expect(bytes.readUInt32BE(20)).toBeLessThan(700)
+    expect(bytes.readUInt32BE(16)).toBe(1000)
+    expect(bytes.readUInt32BE(20)).toBe(700)
+  })
+
+  it('captures a 16x16 accessible icon with a red border above a native modal and full context', async () => {
+    await collector.open('/')
+    const page = collector.activePage
+    await page.locator('dialog').evaluate(element => (element as HTMLDialogElement).showModal())
+    expect(await page.getByRole('button', { name: '确定', exact: true }).count()).toBe(1)
+    const evidence = await collector.listenAndCapture('smoke.dialog.confirm', 1_000)
+    expect(evidence.rect).toMatchObject({ width: 16, height: 16 })
+    const bytes = await readFile(evidence.screenshotPath)
+    expect(bytes.readUInt32BE(16)).toBe(1000)
+    expect(bytes.readUInt32BE(20)).toBe(700)
+    const border = await page.evaluate(async ({ png, rect }) => {
+      const image = new Image()
+      image.src = 'data:image/png;base64,' + png
+      await image.decode()
+      const context = document.createElement('canvas').getContext('2d')!
+      context.drawImage(image, Math.round(rect.x) - 2, Math.round(rect.y) + 8, 1, 1, 0, 0, 1, 1)
+      return [...context.getImageData(0, 0, 1, 1).data]
+    }, { png: bytes.toString('base64'), rect: evidence.rect })
+    expect(border).toEqual([239, 68, 68, 255])
+    expect(await page.locator('[data-collect-i18n-capture-marker]').count()).toBe(0)
+  })
+
+  it('cleans up the highlight and never asks Playwright to write a late screenshot on timeout', async () => {
+    await collector.open('/')
+    const page = collector.activePage
+    const before = await readdir(artifactDir)
+    const screenshot = vi.spyOn(page, 'screenshot').mockRejectedValueOnce(new Error('Timeout 20000ms exceeded'))
+    try {
+      await expect(collector.capture({ key: 'smoke.open' }, 'manual')).rejects.toMatchObject({ code: 'capture_timeout' })
+      expect(screenshot).toHaveBeenCalledWith({ fullPage: false, type: 'png', timeout: 10_000 })
+      expect(await readdir(artifactDir)).toEqual(before)
+      expect(await page.locator('[data-collect-i18n-capture-marker]').count()).toBe(0)
+    } finally { screenshot.mockRestore() }
   })
 
   it('batch-captures 100 actual runtime marker keys inside the 30s budget', async () => {

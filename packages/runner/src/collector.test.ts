@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import type { Locator, Page } from "playwright-core";
 import { describe, expect, it, vi } from "vitest";
 import { LOADING_INDICATOR_SELECTORS, LOADING_INDICATOR_SELECTOR_LIST, DEFAULT_DROPDOWN_OPTION_SELECTORS, DEFAULT_DIALOG_SELECTORS, DEFAULT_SWEEP_SELECTORS, DEFAULT_TOAST_HOST_SELECTORS, BrowserCollector, CollectorError, captureMarkerSpec, clickResolvedLocator, collectorErrorCode, computeTargetBlocked, cropClipForTarget, isBrowserGoneError, isLoadingElement, loadingSamplePoints, markerTolerantRegExp, mergedDialogSelectors, mergedDropdownOptionSelectors, mergedLoadingSelectors, mergedToastHostSelectors, resolveProjectUrl, resolveSweepSelectors, sameRouteUrl, stripInlineMarkers } from "./collector.js";
@@ -80,6 +81,11 @@ describe("resolveProjectUrl", () => {
     expect(resolveProjectUrl("/users", { baseUrl, viteBase: "/admin/", hashRouter: true })).toBe(
       "http://127.0.0.1:5173/admin/#/users",
     );
+    for (const path of ["#/users", "/#/users"]) {
+      expect(resolveProjectUrl(path, { baseUrl, viteBase: "/admin/", hashRouter: true })).toBe(
+        "http://127.0.0.1:5173/admin/#/users",
+      );
+    }
   });
 
   it("accepts absolute same-origin URLs such as the current page on reload", () => {
@@ -183,12 +189,18 @@ describe("Key-only visible target selection", () => {
     vi.stubGlobal("document", {});
     vi.stubGlobal("location", { href: "http://localhost:5173/" });
     const targets = vi.fn(() => [valid]);
-    vi.stubGlobal("window", { __COLLECT_I18N__: { targets, rescan } });
+    const focus = vi.fn();
+    vi.stubGlobal("window", { __COLLECT_I18N__: { targets, rescan, focus } });
     try {
       expect(await collector.captureVisibleTargets(["wanted", "wanted"])).toEqual([
         { key: "wanted", binding: "marker", text: "相同文本", route: "http://localhost:5173/", rect },
       ]);
       expect(rescan).toHaveBeenCalled();
+      expect(await collector.waitForKey("wanted", 500)).toMatchObject({ key: "wanted", rect });
+      expect(focus).not.toHaveBeenCalled();
+      targets.mockReturnValueOnce([{ ...valid, rect: { ...rect, y: 800 } }]);
+      expect(await collector.waitForKey("wanted", 500)).toMatchObject({ key: "wanted", rect });
+      expect(focus).toHaveBeenCalledOnce();
       const invalid = [
         { ...valid, key: "other" }, { ...valid, kind: "legacy" },
         { ...valid, visible: false }, { ...valid, visible: undefined },
@@ -474,15 +486,80 @@ describe("resolveSweepSelectors", () => {
 
 
 
+describe("collector page selection", () => {
+  it("recognizes a blank or closed page and keeps a manually opened dialog on its current route", () => {
+    const collector = new BrowserCollector({ baseUrl: "http://localhost", artifactDir: ".", userDataDir: "." });
+    expect(collector.isBlank()).toBe(true);
+    const page = { url: () => "about:blank", isClosed: () => false };
+    Object.assign(collector, { page });
+    expect(collector.isBlank()).toBe(true);
+    page.url = () => "http://localhost/#/dialog";
+    expect(collector.isBlank()).toBe(false);
+    page.isClosed = () => true;
+    expect(collector.isBlank()).toBe(true);
+  });
+
+  it("does not open a plan route twice when the first step explicitly navigates to it", async () => {
+    const collector = new BrowserCollector({ baseUrl: "http://localhost", artifactDir: ".", userDataDir: "." });
+    Object.assign(collector, { page: { url: () => "about:blank", isClosed: () => false } });
+    const open = vi.spyOn(collector, "open").mockResolvedValue(undefined);
+    vi.spyOn(collector, "waitForKey").mockRejectedValue(new Error("key not mounted"));
+    await expect(collector.executePlan({
+      version: 1, targetKey: "dialog.save", route: "/users",
+      steps: [{ type: "goto", path: "/users" }],
+    })).rejects.toThrow("key not mounted");
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("collector setup diagnostics", () => {
-  it.each([["missing-export", "i18n.exportName"], ["attach-failed", "postTranslation"]])(
-    "reports %s without waiting for navigation timeout", async (state, hint) => {
-      const collector = new BrowserCollector({ baseUrl: "http://localhost", artifactDir: ".", userDataDir: "." });
-      const page = { goto: vi.fn(), evaluate: vi.fn().mockResolvedValue(state), url: () => "http://localhost/" };
+  const collector = new BrowserCollector({ baseUrl: "http://localhost", artifactDir: ".", userDataDir: "." });
+
+  function fakePage(setup?: string, error?: string) {
+    return Object.assign(new EventEmitter(), {
+      goto: vi.fn(),
+      evaluate: vi.fn().mockResolvedValue({ setup, error, ready: false }),
+      url: () => "http://localhost/?session=private#/route?code=private",
+    });
+  }
+
+  it.each([["missing-export", "i18n.exportName"], ["attach-failed", "postTranslation"], ["factory-failed", "createI18n"]])(
+    "reports %s with the bootstrap cause without waiting for navigation timeout", async (state, hint) => {
+      const page = fakePage(state, "Vue I18n startup failed: invalid options");
+      page.goto.mockImplementation(() => page.emit("pageerror", new Error("secondary error")));
       await expect(collector.open("/", page as unknown as Page)).rejects.toMatchObject({
-        code: "collector_not_ready", message: expect.stringContaining(hint), details: { setup: state },
+        code: "collector_not_ready", message: expect.stringContaining(hint),
+        details: { setup: state, browserError: "Vue I18n startup failed: invalid options" },
       });
       expect(page.evaluate).toHaveBeenCalledTimes(1);
+      expect(page.eventNames()).toEqual([]);
     },
   );
+
+  it.each(["pageerror", "console"])("reports early %s failures, redacts secrets and detaches listeners", async event => {
+    const page = fakePage();
+    const expected = 'Expected export "i18n" with a global Composer from src/lang.js';
+    const message = expected + '?code=private Authorization: Bearer private\n  at app (private)';
+    page.goto.mockImplementation(() => {
+      page.emit("console", { type: () => "log", text: () => "private" });
+      if (event === "pageerror") page.emit(event, new Error(message));
+      else page.emit(event, { type: () => "error", text: () => message });
+    });
+    const error = await collector.open("/", page as unknown as Page).catch(failure => failure);
+    expect(error).toMatchObject({
+      code: "collector_not_ready", message: expect.stringContaining(expected),
+      details: { url: "http://localhost/", browserError: expect.stringContaining(expected) },
+    });
+    expect(error.message).not.toContain("private");
+    expect(JSON.stringify(error.details)).not.toContain("private");
+    expect(page.eventNames()).toEqual([]);
+    expect(page.evaluate).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears navigation errors even when goto rejects", async () => {
+    const page = fakePage();
+    page.goto.mockRejectedValue(new Error("network failed"));
+    await expect(collector.open("/", page as unknown as Page)).rejects.toThrow("network failed");
+    expect(page.eventNames()).toEqual([]);
+  });
 });

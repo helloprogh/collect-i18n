@@ -46,11 +46,6 @@ function valueFor(binding: KeyBinding): string {
   return [...binding.element.childNodes].map(node => node.nodeType === 3 ? node.nodeValue ?? '' : '\u0000').join('')
 }
 
-function isCurrent(binding: KeyBinding): boolean {
-  return binding.element.isConnected && !binding.element.closest('script,style,noscript,template')
-    && decodeKeyMarkers(valueFor(binding)).keys.includes(binding.key)
-}
-
 function textFor(binding: KeyBinding): string {
   return decodeKeyMarkers(valueFor(binding)).text.replaceAll('\u0000', '')
 }
@@ -71,6 +66,15 @@ export class KeyRegistry {
   readonly #byElement = new WeakMap<Element, Set<KeyBinding>>()
   readonly #connectedElements = new Set<Element>()
   readonly #captured = new Set<string>()
+
+  constructor(
+    private readonly flushMutations?: () => void,
+    private readonly hasOrigin?: (binding: KeyBinding) => boolean,
+  ) {}
+
+  readonly #isCurrent = (binding: KeyBinding): boolean =>
+    binding.element.isConnected && !binding.element.closest('script,style,noscript,template')
+      && (this.hasOrigin?.(binding) || decodeKeyMarkers(valueFor(binding)).keys.includes(binding.key))
 
   register(binding: KeyBinding): void {
     let entries = this.#bindings.get(binding.key)
@@ -105,25 +109,30 @@ export class KeyRegistry {
   }
 
   get(key: string): KeyEntry | undefined {
-    const bindings = new Set([...(this.#bindings.get(key) ?? [])].filter(isCurrent))
+    this.flushMutations?.()
+    const bindings = new Set([...(this.#bindings.get(key) ?? [])].filter(this.#isCurrent))
     return bindings.size ? { key, bindings, captured: this.#captured.has(key) } : undefined
   }
 
   getVisibleTargets(key: string): KeyTargetSnapshot[] {
-    return [...(this.#bindings.get(key) ?? [])].filter(binding => isCurrent(binding) && isVisible(binding.element)).map(snapshot)
+    this.flushMutations?.()
+    return [...(this.#bindings.get(key) ?? [])].filter(binding => this.#isCurrent(binding) && isVisible(binding.element)).map(snapshot)
   }
 
   getAllVisibleTargets(): KeyTargetSnapshot[] {
+    this.flushMutations?.()
     return [...this.#bindings.values()].flatMap(bindings =>
-      [...bindings].filter(binding => isCurrent(binding) && isVisible(binding.element)).map(snapshot),
+      [...bindings].filter(binding => this.#isCurrent(binding) && isVisible(binding.element)).map(snapshot),
     )
   }
 
   getSnapshot(): KeyTargetSnapshot[] {
-    return [...this.#bindings.values()].flatMap(bindings => [...bindings].filter(isCurrent).map(snapshot))
+    this.flushMutations?.()
+    return [...this.#bindings.values()].flatMap(bindings => [...bindings].filter(this.#isCurrent).map(snapshot))
   }
 
   getPendingKeys(): string[] {
+    this.flushMutations?.()
     return [...this.#bindings.keys()].filter(key => !this.#captured.has(key))
   }
 

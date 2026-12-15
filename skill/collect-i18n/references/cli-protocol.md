@@ -27,6 +27,8 @@ Failed output is written to stderr and has `ok: false`, `error.code`, `error.mes
 <CLI> init
 <CLI> scan
 <CLI> run --output <absolute-xlsx> --deadline-minutes 120
+<CLI> run --key modal.title modal.save --route /users --hover "#menu" --click "#open"
+<CLI> run --plan-file <absolute-json> --output <absolute-xlsx>
 <CLI> start --background
 <CLI> start --session <session-id> --background
 <CLI> status --session <session-id>
@@ -34,7 +36,9 @@ Failed output is written to stderr and has `ok: false`, `error.code`, `error.mes
 <CLI> stop --session <session-id>
 ```
 
-`run` is the Skill default. It diagnoses, initializes or refreshes, starts or reuses the service, waits for deterministic work, and exports a progress workbook. It returns `sessionId`, `studioUrl`, `appUrl`, `deadlineAt`, `nextAction`, status, and workbook details. Give it an execution-tool timeout longer than its deterministic timeout.
+`run` is the Skill default. It diagnoses, initializes or refreshes, starts or reuses the service, waits for deterministic work, and exports a progress workbook. It returns `sessionId`, `studioUrl`, `appUrl`, `deadlineAt`, `nextAction`, status, and workbook details. Foreground runs release their ports and omit the Studio URL. Use `start --session <id> --foreground` for a long-lived service when needed. On startup issues inspect `status.lastFailure` and the reported service log. Give the command enough time for the deterministic pass.
+
+`run` executes the specified interactions for the first selected Key. A plan file can instead supply one TriggerPlan or an ordered array for multiple targets. Read `interactions` and compare `status.scope` with the intended selection. `export --session <id>` preserves the session selection. An explicit `--key` can narrow it further.
 
 `nextAction: restart` means the service stopped or was interrupted while unresolved work remains. Recover only with `start --session <same-session-id> --background`; an unqualified `start` creates a different session with different task IDs. Resuming restores interrupted deterministic work to `pending` and safely returns an interrupted Agent task to the appropriate Agent/manual state.
 
@@ -64,9 +68,10 @@ Status counts are authoritative:
 <CLI> agent next --session <id>
 <CLI> agent submit --session <id> --task <task-id> --plan-file <absolute-json>
 <CLI> agent execute --session <id> --task <task-id>
+<CLI> agent execute --session <id> --key <key-path> --hover "#menu" --click "#open"
 ```
 
-`agent next` returns `done`, `reason`, persisted `deadlineAt`, exact `remainingSeconds`, `task`, `routeBatch`, and current status. Stop Agent planning on `reason: deadline_reached`; finalize and export immediately. The task is the required evidence anchor. `routeBatch` summarizes all unresolved keys sharing its preferred route with total/returned counts, section/kind/service counts and source files, plus a small representative sample of key paths, Chinese text, locations, and source-proven action hints. It is deliberately capped and reports `truncated` when runtime checkpoints should discover additional keys.
+`agent next` returns `done`, `reason`, persisted `deadlineAt`, exact `remainingSeconds`, `task`, `routeBatch`, and current status. Stop Agent planning on `reason: deadline_reached`; finalize and export immediately. When `requiresInteraction` is true, retry the route with an action that reveals a different UI state. The task is the required evidence anchor. `routeBatch` summarizes all unresolved keys sharing its preferred route with total/returned counts, section/kind/service counts and source files, plus a small representative sample of key paths, Chinese text, locations, and source-proven action hints. It is deliberately capped and reports `truncated` when runtime checkpoints should discover additional keys.
 
 `agent submit` performs schema and task/key correlation checks. `agent execute` owns the real browser interaction and automatically resumes the requested stopped/interrupted session when no service is alive. It refuses to hijack a different live session. Do not use a separate browser tool during execution. A task receives at most two Agent executions; after the second failure it enters `needs_manual`, and further Agent submissions or executions are rejected. A `capture` step records all currently visible unresolved Key Markers at that checkpoint; the final target capture remains mandatory.
 
@@ -89,9 +94,11 @@ The result contains `settled`, the exact `keys` in each category, and the latest
 ```text
 <CLI> manual open --session <id>
 <CLI> manual open --session <id> --key <key-path> --route <path>
+<CLI> manual capture --session <id> --key <key-path>
+<CLI> manual capture --session <id> --key <key-path> --route /users --click "#open"
 ```
 
-The result supplies the Studio URL and target context. The command activates runtime listening; it does not ask the user to teach or record a reusable procedure.
+`manual open` listens until the Key is visible. `manual capture` checks a live Key, saves the highlighted viewport and returns evidence directly. Omit the route to keep the current page. A captured Key returns `reused: true`. Neither command requires Studio.
 
 ## Excel
 

@@ -19,21 +19,6 @@ async function exists(file: string): Promise<boolean> {
   }
 }
 
-async function detectDevCommand(projectRoot: string): Promise<string> {
-  const manifestPath = join(projectRoot, "package.json");
-  try {
-    const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as { scripts?: Record<string, string> };
-    const script = manifest.scripts?.dev ? "dev" : manifest.scripts?.serve ? "serve" : undefined;
-    if (!script) return "pnpm dev";
-    if (await exists(join(projectRoot, "pnpm-lock.yaml"))) return `pnpm ${script}`;
-    if (await exists(join(projectRoot, "yarn.lock"))) return `yarn ${script}`;
-    if (await exists(join(projectRoot, "bun.lockb"))) return `bun run ${script}`;
-    return `npm run ${script}`;
-  } catch {
-    return "pnpm dev";
-  }
-}
-
 async function canBindLocalPort(port: number): Promise<boolean> {
   return await new Promise<boolean>((resolveAvailable) => {
     const server = createServer();
@@ -47,8 +32,7 @@ async function canBindLocalPort(port: number): Promise<boolean> {
 
 /**
  * Select a predictable local Vite port without attaching to an unrelated app.
- * The service itself still uses Vite's strict-port mode, so a later race fails
- * safely instead of collecting evidence from the wrong project.
+ * At launch Vite may bind a later port if the initial choice is occupied.
  */
 export async function findAvailablePort(preferredPort = 5173, attempts = 100): Promise<number> {
   for (let port = preferredPort; port < preferredPort + attempts; port += 1) {
@@ -98,7 +82,6 @@ export async function createDefaultConfig(projectRootInput: string): Promise<Pro
     locales: { source: "zh-cn", target: "en-us", roots: ["src"] },
     app: {
       baseUrl: `http://127.0.0.1:${appPort}`,
-      devCommand: await detectDevCommand(projectRoot),
       workingDirectory: projectRoot,
       healthPath: "/",
     },

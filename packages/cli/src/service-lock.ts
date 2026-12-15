@@ -130,3 +130,12 @@ export function hasLiveServiceLock(projectRoot: string): boolean {
   const lock = readLock(serviceLockPath(projectRoot));
   return Boolean(lock && isPidAlive(lock.pid));
 }
+
+/** Startup can be terminated before the daemon installs its shutdown handler. */
+export function releaseExitedServiceLock(projectRoot: string, sessionId: string, pid: number): void {
+  const path = serviceLockPath(projectRoot);
+  const lock = readLock(path);
+  if (lock?.pid === pid && lock.sessionId === sessionId && !isPidAlive(pid)) {
+    rmSync(path, { force: true });
+  }
+}

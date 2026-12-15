@@ -740,3 +740,34 @@ describe("StateStore Key-centric migration", () => {
     store.close();
   });
 });
+
+it("keeps hash route hints and selected keys in the session when the only route is saturated", async () => {
+  const project = root();
+  const store = await StateStore.open(project);
+  try {
+    const keys = Array.from({ length: 34 }, (_, i) => `dialog.k${i}`);
+    const routeHints = [{ path: "/", source: "router_config" as const, confidence: 0.9 }];
+    const projectId = store.syncProject(project, {}, {
+      ...analysisForKeys([...keys, "unrelated"]), routerMode: "hash", discoveredRoutes: ["/"],
+      keyRouteHints: Object.fromEntries(keys.map(key => [key, routeHints])),
+    });
+    const id = store.createSession(projectId, "http://localhost", undefined, keys);
+    for (const task of store.listAllTasks(id)) store.markTask(task.id, "needs_agent");
+    store.recordRouteCapture(id, "/", 0);
+    store.recordRouteCapture(id, "/", 0);
+    expect(store.nextAgentTask(id)).toBeUndefined();
+    const task = store.nextInteractiveAgentTask(id)!;
+    expect(task.routeHints).toEqual(routeHints);
+    expect(store.agentRouteBatch(id, task).total).toBe(34);
+    expect(store.status(id).scope).toEqual({ mode: "selected", keyCount: 34, keys: [...keys].sort() });
+    store.startManual(task.id);
+    store.addEvidence(task.id, { ...evidence("manual"), key: task.keyPath });
+    expect(() => store.startManual(task.id)).toThrow();
+    expect(store.task(task.id)?.status).toBe("captured");
+    store.closeSession(id);
+    store.syncProject(project, {}, analysisForKeys(["other"]));
+    expect(store.localeCatalog(id, project)).toHaveLength(34);
+    expect(store.task(task.id)?.routeHints).toEqual(routeHints);
+    expect(() => store.localeCatalog("bad-session", project)).toThrow("会话不存在");
+  } finally { store.close(); }
+});

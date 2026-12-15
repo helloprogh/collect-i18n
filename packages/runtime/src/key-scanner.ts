@@ -1,3 +1,4 @@
+import { RenderedMarkers } from './rendered-markers.js'
 import { decodeKeyMarkers } from '@collect-i18n/marker'
 import { isVisible, KeyRegistry, type KeyTargetSnapshot } from './key-registry.js'
 
@@ -33,34 +34,36 @@ export interface KeyScanner {
   destroy(): void
 }
 
-function registerValue(registry: KeyRegistry, element: Element, value: string,
-  source: 'text' | 'attribute' | 'value', attribute?: string): void {
-  for (const key of decodeKeyMarkers(value).keys) registry.register({ key, element, source, attribute })
-}
-
-function scanElement(registry: KeyRegistry, element: Element): void {
+function scanElement(registry: KeyRegistry, markers: RenderedMarkers, element: Element): void {
   if (element.closest(SKIPPED_SELECTOR)) return
-  for (const attribute of element.attributes) {
-    if (TEXT_ATTRIBUTES.has(attribute.name)) {
-      registerValue(registry, element, attribute.value, 'attribute', attribute.name)
-    }
-  }
   const tag = element.tagName.toUpperCase()
   const input = element as HTMLInputElement
-  if (tag === 'TEXTAREA' || (tag === 'INPUT' && !['hidden', 'password', 'checkbox', 'radio', 'file'].includes(input.type))) {
-    registerValue(registry, element, input.value, 'value', 'value')
+  const button = tag === 'INPUT' && ['button', 'submit', 'reset'].includes(input.type)
+  for (const attribute of element.attributes) {
+    if (TEXT_ATTRIBUTES.has(attribute.name) || (button && attribute.name === 'value')) {
+      for (const key of markers.read([attribute])) {
+        registry.register({ key, element, source: 'attribute', attribute: attribute.name })
+      }
+    }
+  }
+  // Never rewrite editable form values or move the user's cursor.
+  if (tag === 'TEXTAREA' || (tag === 'INPUT' && !button && !['hidden', 'password', 'checkbox', 'radio', 'file'].includes(input.type))) {
+    for (const key of decodeKeyMarkers(input.value).keys) {
+      registry.register({ key, element, source: 'value', attribute: 'value' })
+    }
   }
   // The textarea text content is its defaultValue, not its displayed live value.
   if (tag === 'TEXTAREA' || tag === 'INPUT') return
   // Concatenate adjacent text nodes (a marker can straddle a splitText boundary),
   // but never associate descendant text with an ancestor host.
-  let text = ''
+  let text: Node[] = []
   const flush = (): void => {
-    if (text) registerValue(registry, element, text, 'text')
-    text = ''
+    if (!text.length) return
+    for (const key of markers.read(text)) registry.register({ key, element, source: 'text' })
+    text = []
   }
   for (const node of element.childNodes) {
-    if (node.nodeType === 3) text += node.nodeValue ?? ''
+    if (node.nodeType === 3) text.push(node)
     else flush()
   }
   flush()
@@ -71,19 +74,27 @@ export function createKeyScanner(options: KeyScannerOptions = {}): KeyScanner {
   if (!documentRef) throw new Error('Key scanner requires a browser Document')
   const Observer = documentRef.defaultView?.MutationObserver
   if (!Observer) throw new Error('Key scanner requires MutationObserver')
-  const registry = new KeyRegistry()
+  const markers = new RenderedMarkers()
+  const observer = new Observer(onMutations)
+  // Flush before every read to invalidate same-value rewrites synchronously.
+  const flushMutations = (): void => onMutations(observer.takeRecords())
+  const registry = new KeyRegistry(flushMutations, binding => markers.has(binding))
   let destroyed = false
   const pending = new Set<() => void>()
 
-  const scan = (root: ParentNode = documentRef): void => {
+  const scanTree = (root: ParentNode): void => {
     if (destroyed) return
     registry.pruneDisconnected()
     const visit = (element: Element): void => {
       registry.removeElement(element)
-      if (element.isConnected) scanElement(registry, element)
+      if (element.isConnected) scanElement(registry, markers, element)
     }
     if (root.nodeType === 1) visit(root as Element)
     for (const element of root.querySelectorAll('*')) visit(element)
+  }
+  const scan = (root: ParentNode = documentRef): void => {
+    flushMutations()
+    scanTree(root)
   }
   const find = (key: string, requireVisible = true): KeyTargetSnapshot | undefined =>
     requireVisible ? registry.getVisibleTargets(key)[0] : registry.getSnapshot().find(target => target.key === key)
@@ -112,10 +123,11 @@ export function createKeyScanner(options: KeyScannerOptions = {}): KeyScanner {
     })
   }
 
-  scan()
-  const observer = new Observer(records => {
+  function onMutations(records: MutationRecord[]): void {
+    if (!records.length || destroyed) return
     const roots = new Set<Element>()
     for (const record of records) {
+      if (markers.consume(record)) continue
       // Always rescan the host, including on removal of its last text child.
       const element = record.target.nodeType === 1 ? record.target as Element : record.target.parentElement
       if (element) roots.add(element)
@@ -123,10 +135,11 @@ export function createKeyScanner(options: KeyScannerOptions = {}): KeyScanner {
     registry.pruneDisconnected()
     for (const root of roots) {
       if ([...roots].some(other => other !== root && other.contains(root))) continue
-      scan(root)
+      scanTree(root)
     }
-  })
+  }
   observer.observe(documentRef, { subtree: true, childList: true, characterData: true, attributes: true })
+  scan()
   const onInput = (event: Event): void => {
     if (event.target && (event.target as Node).nodeType === 1) scan(event.target as Element)
   }

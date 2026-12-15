@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProjectConfigSchema } from "@collect-i18n/core";
-import { configPath, createDefaultConfig, findAvailablePort, loadConfig } from "./config.js";
+import { configPath, createDefaultConfig, findAvailablePort, loadConfig, saveConfig } from "./config.js";
 
 const roots: string[] = [];
 
@@ -13,12 +13,12 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-async function project(source: string): Promise<string> {
+async function project(source: string, entry = "i18n.ts"): Promise<string> {
   const root = join(tmpdir(), `collect-i18n-config-${randomUUID()}`);
   roots.push(root);
   await mkdir(join(root, "src"), { recursive: true });
   await writeFile(join(root, "package.json"), JSON.stringify({ scripts: { dev: "vite" } }), "utf8");
-  await writeFile(join(root, "src", "i18n.ts"), source, "utf8");
+  await writeFile(join(root, "src", entry), source, "utf8");
   return root;
 }
 
@@ -58,6 +58,19 @@ describe("worktree configuration", () => {
 });
 
 describe("default project configuration", () => {
+  it("does not advertise a dev command that the service never executes", async () => {
+    const root = await project("");
+    expect((await createDefaultConfig(root)).app).not.toHaveProperty("devCommand");
+    expect(ProjectConfigSchema.parse({ projectRoot: root, app: { devCommand: "pnpm dev" } }).app.devCommand).toBe("pnpm dev");
+  });
+
+  it("initializes JavaScript projects without assuming a TypeScript module or named export", async () => {
+    const root = await project("import { createI18n } from 'vue-i18n'; export default createI18n({})", "main.js");
+    await saveConfig(await createDefaultConfig(root));
+    expect(JSON.parse(await readFile(configPath(root), "utf8")).i18n.module).toBe("auto");
+    expect((await loadConfig(root)).i18n).toEqual({ module: "auto", exportName: "i18n" });
+  });
+
   it("moves to the next port when the preferred Vite port belongs to another app", async () => {
     const occupied = createServer();
     await new Promise<void>((resolveListen, reject) => {

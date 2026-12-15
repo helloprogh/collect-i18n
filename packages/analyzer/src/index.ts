@@ -7,21 +7,24 @@ export * from './router.js'
 export * from './types.js'
 
 /**
- * Key-centric analysis reads locale catalogs and Vue Router static route
- * metadata only. Static translation-call discovery is not a source of truth
- * for whether a Key is rendered and therefore is not part of the pipeline.
+ * Static routes and exact catalog literals give the runner navigation hints.
+ * Only the runtime marker can establish whether a key is rendered.
  */
 export async function analyzeProject(
   options: BuildLocaleCatalogOptions,
 ): Promise<ProjectAnalysis> {
-  const [catalog, routerInfo] = await Promise.all([
-    buildLocaleCatalog(options),
-    discoverRouterInfo(options),
-  ])
+  const catalog = await buildLocaleCatalog(options)
+  const routerInfo = await discoverRouterInfo({
+    ...options,
+    keys: catalog.keys.map(key => key.keyPath),
+  })
+  const linked = new Set(routerInfo.linkedRoutes)
   return {
     catalog,
     source: {
-      routeHints: [],
+      routeHints: routerInfo.routes.map(path => linked.has(path)
+        ? { path, source: 'navigation_call', confidence: 0.7 }
+        : { path, source: 'router_config', confidence: 0.9 }),
       actionHints: [],
       diagnostics: [],
       scannedFiles: [],
@@ -31,5 +34,6 @@ export async function analyzeProject(
     unknownKeys: [],
     routerMode: routerInfo.routerMode,
     discoveredRoutes: routerInfo.routes,
+    keyRouteHints: routerInfo.keyRouteHints,
   }
 }

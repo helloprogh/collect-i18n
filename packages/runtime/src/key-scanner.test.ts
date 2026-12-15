@@ -23,6 +23,75 @@ function createDom(html: string): JSDOM {
 }
 
 describe('Key DOM scanner', () => {
+  it('cleans accessible names and button captions without placing keys in the DOM', async () => {
+    const dom = createDom(`<main>
+      <button aria-label="创建${encodeKeyMarker('create.aria')}">添加${encodeKeyMarker('create.text')}</button>
+      <input type="submit" value="确定${encodeKeyMarker('submit')}">
+      <label id="name">姓名${encodeKeyMarker('name')}</label>
+      <input aria-labelledby="name" placeholder="名称${encodeKeyMarker('hint')}">
+      <img alt="头像${encodeKeyMarker('avatar')}">
+    </main>`)
+    const { document } = dom.window
+    const scanner = createKeyScanner({ document })
+    const button = document.querySelector('button')!
+    expect(button.getAttribute('aria-label')).toBe('创建')
+    expect(button.textContent).toBe('添加')
+    expect(document.querySelector('input')!.value).toBe('确定')
+    expect(document.body.innerHTML).not.toMatch(/[\u2060-\u2064]|create\.aria|create\.text/)
+    button.className = 'active'
+    await Promise.resolve()
+    scanner.scan()
+    expect(scanner.api.targets().map(item => item.key).sort()).toEqual([
+      'avatar', 'create.aria', 'create.text', 'hint', 'name', 'submit',
+    ])
+    scanner.destroy()
+  })
+
+  it('tracks newly rendered keys and invalidates same-value writes even before observers flush', async () => {
+    const dom = createDom('<button></button>')
+    const { document } = dom.window
+    const button = document.querySelector('button')!
+    const scanner = createKeyScanner({ document })
+    button.textContent = '创建' + encodeKeyMarker('first')
+    button.setAttribute('aria-label', '创建' + encodeKeyMarker('aria'))
+    await Promise.resolve()
+    expect(button.textContent).toBe('创建')
+    expect(button.getAttribute('aria-label')).toBe('创建')
+    expect(scanner.api.targets('first')).toHaveLength(1)
+    expect(scanner.api.targets('aria')).toHaveLength(1)
+    button.firstChild!.nodeValue = '创建' + encodeKeyMarker('second')
+    button.setAttribute('aria-label', '创建')
+    expect(scanner.api.targets('first')).toEqual([])
+    expect(scanner.api.targets('aria')).toEqual([])
+    expect(scanner.api.targets('second')).toHaveLength(1)
+    expect(button.textContent).toBe('创建')
+    button.firstChild!.nodeValue = '创建'
+    expect(scanner.api.targets()).toEqual([])
+    scanner.destroy()
+  })
+
+  it('preserves unrelated invisible characters, clones without keys and split node identity', () => {
+    const dom = createDom('<button></button>')
+    const { document } = dom.window
+    const button = document.querySelector('button')!
+    const first = document.createTextNode('甲' + encodeKeyMarker('a') + '乙')
+    const second = document.createTextNode('丙' + encodeKeyMarker('b') + '\u2064\u2060\u2064')
+    button.append(first, second)
+    const middle = first.splitText(6)
+    button.insertBefore(document.createTextNode(''), middle)
+    const scanner = createKeyScanner({ document })
+    expect(first.data).toBe('甲')
+    expect(middle.data).toBe('乙')
+    expect(second.data).toBe('丙\u2064\u2060\u2064')
+    document.body.append(button.cloneNode(true))
+    expect(scanner.api.targets('a')).toHaveLength(1)
+    expect(scanner.api.targets('b')).toHaveLength(1)
+    middle.remove()
+    expect(scanner.api.targets('a')).toEqual([])
+    expect(scanner.api.targets('b')).toHaveLength(1)
+    scanner.destroy()
+  })
+
   it('does not trust markers in application data, URLs or skipped subtrees', async () => {
     const marker = encodeKeyMarker('not.ui')
     const dom = createDom(`<main data-label="${marker}"><a href="/${marker}" class="${marker}">link</a><script>${marker}</script><template><button>${marker}</button></template><noscript><span>${marker}</span></noscript><select><option value="${marker}">choice</option></select></main>`)

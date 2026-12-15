@@ -1,4 +1,4 @@
-import type { LocaleKey } from '@collect-i18n/core'
+import type { LocaleKey, RouteHint } from '@collect-i18n/core'
 
 export interface LocaleFile {
   locale: 'zh-cn' | 'en-us'
@@ -22,7 +22,7 @@ export interface LocaleCatalog {
 }
 
 export interface SourceScanResult {
-  routeHints: []
+  routeHints: RouteHint[]
   actionHints: []
   diagnostics: AnalysisDiagnostic[]
   scannedFiles: []
@@ -36,4 +36,5 @@ export interface ProjectAnalysis {
   unknownKeys: []
   routerMode?: 'hash' | 'history'
   discoveredRoutes?: string[]
+  keyRouteHints?: Record<string, RouteHint[]>
 }

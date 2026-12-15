@@ -8,6 +8,61 @@ import { collectI18nKeyPlugin } from './key-plugin.js'
 vi.mock('vite', () => { throw new Error('Vite must remain a type-only dependency of the key plugin') })
 
 describe('collectI18nKeyPlugin', () => {
+  function bootstrap(i18nExport?: string) {
+    const plugin = collectI18nKeyPlugin({
+      projectRoot: '/project', i18nModule: 'src/i18n.js', i18nExport, runtimeImport: '/@fs/runtime/index.js',
+    })
+    const source = (plugin.load as (id: string) => string)('\0virtual:collect-i18n/key-bootstrap')
+    return new Function('__collectI18nModule', 'attachI18nInstance', 'window',
+      source.replace(/^import .*;$/gm, '').replaceAll('import.meta.hot', 'undefined'))
+  }
+
+  it('uses the default Vue I18n instance when the conventional named export is absent or unrelated', () => {
+    const instance = { global: {} }
+    const named = { global: { locale: 'zh' } }
+    const attach = vi.fn()
+    bootstrap()({ default: instance }, attach, {})
+    bootstrap('i18n')({ i18n: { messages: {} }, default: instance }, attach, {})
+    bootstrap('i18n')({ i18n: named, default: instance }, attach, {})
+    bootstrap('default')({ i18n: named, default: instance }, attach, {})
+    expect(attach.mock.calls).toEqual([[instance], [instance], [named], [instance]])
+  })
+
+  it('reports a missing custom export and preserves the actual browser exception for attach failures', () => {
+    const page = {}
+    const instance = { global: {} }
+    const attach = vi.fn(() => { throw new Error('Composer unavailable') })
+    expect(() => bootstrap('custom')({ default: instance }, attach, page)).toThrow(/Expected export "custom"/)
+    expect(page).toMatchObject({
+      __COLLECT_I18N_SETUP__: 'missing-export',
+      __COLLECT_I18N_SETUP_ERROR__: expect.stringMatching(/Expected export "custom".*src\/i18n\.js.*default/),
+    })
+    expect(attach).not.toHaveBeenCalled()
+    expect(() => bootstrap()({ default: instance }, attach, page)).toThrow('Composer unavailable')
+    expect(page).toMatchObject({
+      __COLLECT_I18N_SETUP__: 'attach-failed', __COLLECT_I18N_SETUP_ERROR__: 'Composer unavailable',
+    })
+  })
+
+  it('distinguishes a failing createI18n call from a nonfatal capture error in auto mode', () => {
+    const plugin = collectI18nKeyPlugin({
+      projectRoot: '/project', i18nModule: 'auto', runtimeImport: '/@fs/runtime/index.js',
+    })
+    const source = (plugin.load as (id: string) => string)('\0virtual:collect-i18n/vue-i18n')
+    const facade = new Function('original', 'attachI18nInstance', 'window', 'console',
+      source.replace(/^(?:import .*;|export \* .*;)$/gm, '').replace('export function', 'function')
+        .replaceAll('import.meta.hot', 'undefined') + '\nreturn createI18n;')
+    const page = {}
+    const failed = facade(() => { throw new Error('bad locale') }, vi.fn(), page, console)
+    expect(() => failed()).toThrow('bad locale')
+    expect(page).toMatchObject({ __COLLECT_I18N_SETUP__: 'factory-failed', __COLLECT_I18N_SETUP_ERROR__: 'bad locale' })
+    const instance = { global: {} }
+    const log = { error: vi.fn() }
+    const create = facade(() => instance, () => { throw new Error('missing handler') }, page, log)
+    expect(create()).toBe(instance)
+    expect(page).toMatchObject({ __COLLECT_I18N_SETUP__: 'attach-failed', __COLLECT_I18N_SETUP_ERROR__: 'missing handler' })
+  })
+
   it('safely loads unusual export names and paths without interpolating executable code', () => {
     const exportName = `default'; throw new Error('injected'); //`
     const plugin = collectI18nKeyPlugin({
