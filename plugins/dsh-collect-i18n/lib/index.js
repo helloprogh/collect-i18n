@@ -11,7 +11,7 @@ import { defineTool } from "@deepseek-ai/dsh-tools";
  *   collect_i18n_cli     - raw passthrough: node <plugin>/cli/bootstrap.mjs <args...>
  *   collect_i18n_run     - end-to-end collection run (start/reuse + deterministic queue + export)
  *   collect_i18n_status  - session status with authoritative evidence counts
- *   collect_i18n_export  - four-column workbook export (中文/英文/截图/Key Path)
+ *   collect_i18n_export  - Excel + offline HTML export (中文/英文/截图/Key Path)
  *   collect_i18n_import  - translated workbook import (dry-run validation or apply)
  *
  * The plugin is self-contained: cli/bin.js is the fully bundled engine,
@@ -136,7 +136,7 @@ function registerCollectI18nTools(ctx, config) {
 
   ctx.tools.register(defineTool({
     name: "collect_i18n_run",
-    description: "End-to-end collection run for a Vue project: environment check, init/refresh index as needed, start or reuse the local collection service, wait for the deterministic evidence queue to finish, and export the first four-column workbook (中文/英文/截图/Key Path). Safe to call repeatedly (reuses an existing session). Long runs: the CLI waits up to deadlineMinutes for deterministic capture; the tool's own subprocess timeout is deadlineMinutes * 60s + 60s buffer (default 120m deadline -> about 121m tool timeout), so the call covers the full workflow deadline; pass a smaller deadlineMinutes to bound both. Results report sessionId/studioUrl/appUrl/deadlineAt/status/workbook. After the run, iterate with collect_i18n_status + collect_i18n_cli (agent next/submit/execute) for deferred evidence, then finalize and collect_i18n_export.",
+    description: "End-to-end collection run for a Vue project: environment check, init/refresh index as needed, start or reuse the local collection service, wait for the deterministic evidence queue to finish, and export a four-column Excel workbook (中文/英文/截图/Key Path) with a matching offline HTML file. Safe to call repeatedly (reuses an existing session). Long runs: the CLI waits up to deadlineMinutes for deterministic capture; the tool's own subprocess timeout is deadlineMinutes * 60s + 60s buffer (default 120m deadline -> about 121m tool timeout), so the call covers the full workflow deadline; pass a smaller deadlineMinutes to bound both. Results include workbook.outputPath for Excel and workbook.htmlPath for offline viewing and copying. After the run, iterate with collect_i18n_status + collect_i18n_cli (agent next/submit/execute) for deferred evidence, then finalize and collect_i18n_export.",
     parameters: {
       project: {
         type: "string",
@@ -146,7 +146,7 @@ function registerCollectI18nTools(ctx, config) {
       output: {
         type: "string",
 
-        description: "Absolute .xlsx path for the first exported workbook. Defaults to <project>/.collect-i18n/collect-i18n-first.xlsx.",
+        description: "Absolute .xlsx path. Defaults to <project>/.collect-i18n/collect-i18n-translations.xlsx. HTML uses the same name with the .html extension.",
       },
       deadlineMinutes: {
         type: "number",
@@ -201,7 +201,7 @@ function registerCollectI18nTools(ctx, config) {
 
   ctx.tools.register(defineTool({
     name: "collect_i18n_export",
-    description: "Export the in-session workbook for a project: one visible sheet with exactly four columns 中文/英文/截图/Key Path; the English column copies the Chinese source verbatim (it is not a translation pass). Returns the output path, row count and embedded image count.",
+    description: "Export the session to a four-column Excel workbook (中文/英文/截图/Key Path) and a matching standalone HTML table with original screenshots. Both use Chinese as the initial English value. Report outputPath, htmlPath, rowCount and imageCount.",
     parameters: {
       project: {
         type: "string",
@@ -210,13 +210,12 @@ function registerCollectI18nTools(ctx, config) {
       },
       output: {
         type: "string",
-
-        description: "Absolute .xlsx path; defaults to <project>/.collect-i18n/collect-i18n-export.xlsx.",
+        description: "Absolute .xlsx path. Defaults to <project>/.collect-i18n/collect-i18n-export.xlsx with a matching .html file.",
       },
       session: {
         type: "string",
-
-        description: "Session id; omitted = latest session.",
+        required: true,
+        description: "Session id returned by run or start.",
       },
     },
     output: {
@@ -224,7 +223,8 @@ function registerCollectI18nTools(ctx, config) {
       render: (args, value) => [{ type: "text", text: renderResult(value) }],
     },
     async execute(args, exec) {
-      const flags = ["export", "--project", args.project, ...(args.output ? ["--output", args.output] : []), ...(args.session ? ["--session", args.session] : [])];
+      const output = args.output || join(args.project, ".collect-i18n", "collect-i18n-export.xlsx");
+      const flags = ["export", "--project", args.project, "--output", output, "--session", args.session];
       const cwd = exec?.agent?.session?.header?.cwd || process.cwd();
       return run([...MANDATORY_FLAGS, ...flags], cwd);
     },
@@ -270,7 +270,7 @@ function registerCollectI18nTools(ctx, config) {
 /** Condensed operating rules mirrored from SKILL.md for the global prompt. */
 function usageSectionText() {
   return [
-    "collect-i18n: use the collect_i18n_* tools to collect Chinese-to-English translation evidence (runtime screenshots) from Vue projects and produce four-column workbooks (中文/英文/截图/Key Path).",
+    "collect-i18n: use the collect_i18n_* tools to collect Chinese-to-English translation evidence (runtime screenshots) from Vue projects and produce four-column workbooks and matching offline HTML tables (中文/英文/截图/Key Path).",
     "The bundled CLI is the truth layer: every tool prints one JSON envelope (ok/data or ok/error) and returns the process exit code; trust only that, never console text.",
     "Rules: (1) always pass --project <absolute-project-root>; the plugin does it for the dedicated tools. (2) Never edit the target project. (3) A Key is complete only after a valid Key Marker is found in visible DOM and its screenshot is saved; no source occurrences, evidence grades or canary probes are used. Unresolved Keys stay in the agent/manual queue; execute bounded TriggerPlan v1 plans (40 steps max, plan file under .collect-i18n/plans/). (4) Do not operate the project browser while the CLI is running a session; single session per project. (5) studioUrl/appUrl returned by run/start are session secrets - do not share or leak them. (6) finalize is only valid after pending and running counts reach zero; then export and let the user review.",
   ].join("\n");

@@ -7,17 +7,19 @@ collect-i18n as a DeepSeek Harness server-side plugin (cordis bundle).
 - **Tools** (registered into the shared tools registry, prefixed collect_i18n_):
   - collect_i18n_run - end-to-end collection run
   - collect_i18n_status - session status counts
-  - collect_i18n_export - four-column workbook export
+  - collect_i18n_export - four-column Excel workbook and offline HTML viewer
   - collect_i18n_import - translated workbook return
   - collect_i18n_cli - raw passthrough to node <plugin>/cli/bootstrap.mjs <args>
 - **Prompt section** - condensed operating rules.
 
 ## Contents
 
-cli/bin.js = fully bundled engine; cli/runtime/* = runtime modules;
-cli/bootstrap.mjs = skill CLI entry (lazily installs playwright-core into
-~/.collect-i18n/runtime); SKILL.md + references/ = skill sources. Nothing
-outside the plugin directory is required at runtime.
+- `cli/bootstrap.mjs` starts the bundled CLI in `cli/bin.js` and resolves the browser driver when needed.
+- `cli/runtime/` contains the browser runtime. `cli/studio/` contains the local Studio web app.
+- `SKILL.md` and `references/` describe the collection workflow.
+
+Open the local `studioUrl` returned by `start` and choose **翻译交付** to download Excel or HTML.
+The HTML file embeds the screenshots for offline viewing and copying. Use Excel for translation and import.
 
 ## Build & install
 

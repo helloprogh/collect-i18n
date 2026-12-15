@@ -36,7 +36,7 @@ Failed output is written to stderr and has `ok: false`, `error.code`, `error.mes
 <CLI> stop --session <session-id>
 ```
 
-`run` is the Skill default. It diagnoses, initializes or refreshes, starts or reuses the service, waits for deterministic work, and exports a progress workbook. It returns `sessionId`, `studioUrl`, `appUrl`, `deadlineAt`, `nextAction`, status, and workbook details. Foreground runs release their ports and omit the Studio URL. Use `start --session <id> --foreground` for a long-lived service when needed. On startup issues inspect `status.lastFailure` and the reported service log. Give the command enough time for the deterministic pass.
+`run` is the Skill default. It diagnoses, initializes or refreshes, starts or reuses the service, waits for deterministic work, and exports a progress workbook with a matching offline HTML file. It returns `sessionId`, `studioUrl`, `appUrl`, `deadlineAt`, `nextAction`, status, and workbook details. Foreground runs release their ports and omit the Studio URL. Use `start --session <id> --foreground` for a long-lived service when needed. On startup issues inspect `status.lastFailure` and the reported service log. Give the command enough time for the deterministic pass.
 
 `run` executes the specified interactions for the first selected Key. A plan file can instead supply one TriggerPlan or an ordered array for multiple targets. Read `interactions` and compare `status.scope` with the intended selection. `export --session <id>` preserves the session selection. An explicit `--key` can narrow it further.
 
@@ -60,7 +60,7 @@ Status counts are authoritative:
 - `screenshotCount`, `uniqueScreenshotCount`, `duplicateEvidenceCount`: compatibility aliases for evidence count, captured-key count, and duplicate-hash count.
 - `coveragePercent`: captured tasks divided by total tasks.
 - `manualPercent`: currently queued manual tasks divided by total tasks.
-- `exportReady`: deterministic work is settled, so a clean progress workbook can be delivered.
+- `exportReady`: deterministic work is settled, so both progress files can be delivered.
 
 ## Agent queue
 
@@ -87,7 +87,7 @@ Run only after `pending` and `running` are both zero, and after Agent processing
 
 - `needsManual`: unresolved dynamic-source keys (`unresolved_dynamic_source`) and every other unresolved key (`assisted_manual_fallback`).
 
-The result contains `settled`, the exact `keys` in each category, and the latest `status`. These classifications remain in SQLite/events only. Do not add status columns, notes, colors, or placeholders to the workbook.
+The result contains `settled`, the exact `keys` in each category, and the latest `status`. Keep the screenshot statuses produced by the exporter. Do not add status columns or annotate cells.
 
 ## Assisted manual queue
 
@@ -100,7 +100,7 @@ The result contains `settled`, the exact `keys` in each category, and the latest
 
 `manual open` listens until the Key is visible. `manual capture` checks a live Key, saves the highlighted viewport and returns evidence directly. Omit the route to keep the current page. A captured Key returns `reused: true`. Neither command requires Studio.
 
-## Excel
+## Export and import
 
 ```text
 <CLI> export --session <id> --output <absolute-xlsx>
@@ -108,4 +108,15 @@ The result contains `settled`, the exact `keys` in each category, and the latest
 <CLI> import --session <id> --file <absolute-xlsx> --apply
 ```
 
-Exported rows are stable by Key Path. The workbook has one visible worksheet and exactly four visible columns: `中文`, `英文`, `截图`, `Key Path`. Screenshots keep native pixel dimensions. The 75% worksheet zoom changes only the view. Tall screenshots span blank spacer rows. Translate only rows containing a Key Path and keep spacer rows in place. Missing evidence leaves the screenshot cell empty and never blocks export. Import validation and write results remain in CLI/Studio JSON; never add them to the workbook.
+Both `run` and `export` write the requested `.xlsx` and a matching `.html` beside it. Studio can download either format separately. Report the paths returned in the JSON response.
+
+| Command | Excel | Offline HTML |
+| --- | --- | --- |
+| `run` | `data.workbook.outputPath` | `data.workbook.htmlPath` |
+| `export` | `data.outputPath` | `data.htmlPath` |
+
+Both files use the same Key order, screenshot statuses and four columns (`中文`, `英文`, `截图`, `Key Path`). Missing files leave blank screenshot cells. Manual tasks may display `人工`. Review screenshots for sensitive information before sharing either file.
+
+**Excel** is the only format for importing translations. Its single worksheet embeds screenshots at native pixel dimensions. The 75% zoom changes only the view. Translate rows with a Key Path and keep the blank spacer rows for tall images in place.
+
+**Offline HTML** embeds the original images in one file with one row per Key. Click a cell to select it or double-click a screenshot to enlarge it. Shift-click the opposite corner to select a rectangle, or click a header to select a column. Use Ctrl+A and Ctrl+C (Cmd+A and Cmd+C on macOS) to select all and copy. Choose `复制截图列` for screenshots alone. The receiving app must support HTML paste with embedded images.

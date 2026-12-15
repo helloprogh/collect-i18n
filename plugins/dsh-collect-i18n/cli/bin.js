@@ -3679,9 +3679,9 @@ var require_is_glob = __commonJS({
           }
         }
         if (str[index2] === "\\") {
-          var open = str[index2 + 1];
+          var open2 = str[index2 + 1];
           index2 += 2;
-          var close = chars[open];
+          var close = chars[open2];
           if (close) {
             var n = str.indexOf(close, index2);
             if (n !== -1) {
@@ -3707,9 +3707,9 @@ var require_is_glob = __commonJS({
           return true;
         }
         if (str[index2] === "\\") {
-          var open = str[index2 + 1];
+          var open2 = str[index2 + 1];
           index2 += 2;
-          var close = chars[open];
+          var close = chars[open2];
           if (close) {
             var n = str.indexOf(close, index2);
             if (n !== -1) {
@@ -4673,7 +4673,7 @@ var require_parse = __commonJS({
           continue;
         }
         if (value === CHAR_DOUBLE_QUOTE || value === CHAR_SINGLE_QUOTE || value === CHAR_BACKTICK) {
-          const open = value;
+          const open2 = value;
           let next;
           if (options.keepQuotes !== true) {
             value = "";
@@ -4683,7 +4683,7 @@ var require_parse = __commonJS({
               value += next + advance();
               continue;
             }
-            if (next === open) {
+            if (next === open2) {
               if (options.keepQuotes === true) value += next;
               break;
             }
@@ -4726,8 +4726,8 @@ var require_parse = __commonJS({
         if (value === CHAR_COMMA && depth > 0) {
           if (block.ranges > 0) {
             block.ranges = 0;
-            const open = block.nodes.shift();
-            block.nodes = [open, { type: "text", value: stringify2(block) }];
+            const open2 = block.nodes.shift();
+            block.nodes = [open2, { type: "text", value: stringify2(block) }];
           }
           push({ type: "comma", value });
           block.commas++;
@@ -5825,16 +5825,16 @@ var require_parse2 = __commonJS({
         const analysis = analyzeRepeatedExtglob(body, opts);
         if ((token.type === "plus" || token.type === "star") && analysis.risky) {
           const safeOutput = analysis.safeOutput ? (token.output ? "" : ONE_CHAR) + (opts.capture ? `(${analysis.safeOutput})` : analysis.safeOutput) : void 0;
-          const open = tokens[token.tokensIndex];
-          open.type = "text";
-          open.value = literal3;
-          open.output = safeOutput || utils.escapeRegex(literal3);
+          const open2 = tokens[token.tokensIndex];
+          open2.type = "text";
+          open2.value = literal3;
+          open2.output = safeOutput || utils.escapeRegex(literal3);
           for (let i = token.tokensIndex + 1; i < tokens.length; i++) {
             tokens[i].value = "";
             tokens[i].output = "";
             delete tokens[i].suffix;
           }
-          state.output = token.output + open.output;
+          state.output = token.output + open2.output;
           state.backtrack = true;
           push({ type: "paren", extglob: true, value, output: "" });
           decrement("parens");
@@ -6054,15 +6054,15 @@ var require_parse2 = __commonJS({
         }
         if (value === "{" && opts.nobrace !== true) {
           increment("braces");
-          const open = {
+          const open2 = {
             type: "brace",
             value,
             output: "(",
             outputIndex: state.output.length,
             tokensIndex: state.tokens.length
           };
-          braces.push(open);
-          push(open);
+          braces.push(open2);
+          push(open2);
           continue;
         }
         if (value === "}") {
@@ -7206,13 +7206,13 @@ var require_async = __commonJS({
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.read = void 0;
     function read(path4, settings, callback) {
-      settings.fs.lstat(path4, (lstatError, lstat2) => {
+      settings.fs.lstat(path4, (lstatError, lstat3) => {
         if (lstatError !== null) {
           callFailureCallback(callback, lstatError);
           return;
         }
-        if (!lstat2.isSymbolicLink() || !settings.followSymbolicLink) {
-          callSuccessCallback(callback, lstat2);
+        if (!lstat3.isSymbolicLink() || !settings.followSymbolicLink) {
+          callSuccessCallback(callback, lstat3);
           return;
         }
         settings.fs.stat(path4, (statError, stat3) => {
@@ -7221,7 +7221,7 @@ var require_async = __commonJS({
               callFailureCallback(callback, statError);
               return;
             }
-            callSuccessCallback(callback, lstat2);
+            callSuccessCallback(callback, lstat3);
             return;
           }
           if (settings.markSymbolicLink) {
@@ -7248,9 +7248,9 @@ var require_sync = __commonJS({
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.read = void 0;
     function read(path4, settings) {
-      const lstat2 = settings.fs.lstatSync(path4);
-      if (!lstat2.isSymbolicLink() || !settings.followSymbolicLink) {
-        return lstat2;
+      const lstat3 = settings.fs.lstatSync(path4);
+      if (!lstat3.isSymbolicLink() || !settings.followSymbolicLink) {
+        return lstat3;
       }
       try {
         const stat3 = settings.fs.statSync(path4);
@@ -7260,7 +7260,7 @@ var require_sync = __commonJS({
         return stat3;
       } catch (error51) {
         if (!settings.throwErrorOnBrokenSymbolicLink) {
-          return lstat2;
+          return lstat3;
         }
         throw error51;
       }
@@ -17313,17 +17313,17 @@ var require_lib = __commonJS({
         }
         return this.finishNode(node, "TSTypeParameterDeclaration");
       }
-      tsFillSignature(returnToken, signature2) {
+      tsFillSignature(returnToken, signature3) {
         const returnTokenRequired = returnToken === 19;
         const paramsKey = "parameters";
         const returnTypeKey = "typeAnnotation";
-        signature2.typeParameters = this.tsTryParseTypeParameters(this.tsParseConstModifier);
+        signature3.typeParameters = this.tsTryParseTypeParameters(this.tsParseConstModifier);
         this.expect(10);
-        signature2[paramsKey] = this.tsParseBindingListForSignature();
+        signature3[paramsKey] = this.tsParseBindingListForSignature();
         if (returnTokenRequired) {
-          signature2[returnTypeKey] = this.tsParseTypeOrTypePredicateAnnotation(returnToken);
+          signature3[returnTypeKey] = this.tsParseTypeOrTypePredicateAnnotation(returnToken);
         } else if (this.match(returnToken)) {
-          signature2[returnTypeKey] = this.tsParseTypeOrTypePredicateAnnotation(returnToken);
+          signature3[returnTypeKey] = this.tsParseTypeOrTypePredicateAnnotation(returnToken);
         }
       }
       tsParseBindingListForSignature() {
@@ -23892,32 +23892,32 @@ var require_under_dash = __commonJS({
         const regexResult = escapeHtmlRegex.exec(html);
         if (!regexResult) return html;
         let result = "";
-        let escape = "";
+        let escape2 = "";
         let lastIndex = 0;
         let i = regexResult.index;
         for (; i < html.length; i++) {
           switch (html.charAt(i)) {
             case '"':
-              escape = "&quot;";
+              escape2 = "&quot;";
               break;
             case "&":
-              escape = "&amp;";
+              escape2 = "&amp;";
               break;
             case "'":
-              escape = "&apos;";
+              escape2 = "&apos;";
               break;
             case "<":
-              escape = "&lt;";
+              escape2 = "&lt;";
               break;
             case ">":
-              escape = "&gt;";
+              escape2 = "&gt;";
               break;
             default:
               continue;
           }
           if (lastIndex !== i) result += html.substring(lastIndex, i);
           lastIndex = i + 1;
-          result += escape;
+          result += escape2;
         }
         if (lastIndex !== i) return result + html.substring(lastIndex, i);
         return result;
@@ -36104,7 +36104,7 @@ var require_ZipFileWorker = __commonJS({
     var GenericWorker = require_GenericWorker();
     var utf8 = require_utf8();
     var crc322 = require_crc32();
-    var signature2 = require_signature();
+    var signature3 = require_signature();
     var decToHex = function(dec, bytes) {
       var hex3 = "", i;
       for (i = 0; i < bytes; i++) {
@@ -36195,8 +36195,8 @@ var require_ZipFileWorker = __commonJS({
       header += decToHex(dataInfo.uncompressedSize, 4);
       header += decToHex(encodedFileName.length, 2);
       header += decToHex(extraFields.length, 2);
-      var fileRecord = signature2.LOCAL_FILE_HEADER + header + encodedFileName + extraFields;
-      var dirRecord = signature2.CENTRAL_FILE_HEADER + // version made by (00: DOS)
+      var fileRecord = signature3.LOCAL_FILE_HEADER + header + encodedFileName + extraFields;
+      var dirRecord = signature3.CENTRAL_FILE_HEADER + // version made by (00: DOS)
       decToHex(versionMadeBy, 2) + // file header (common to file and central directory)
       header + // file comment length
       decToHex(encodedComment.length, 2) + // disk number start
@@ -36214,7 +36214,7 @@ var require_ZipFileWorker = __commonJS({
     var generateCentralDirectoryEnd = function(entriesCount, centralDirLength, localDirLength, comment, encodeFileName) {
       var dirEnd = "";
       var encodedComment = utils.transformTo("string", encodeFileName(comment));
-      dirEnd = signature2.CENTRAL_DIRECTORY_END + // number of this disk
+      dirEnd = signature3.CENTRAL_DIRECTORY_END + // number of this disk
       "\0\0\0\0" + // total number of entries in the central directory on this disk
       decToHex(entriesCount, 2) + // total number of entries in the central directory
       decToHex(entriesCount, 2) + // size of the central directory   4 bytes
@@ -36226,7 +36226,7 @@ var require_ZipFileWorker = __commonJS({
     };
     var generateDataDescriptors = function(streamInfo) {
       var descriptor = "";
-      descriptor = signature2.DATA_DESCRIPTOR + // crc-32                          4 bytes
+      descriptor = signature3.DATA_DESCRIPTOR + // crc-32                          4 bytes
       decToHex(streamInfo["crc32"], 4) + // compressed size                 4 bytes
       decToHex(streamInfo["compressedSize"], 4) + // uncompressed size               4 bytes
       decToHex(streamInfo["uncompressedSize"], 4);
@@ -37257,8 +37257,8 @@ var require_zipEntries = __commonJS({
       checkSignature: function(expectedSignature) {
         if (!this.reader.readAndCheckSignature(expectedSignature)) {
           this.reader.index -= 4;
-          var signature2 = this.reader.readString(4);
-          throw new Error("Corrupted zip or bug: unexpected signature (" + utils.pretty(signature2) + ", expected " + utils.pretty(expectedSignature) + ")");
+          var signature3 = this.reader.readString(4);
+          throw new Error("Corrupted zip or bug: unexpected signature (" + utils.pretty(signature3) + ", expected " + utils.pretty(expectedSignature) + ")");
         }
       },
       /**
@@ -37270,8 +37270,8 @@ var require_zipEntries = __commonJS({
       isSignature: function(askedIndex, expectedSignature) {
         var currentIndex = this.reader.index;
         this.reader.setIndex(askedIndex);
-        var signature2 = this.reader.readString(4);
-        var result = signature2 === expectedSignature;
+        var signature3 = this.reader.readString(4);
+        var result = signature3 === expectedSignature;
         this.reader.setIndex(currentIndex);
         return result;
       },
@@ -40297,33 +40297,33 @@ var require_utils6 = __commonJS({
         const regexResult = xmlDecodeRegex.exec(text2);
         if (!regexResult) return text2;
         let result = "";
-        let escape = "";
+        let escape2 = "";
         let lastIndex = 0;
         let i = regexResult.index;
         for (; i < text2.length; i++) {
           const charCode = text2.charCodeAt(i);
           switch (charCode) {
             case 34:
-              escape = "&quot;";
+              escape2 = "&quot;";
               break;
             case 38:
-              escape = "&amp;";
+              escape2 = "&amp;";
               break;
             case 39:
-              escape = "&apos;";
+              escape2 = "&apos;";
               break;
             case 60:
-              escape = "&lt;";
+              escape2 = "&lt;";
               break;
             case 62:
-              escape = "&gt;";
+              escape2 = "&gt;";
               break;
             case 127:
-              escape = "";
+              escape2 = "";
               break;
             default: {
               if (charCode <= 31 && (charCode <= 8 || charCode >= 11 && charCode !== 13)) {
-                escape = "";
+                escape2 = "";
                 break;
               }
               continue;
@@ -40331,7 +40331,7 @@ var require_utils6 = __commonJS({
           }
           if (lastIndex !== i) result += text2.substring(lastIndex, i);
           lastIndex = i + 1;
-          if (escape) result += escape;
+          if (escape2) result += escape2;
         }
         if (lastIndex !== i) return result + text2.substring(lastIndex, i);
         return result;
@@ -61050,8 +61050,8 @@ var require_graceful_fs = __commonJS({
         }
       }
       var fs$writeFile = fs2.writeFile;
-      fs2.writeFile = writeFile6;
-      function writeFile6(path4, data, options, cb) {
+      fs2.writeFile = writeFile7;
+      function writeFile7(path4, data, options, cb) {
         if (typeof options === "function")
           cb = options, options = null;
         return go$writeFile(path4, data, options, cb);
@@ -61210,7 +61210,7 @@ var require_graceful_fs = __commonJS({
       }
       function ReadStream$open() {
         var that = this;
-        open(that.path, that.flags, that.mode, function(err, fd) {
+        open2(that.path, that.flags, that.mode, function(err, fd) {
           if (err) {
             if (that.autoClose)
               that.destroy();
@@ -61230,7 +61230,7 @@ var require_graceful_fs = __commonJS({
       }
       function WriteStream$open() {
         var that = this;
-        open(that.path, that.flags, that.mode, function(err, fd) {
+        open2(that.path, that.flags, that.mode, function(err, fd) {
           if (err) {
             that.destroy();
             that.emit("error", err);
@@ -61247,8 +61247,8 @@ var require_graceful_fs = __commonJS({
         return new fs2.WriteStream(path4, options);
       }
       var fs$open = fs2.open;
-      fs2.open = open;
-      function open(path4, flags, mode, cb) {
+      fs2.open = open2;
+      function open2(path4, flags, mode, cb) {
         if (typeof mode === "function")
           cb = mode, mode = null;
         return go$open(path4, flags, mode, cb);
@@ -63164,18 +63164,18 @@ var require_sync7 = __commonJS({
       if (this.follow)
         return this._readdir(abs, false);
       var entries;
-      var lstat2;
+      var lstat3;
       var stat3;
       try {
-        lstat2 = this.fs.lstatSync(abs);
+        lstat3 = this.fs.lstatSync(abs);
       } catch (er) {
         if (er.code === "ENOENT") {
           return null;
         }
       }
-      var isSym = lstat2 && lstat2.isSymbolicLink();
+      var isSym = lstat3 && lstat3.isSymbolicLink();
       this.symlinks[abs] = isSym;
-      if (!isSym && lstat2 && !lstat2.isDirectory())
+      if (!isSym && lstat3 && !lstat3.isDirectory())
         this.cache[abs] = "FILE";
       else
         entries = this._readdir(abs, false);
@@ -63302,23 +63302,23 @@ var require_sync7 = __commonJS({
       var exists2;
       var stat3 = this.statCache[abs];
       if (!stat3) {
-        var lstat2;
+        var lstat3;
         try {
-          lstat2 = this.fs.lstatSync(abs);
+          lstat3 = this.fs.lstatSync(abs);
         } catch (er) {
           if (er && (er.code === "ENOENT" || er.code === "ENOTDIR")) {
             this.statCache[abs] = false;
             return false;
           }
         }
-        if (lstat2 && lstat2.isSymbolicLink()) {
+        if (lstat3 && lstat3.isSymbolicLink()) {
           try {
             stat3 = this.fs.statSync(abs);
           } catch (er) {
-            stat3 = lstat2;
+            stat3 = lstat3;
           }
         } else {
-          stat3 = lstat2;
+          stat3 = lstat3;
         }
       }
       this.statCache[abs] = stat3;
@@ -63809,12 +63809,12 @@ var require_glob = __commonJS({
       var lstatcb = inflight(lstatkey, lstatcb_);
       if (lstatcb)
         self2.fs.lstat(abs, lstatcb);
-      function lstatcb_(er, lstat2) {
+      function lstatcb_(er, lstat3) {
         if (er && er.code === "ENOENT")
           return cb();
-        var isSym = lstat2 && lstat2.isSymbolicLink();
+        var isSym = lstat3 && lstat3.isSymbolicLink();
         self2.symlinks[abs] = isSym;
-        if (!isSym && lstat2 && !lstat2.isDirectory()) {
+        if (!isSym && lstat3 && !lstat3.isDirectory()) {
           self2.cache[abs] = "FILE";
           cb();
         } else
@@ -63984,16 +63984,16 @@ var require_glob = __commonJS({
       var statcb = inflight("stat\0" + abs, lstatcb_);
       if (statcb)
         self2.fs.lstat(abs, statcb);
-      function lstatcb_(er, lstat2) {
-        if (lstat2 && lstat2.isSymbolicLink()) {
+      function lstatcb_(er, lstat3) {
+        if (lstat3 && lstat3.isSymbolicLink()) {
           return self2.fs.stat(abs, function(er2, stat4) {
             if (er2)
-              self2._stat2(f, abs, null, lstat2, cb);
+              self2._stat2(f, abs, null, lstat3, cb);
             else
               self2._stat2(f, abs, er2, stat4, cb);
           });
         } else {
-          self2._stat2(f, abs, er, lstat2, cb);
+          self2._stat2(f, abs, er, lstat3, cb);
         }
       }
     };
@@ -77688,23 +77688,23 @@ var require_parse3 = __commonJS({
       return self2.pull(4).then(function(data) {
         if (data.length === 0)
           return;
-        var signature2 = data.readUInt32LE(0);
-        if (signature2 === 875721283) {
+        var signature3 = data.readUInt32LE(0);
+        if (signature3 === 875721283) {
           return self2._readCrxHeader();
         }
-        if (signature2 === 67324752) {
+        if (signature3 === 67324752) {
           return self2._readFile();
-        } else if (signature2 === 33639248) {
+        } else if (signature3 === 33639248) {
           self2.__ended = true;
           return self2._readCentralDirectoryFileHeader();
-        } else if (signature2 === 101010256) {
+        } else if (signature3 === 101010256) {
           return self2._readEndOfCentralDirectoryRecord();
         } else if (self2.__ended) {
           return self2.pull(endDirectorySignature).then(function() {
             return self2._readEndOfCentralDirectoryRecord();
           });
         } else
-          self2.emit("error", new Error("invalid signature: 0x" + signature2.toString(16)));
+          self2.emit("error", new Error("invalid signature: 0x" + signature3.toString(16)));
       });
     };
     Parse.prototype._readCrxHeader = function() {
@@ -78738,7 +78738,7 @@ var require_graceful_fs2 = __commonJS({
         setTimeout(flush);
         return;
       }
-      open(path4, flags, mode, function(er, fd) {
+      open2(path4, flags, mode, function(er, fd) {
         if (er && er.code === "EMFILE" && fs._curOpen > fs.MIN_MAX_OPEN) {
           fs.MAX_OPEN = fs._curOpen - 1;
           return fs.open(path4, flags, mode, cb);
@@ -78746,7 +78746,7 @@ var require_graceful_fs2 = __commonJS({
         cb(er, fd);
       });
     }
-    function open(path4, flags, mode, cb) {
+    function open2(path4, flags, mode, cb) {
       cb = cb || noop;
       fs._curOpen++;
       originalOpen.call(fs, path4, flags, mode, function(er, fd) {
@@ -78768,7 +78768,7 @@ var require_graceful_fs2 = __commonJS({
       while (fs._curOpen < fs.MAX_OPEN) {
         var req = queue2.shift();
         if (!req) return;
-        open(req.path, req.flags || "r", req.mode || 511, req.cb);
+        open2(req.path, req.flags || "r", req.mode || 511, req.cb);
       }
     }
     fs.close = function(fd, cb) {
@@ -78964,8 +78964,8 @@ var require_rimraf = __commonJS({
     } catch (er) {
       fs = __require("fs");
     }
-    var lstat2 = process.platform === "win32" ? "stat" : "lstat";
-    var lstatSync = lstat2 + "Sync";
+    var lstat3 = process.platform === "win32" ? "stat" : "lstat";
+    var lstatSync = lstat3 + "Sync";
     var timeout2 = 0;
     exports2.EMFILE_MAX = 1e3;
     exports2.BUSYTRIES_MAX = 3;
@@ -78993,7 +78993,7 @@ var require_rimraf = __commonJS({
       });
     }
     function rimraf_(p, cb) {
-      fs[lstat2](p, function(er, s) {
+      fs[lstat3](p, function(er, s) {
         if (er) {
           if (er.code === "ENOENT") return cb();
           return cb(er);
@@ -81343,13 +81343,13 @@ var require_directory = __commonJS({
     var path4 = __require("path");
     var Writer = require_fstream().Writer;
     var parseDateTime = require_parseDateTime();
-    var signature2 = Buffer14.alloc(4);
-    signature2.writeUInt32LE(101010256, 0);
+    var signature3 = Buffer14.alloc(4);
+    signature3.writeUInt32LE(101010256, 0);
     function getCrxHeader(source) {
       var sourceStream = source.stream(0).pipe(PullStream());
       return sourceStream.pull(4).then(function(data) {
-        var signature3 = data.readUInt32LE(0);
-        if (signature3 === 875721283) {
+        var signature4 = data.readUInt32LE(0);
+        if (signature4 === 875721283) {
           var crxHeader;
           return sourceStream.pull(12).then(function(data2) {
             crxHeader = binary.parse(data2).word32lu("version").word32lu("pubKeyLength").word32lu("signatureLength").vars;
@@ -81389,7 +81389,7 @@ var require_directory = __commonJS({
         source.stream(Math.max(0, size - tailSize)).on("error", function(error51) {
           endDir.emit("error", error51);
         }).pipe(endDir);
-        return endDir.pull(signature2);
+        return endDir.pull(signature3);
       }).then(function() {
         return Promise2.props({ directory: endDir.pull(22), crxHeader });
       }).then(function(d) {
@@ -82112,7 +82112,7 @@ var require_worksheet_reader = __commonJS({
         if (!emitSheet && !emitHyperlinks && !hyperlinks) {
           return;
         }
-        const { sharedStrings, styles, properties } = this.workbook;
+        const { sharedStrings, styles: styles2, properties } = this.workbook;
         let inCols = false;
         let inRows = false;
         let inHyperlinks = false;
@@ -82153,7 +82153,7 @@ var require_worksheet_reader = __commonJS({
                       }
                       if (node.attributes.s) {
                         const styleId = parseInt(node.attributes.s, 10);
-                        const style = styles.getStyleModel(styleId);
+                        const style = styles2.getStyleModel(styleId);
                         if (style) {
                           row.style = style;
                         }
@@ -82240,7 +82240,7 @@ var require_worksheet_reader = __commonJS({
                       const address = colCache.decodeAddress(c.ref);
                       const cell = row.getCell(address.col);
                       if (c.s) {
-                        const style = styles.getStyleModel(c.s);
+                        const style = styles2.getStyleModel(c.s);
                         if (style) {
                           cell.style = style;
                         }
@@ -82750,7 +82750,8 @@ var require_excel = __commonJS({
 });
 
 // src/bin.ts
-import { access as access2, mkdir as mkdir8, readFile as readFile9, rm as rm5, writeFile as writeFile5 } from "fs/promises";
+import { existsSync as existsSync4 } from "fs";
+import { access as access2, mkdir as mkdir8, readFile as readFile9, rm as rm5, writeFile as writeFile6 } from "fs/promises";
 import { dirname as dirname7, join as join9, resolve as resolve13 } from "path";
 import { fileURLToPath as fileURLToPath2 } from "url";
 
@@ -98191,16 +98192,537 @@ var import_exceljs = __toESM(require_excel(), 1);
 var import_jszip = __toESM(require_lib4(), 1);
 var import_exceljs2 = __toESM(require_excel(), 1);
 var import_jszip2 = __toESM(require_lib4(), 1);
-import { createHash, randomUUID } from "crypto";
-import { mkdir, readFile as readFile3, rename, rm } from "fs/promises";
+import { createHash as createHash2, randomUUID } from "crypto";
+import { mkdir, readFile as readFile3, rename, rm, writeFile } from "fs/promises";
 import { extname, dirname, resolve } from "path";
+import { createHash } from "crypto";
+import { lstat, open } from "fs/promises";
 import { createWriteStream } from "fs";
 import { pipeline } from "stream/promises";
 import { randomUUID as randomUUID2 } from "crypto";
-import { copyFile, mkdir as mkdir2, readFile as readFile22, realpath, rename as rename2, rm as rm2, stat, writeFile } from "fs/promises";
+import { copyFile, mkdir as mkdir2, readFile as readFile22, realpath, rename as rename2, rm as rm2, stat, writeFile as writeFile2 } from "fs/promises";
 import { dirname as dirname2, extname as extname2, isAbsolute, relative, resolve as resolve2, sep } from "path";
 var WORKSHEET_NAME = "Translations";
 var WORKBOOK_HEADERS = ["\u4E2D\u6587", "\u82F1\u6587", "\u622A\u56FE", "Key Path"];
+var viewerScript = String.raw`
+"use strict";
+const $ = selector => document.querySelector(selector);
+const table = $("#sheet"), grid = $(".grid"), dialog = $("#lightbox");
+const rows = Array.from(table.rows);
+const last = rows.length - 1;
+const headers = Array.from(table.tHead.querySelectorAll(".heading > span"), label => label.textContent);
+const images = Array.from(table.querySelectorAll("tbody img"));
+const shortcut = /Mac|iPad|iPhone/.test(navigator.platform) ? "⌘" : "Ctrl";
+$("#shortcut").textContent = shortcut + " + C";
+let messageTimer;
+
+function focusGrid() {
+  grid.focus({ preventScroll: true });
+}
+
+function notice(text) {
+  clearTimeout(messageTimer);
+  const message = $("#message");
+  message.textContent = text;
+  message.hidden = false;
+  messageTimer = setTimeout(() => { message.hidden = true; }, 2200);
+}
+
+// Row zero is the worksheet header. Column zero is Chinese, excluding
+// the visual row numbers on the left. Shift always extends the original anchor.
+let anchor, end, selection;
+function select(from, to) {
+  $("#message").hidden = true;
+  anchor = from;
+  end = to;
+  const top = Math.min(from[0], to[0]), bottom = Math.max(from[0], to[0]);
+  const left = Math.min(from[1], to[1]), right = Math.max(from[1], to[1]);
+  let count = 0;
+  for (const cell of table.querySelectorAll(".picked,.touched")) cell.className = "";
+  for (let i = top; i <= bottom; i++) {
+    const cells = rows[i].cells;
+    if (i > 0) cells[0].className = "touched";
+    for (let j = left; j <= right; j++) {
+      const cell = cells[j + 1];
+      if (j === 2 && cell.querySelector("img")) count++;
+      cell.className = "picked" + (i === top ? " t" : "") + (i === bottom ? " b" : "")
+        + (j === left ? " l" : "") + (j === right ? " r" : "");
+    }
+  }
+  if (top > 0) {
+    for (let j = left; j <= right; j++) rows[0].cells[j + 1].className = "touched";
+  }
+  const full = top === 0 && bottom === last && left === 0 && right === 3;
+  const summary = (bottom - top + 1) + " 行 × " + (right - left + 1) + " 列"
+    + (count ? "　·　" + count + " 张原图" : "");
+  selection = { top, bottom, left, right, summary };
+  $("#statusText").textContent = !last ? "暂无词条" : full ? "整表（含表头）　·　" + summary : "已选 " + summary;
+  $("#copy span").textContent = full ? "复制整表" : "复制选区";
+}
+
+function selectAll() {
+  focusGrid();
+  select([0, 0], [last, 3]);
+}
+function selectColumn(c) {
+  focusGrid();
+  select([last ? 1 : 0, c], [last, c]);
+}
+
+$("#all").onclick = selectAll;
+table.tHead.onclick = event => {
+  const header = event.target.closest("th");
+  if (header?.id === "corner") selectAll();
+  else if (header) selectColumn(+header.dataset.c);
+};
+table.tBodies[0].onclick = event => {
+  const label = event.target.closest("[data-row]");
+  if (label) {
+    focusGrid();
+    select([+label.dataset.row, 0], [+label.dataset.row, 3]);
+  }
+};
+
+if (images.length) {
+  const size = () => {
+    const rect = images[0].getBoundingClientRect();
+    $("#dimensions").textContent = Math.round(rect.width) + " × " + Math.round(rect.height);
+  };
+  new ResizeObserver(size).observe(images[0]);
+  for (const button of document.querySelectorAll("[data-w]")) {
+    button.onclick = () => {
+      const edge = table.tHead.getBoundingClientRect().bottom;
+      const current = rows.find(row => row.getBoundingClientRect().bottom > edge);
+      const before = current?.getBoundingClientRect().top;
+      for (const other of document.querySelectorAll("[data-w]")) {
+        other.setAttribute("aria-pressed", String(button === other));
+      }
+      const width = +button.dataset.w;
+      document.documentElement.style.setProperty("--shot", width + "px");
+      document.documentElement.style.setProperty("--ms", ({144:88, 208:120, 320:208})[width] + "px");
+      if (current) grid.scrollTop += current.getBoundingClientRect().top - before;
+      focusGrid();
+    };
+  }
+}
+
+// Keep extending the rectangle while the pointer is held at the grid edge.
+let drag, frame;
+function position(cell) {
+  return [+cell.dataset.r, +cell.dataset.c];
+}
+function followPointer() {
+  if (!drag) return;
+  const bounds = grid.getBoundingClientRect();
+  const top = table.tHead.getBoundingClientRect().bottom;
+  const left = $("#corner").getBoundingClientRect().right;
+  const { x, y } = drag;
+  const dx = x > bounds.right - 12 ? 15 : x < left ? -15 : 0;
+  const dy = y > bounds.bottom - 12 ? 16 : y < top ? -16 : 0;
+  if (dx || dy) grid.scrollBy(dx, dy);
+  const cell = document.elementFromPoint(
+    Math.min(bounds.right - 17, Math.max(left + 1, x)),
+    Math.min(bounds.bottom - 17, Math.max(top + 1, y))
+  )?.closest("td");
+  if (cell && table.contains(cell)) {
+    const next = position(cell);
+    if (next[0] !== end[0] || next[1] !== end[1]) select(anchor, next);
+  }
+  if (dx || dy) frame = requestAnimationFrame(followPointer);
+}
+
+table.addEventListener("pointerdown", event => {
+  const cell = event.target.closest("td");
+  if (!cell || event.button !== 0 || event.pointerType === "touch") return;
+  event.preventDefault();
+  focusGrid();
+  const p = position(cell);
+  select(event.shiftKey ? anchor : p, p);
+  drag = { x: event.clientX, y: event.clientY };
+});
+window.addEventListener("pointermove", event => {
+  if (!drag) return;
+  drag.x = event.clientX;
+  drag.y = event.clientY;
+  cancelAnimationFrame(frame);
+  followPointer();
+});
+function stopDrag() {
+  drag = null;
+  cancelAnimationFrame(frame);
+}
+window.addEventListener("pointerup", stopDrag);
+window.addEventListener("pointercancel", stopDrag);
+window.addEventListener("blur", stopDrag);
+
+// Preview only on a double click. A single click on an image can therefore
+// start or end a rectangular selection just like a click on a text cell.
+table.addEventListener("dblclick", event => {
+  if (dialog.open || event.shiftKey || event.button !== 0 || !event.target.closest(".shot")) return;
+  const cell = event.target.closest("td");
+  if (selection.top !== selection.bottom || selection.left !== selection.right) return;
+  event.preventDefault();
+  view(images.indexOf(cell.querySelector("img")));
+});
+let lastTap;
+table.addEventListener("click", event => {
+  const cell = event.target.closest("td");
+  if (!cell || event.pointerType !== "touch") return;
+  focusGrid();
+  const p = position(cell);
+  select(event.shiftKey ? anchor : p, p);
+  const shot = event.target.closest(".shot");
+  const time = performance.now();
+  if (!shot || event.shiftKey) lastTap = null;
+  else if (lastTap?.shot === shot && time - lastTap.time <= 400) {
+    lastTap = null;
+    view(images.indexOf(shot.querySelector("img")));
+  } else lastTap = { shot, time };
+});
+
+document.addEventListener("keydown", event => {
+  if (dialog.open) {
+    if (event.key === "ArrowLeft") view(previewIndex - 1);
+    if (event.key === "ArrowRight") view(previewIndex + 1);
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
+    event.preventDefault();
+    selectAll();
+    return;
+  }
+  if (event.target.matches("th") && ["Enter", " "].includes(event.key)) {
+    event.preventDefault();
+    event.target.click();
+    return;
+  }
+  if (event.target !== grid || !last) return;
+  if (event.key === "Enter" && end[1] === 2) {
+    event.preventDefault();
+    view(images.indexOf(rows[end[0]].querySelector("img")));
+    return;
+  }
+  const delta = {ArrowLeft:[0,-1], ArrowRight:[0,1], ArrowUp:[-1,0], ArrowDown:[1,0]}[event.key];
+  if (!delta) return;
+  event.preventDefault();
+  const next = [Math.min(last, Math.max(1, end[0] + delta[0])), Math.max(0, Math.min(3, end[1] + delta[1]))];
+  select(event.shiftKey ? anchor : next, next);
+  rows[next[0]].cells[next[1] + 1].scrollIntoView({ block: "nearest", inline: "nearest" });
+});
+
+// Rebuild just the selected rectangle. The clipboard must not include the
+// viewer's CSS sizes, buttons or numbers. Keep missing image cells in place.
+function clipboardContent() {
+  const result = document.createElement("table");
+  result.setAttribute("border", "1");
+  const plain = [];
+  const { top, bottom, left, right } = selection;
+  for (let i = top; i <= bottom; i++) {
+    const row = result.insertRow();
+    const fields = [];
+    for (let j = left; j <= right; j++) {
+      const source = rows[i].cells[j + 1];
+      const cell = row.insertCell();
+      const image = source.querySelector("img");
+      if (image) {
+        const original = document.createElement("img");
+        original.src = image.src;
+        original.alt = image.alt;
+        cell.append(original);
+        fields.push("");
+      } else {
+        const value = i ? source.textContent : headers[j];
+        cell.textContent = value;
+        if (!i) cell.style.fontWeight = "bold";
+        fields.push(value.replace(/[\r\n\t]+/g, " "));
+      }
+    }
+    plain.push(fields.join("\t"));
+  }
+  return { html: result.outerHTML, plain: plain.join("\n") };
+}
+
+document.addEventListener("copy", event => {
+  if (dialog.open || !selection || !event.clipboardData) return;
+  const { html, plain } = clipboardContent();
+  event.preventDefault();
+  event.clipboardData.setData("text/plain", plain);
+  event.clipboardData.setData("text/html", html);
+  notice("已复制 " + selection.summary);
+});
+async function copyNow() {
+  focusGrid();
+  // The synchronous copy event also works for offline file:// documents.
+  try { if (document.execCommand("copy")) return; } catch {}
+  try {
+    const { html, plain } = clipboardContent();
+    await navigator.clipboard.write([new ClipboardItem({
+      "text/html": new Blob([html], {type: "text/html"}),
+      "text/plain": new Blob([plain], {type: "text/plain"}),
+    })]);
+    notice("已复制 " + selection.summary);
+  } catch {
+    notice("请按 " + shortcut + " + C 复制选区");
+  }
+}
+$("#copy").onclick = copyNow;
+$("#shotCopy").onclick = () => { selectColumn(2); copyNow(); };
+
+let previewIndex = 0;
+function zoom(real) {
+  $(".viewer").classList.toggle("real", real);
+  $("#scale").textContent = real ? "适应窗口" : "原始尺寸";
+}
+function view(index) {
+  const image = images[index];
+  if (!image) return;
+  previewIndex = index;
+  $("#name").textContent = image.closest("tr").cells[1].textContent + "　·　" + image.alt;
+  $("#meta").textContent = (index + 1) + " / " + images.length + "　　"
+    + image.dataset.width + " × " + image.dataset.height + " px";
+  $("#raw").src = image.src;
+  $("#raw").alt = image.alt;
+  $("#download").href = image.src;
+  $("#download").download = image.alt.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_") + "." + image.dataset.ext;
+  $("#prev").disabled = index === 0;
+  $("#next").disabled = index === images.length - 1;
+  if (!dialog.open) {
+    zoom(false);
+    dialog.showModal();
+  }
+  $(".viewer").scrollTo(0, 0);
+}
+$("#close").onclick = () => dialog.close();
+$("#prev").onclick = () => view(previewIndex - 1);
+$("#next").onclick = () => view(previewIndex + 1);
+$("#scale").onclick = $("#raw").onclick = () => zoom(!$(".viewer").classList.contains("real"));
+dialog.addEventListener("close", focusGrid);
+dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
+if (last) select([1, 0], [1, 3]);
+else selectAll();
+`;
+var styles = `
+:root { color-scheme: light; --ink: #152e32; --sub: #596d72; --a: #08735f; --line: #dce5e5; --tone: #e7f6f0; --shot: 208px; --pad: 10px }
+* { box-sizing: border-box }
+body { margin: 0; background: #f5f8f8; color: var(--ink); font: 14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif; -webkit-font-smoothing: antialiased }
+button,a { font: inherit; color: inherit; cursor: pointer }
+button,a.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap; text-decoration: none; border: 1px solid #cddad9; background: #fff; font-size: 14px; font-weight: 530; border-radius: 8px; height: 37px; padding: 0 14px; transition: background .12s }
+svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none }
+button:hover,a.btn:hover { background: #edf5f3 }
+button:focus-visible,a:focus-visible,.grid:focus-visible,th:focus-visible { outline: 2px solid #08836d; outline-offset: 2px }
+button.primary { color: white; background: var(--a); border-color: var(--a) }
+button.primary:hover { background: #075743 }
+button:disabled { opacity: .45; cursor: default }
+main { max-width: 1352px; padding: 0 38px; margin: auto; display: flex; flex-direction: column; height: 100vh; height: 100dvh }
+header,.brand,.tools,.controls,.size,footer,.heading,.legend,dialog nav,dialog header { display: flex; align-items: center }
+header { justify-content: space-between; gap: 15px; flex-wrap: wrap; padding: 27px 0 18px }
+h1 { font-size: 23px; line-height: 1.25; letter-spacing: .2px; margin: 0; font-weight: 680 }
+.brand { gap: 11px }
+.logo { background: #067461; display: grid; place-items: center; color: #fff; width: 40px; height: 40px; border-radius: 11px }
+.logo svg { width: 26px; height: 26px }
+.brand small { font-size: 11px; letter-spacing: 1.2px; font-weight: 650; color: #617678; display: block; margin-bottom: 1px }
+.stats { font-size: 13px; color: #51666c; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 12px }
+.stats i { height: 13px; width: 1px; background: #ccdad8 }
+strong { font-weight: 650; color: #193839 }
+.tools { justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 14px }
+.legend,.controls { gap: 9px }
+.legend { color: var(--sub); font-size: 13px }
+.size { background: #e6ecec; padding: 3px; gap: 2px; border-radius: 9px }
+.size button { height: 29px; border: 0; background: transparent; font-size: 13px; padding: 0 13px; border-radius: 6px }
+.size button[aria-pressed=true] { background: white; box-shadow: 0 1px 3px #152e321a; font-weight: 650; color: #096653 }
+.size button:hover { color: var(--a) }
+#shotCopy { color: #126754 }
+.grid { flex: 1; min-height: 180px; border: 1px solid #d6e0df; border-radius: 12px; overflow: auto; scroll-padding: 46px 0 0 55px; background: white; box-shadow: 0 1px 3px #12332c06; overscroll-behavior: contain; scrollbar-color: #bccbc9 transparent; scrollbar-width: thin }
+table { table-layout: fixed; width: 100%; min-width: calc(592px + var(--shot)); border-spacing: 0; user-select: none; -webkit-user-select: none }
+th,td { text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; background: #fff; border: 0; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); padding: var(--pad) 20px; vertical-align: middle; position: relative }
+th:last-child,td:last-child { border-right: 0 }
+tbody tr:last-child>* { border-bottom: 0 }
+thead th { position: sticky; top: 0; background: #edf3f2; z-index: 3; height: 45px; cursor: pointer; font-weight: 600; font-size: 14px; color: #304c50; white-space: nowrap; padding: 0 20px }
+th:first-child { width: 55px; padding: 0; text-align: center; position: sticky; left: 0; cursor: pointer }
+thead th:first-child { z-index: 5 }
+th:first-child svg { vertical-align: middle }
+tbody th { background: #f7fafa; color: #6d8083; font: 12px ui-monospace,monospace; z-index: 1 }
+.heading { gap: 9px }
+.heading i { font: 11px ui-monospace,monospace; font-style: normal; color: #6c8385 }
+.heading svg { margin-left: auto; width: 16px; color: #487772 }
+td { font-size: 15px; cursor: cell }
+td[data-c="1"] { color: #465c60 }
+td[data-c="2"] { color: var(--sub); padding: var(--pad) 0; text-align: center }
+code { font: 13px ui-monospace,SFMono-Regular,Consolas,monospace; color: #23645d; word-break: break-all }
+tbody tr:hover td { background: #fafcfc }
+th:hover,th.touched { background: #d8eee7; color: #0b705b }
+#sheet .picked { background: var(--tone); border-color: transparent; box-shadow: inset var(--lx,0px) 0 #07856c,inset var(--rx,0px) 0 #07856c,inset 0 var(--ty,0px) #07856c,inset 0 var(--by,0px) #07856c,inset -1px -1px #cde9df }
+.l { --lx: 2px }
+.r { --rx: -2px }
+.t { --ty: 2px }
+.b { --by: -2px }
+.shot { display: block; position: relative; padding: 0; margin: auto; width: var(--shot); height: auto; border-radius: 5px; border: 0; cursor: cell; touch-action: manipulation; overflow: hidden; outline: 1px solid #152e321a; outline-offset: 0 }
+.shot img { display: block; width: 100%; height: auto; aspect-ratio: 8/5; object-fit: contain; pointer-events: none }
+.shot span { position: absolute; bottom: 6px; right: 6px; padding: 5px; color: white; background: #122f32d9; display: grid; place-items: center; border-radius: 5px; opacity: 0; transition: opacity .12s; pointer-events: none }
+.shot:hover span { opacity: 1 }
+footer { min-height: 49px; gap: 15px; justify-content: space-between; font-size: 12px; color: #5c6e74; flex-wrap: wrap; padding: 10px 1px }
+output { font-variant-numeric: tabular-nums; color: #087161; font-weight: 580 }
+kbd { font: 12px system-ui; border: 1px solid #cedad8; border-radius: 4px; padding: 0 4px; background: white }
+dialog { width: min(1540px,96vw); padding: 0; border: 0; color: var(--ink); border-radius: 14px; max-height: 95vh; box-shadow: 0 15px 80px #10272e26 }
+dialog::backdrop { background: #0b222acc }
+dialog header { padding: 15px 19px; gap: 12px }
+dialog header>div { min-width: 0; overflow-wrap: anywhere; max-height: 12vh; overflow: auto }
+dialog nav { gap: 8px }
+dialog h2 { margin: 0; font-size: 17px }
+dialog button,dialog a.btn { height: 34px; padding: 0 10px; font-size: 13px }
+dialog small { display: block; color: #607573; font-size: 12px; margin-top: 2px }
+.viewer { overflow: auto; display: flex; height: min(75vh,940px); background: #eaf0ef; border-top: 1px solid var(--line) }
+#raw { display: block; margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in }
+.real #raw { flex: none; max-width: none; max-height: none; cursor: zoom-out }
+.thin { font-size: 12px; color: #62797a }
+#message { position: fixed; left: 50%; bottom: 60px; transform: translateX(-50%); z-index: 9; color: white; background: #123e36; padding: 10px 20px; border-radius: 9px; box-shadow: 0 2px 8px #122e3321; pointer-events: none; white-space: nowrap; font-size: 14px }
+@media (max-width: 920px) {
+  main { padding: 0 16px }
+  .legend .thin,footer .help { display: none }
+  header { padding: 18px 0 14px }
+  h1 { font-size: 20px }
+  .tools { gap: 8px }
+  .controls { gap: 6px }
+  .controls button { padding: 0 10px }
+  footer { min-height: 40px }
+  .stats { font-size: 12px; gap: 9px }
+}
+@media (max-width: 690px) {
+  main { padding: 0 10px }
+  header { gap: 9px; padding: 14px 0 }
+  .stats { gap: 6px; font-size: 11px }
+  .stats .resolution,.stats i { display: none }
+  .tools { gap: 9px; margin-bottom: 10px }
+  .controls { width: 100% }
+  .controls button { font-size: 13px; padding: 0 8px; flex: 1; gap: 4px }
+  .legend .thin { display: inline }
+  dialog nav { flex-wrap: wrap; gap: 6px }
+  dialog header { padding: 10px }
+  dialog .viewer { height: 57vh }
+  button svg { width: 15px; height: 15px }
+  .brand small { font-size: 10px }
+  .logo { width: 34px; height: 34px }
+  #sheet { min-width: calc(220px + var(--ms,120px)) }
+  #sheet col:first-child { width: 30px !important }
+  #sheet col:nth-child(4) { width: calc(var(--ms,120px) + 12px) !important }
+  #sheet col:last-child { width: 21% !important }
+  #sheet th,#sheet td { font-size: 13px; padding: 6px }
+  #sheet th { height: 39px }
+  #sheet th:first-child { padding: 0; font-size: 11px }
+  #sheet code { font-size: 11px }
+  .heading { gap: 3px }
+  .heading i,.heading svg { display: none }
+  .shot { width: var(--ms,120px) }
+  footer { font-size: 11px }
+  #message { font-size: 12px }
+}
+@media (max-width: 365px) {
+  .stats,.controls svg { display: none }
+  .controls button { padding: 0 4px }
+}
+@media (max-height: 530px) {
+  header { padding: 7px 0 }
+  .brand small { display: none }
+  .logo { width: 32px; height: 32px }
+  footer { min-height: 31px; padding: 4px }
+  .tools { margin-bottom: 7px }
+}
+`;
+var signature = "<!doctype html>\n<!-- collect-i18n:translation-table -->";
+var scriptHash = createHash("sha256").update(viewerScript).digest("base64");
+async function checkHtmlDestination(file2) {
+  const stat22 = await lstat(file2).catch((error51) => {
+    if (error51.code !== "ENOENT") throw error51;
+    return void 0;
+  });
+  if (!stat22) return false;
+  if (stat22.isFile()) {
+    const handle = await open(file2, "r");
+    try {
+      const prefix = Buffer.alloc(signature.length);
+      await handle.read(prefix, 0, prefix.length, 0);
+      if (prefix.toString() === signature) return true;
+    } finally {
+      await handle.close();
+    }
+  }
+  throw new Error(`\u540C\u540D HTML \u5DF2\u5B58\u5728\u4E14\u4E0D\u5C5E\u4E8E\u672C\u5DE5\u5177\uFF0C\u8BF7\u66F4\u6362 Excel \u8F93\u51FA\u8DEF\u5F84\uFF1A${file2}`);
+}
+function escape(text2) {
+  return text2.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+function tableRow(row, index2) {
+  const { image } = row;
+  const key = escape(row.keyPath);
+  const shot = image ? `<button type="button" tabindex="-1" class="shot" title="\u5355\u51FB\u9009\u683C\uFF0C\u53CC\u51FB\u67E5\u770B\u539F\u56FE" aria-label="\u53CC\u51FB\u67E5\u770B ${key} \u539F\u56FE"><img draggable="false" src="data:image/${image.extension};base64,${image.base64}" alt="${key}" data-width="${image.width}" data-height="${image.height}" data-ext="${image.extension}"><span aria-hidden="true"><svg><use href="#expand"/></svg></span></button>` : escape(row.annotation);
+  const cells = [escape(row.chinese), escape(row.english), shot, `<code>${key}</code>`];
+  return `<tr><th scope="row" data-row="${index2}" title="\u9009\u62E9\u7B2C ${index2} \u6761">${String(index2).padStart(2, "0")}</th>` + cells.map((cell, c) => `<td data-r="${index2}" data-c="${c}">${cell}</td>`).join("") + "</tr>\n";
+}
+function* translationHtml(rows) {
+  const resolutions = /* @__PURE__ */ new Set();
+  let imageCount = 0;
+  for (const { image } of rows) {
+    if (image) {
+      imageCount++;
+      resolutions.add(`${image.width} \xD7 ${image.height}`);
+    }
+  }
+  const resolution = resolutions.size === 1 ? `\u539F\u56FE ${[...resolutions][0]} px` : "\u4FDD\u7559\u539F\u59CB\u5C3A\u5BF8";
+  const columnHeaders = WORKBOOK_HEADERS.map(
+    (name, c) => `<th data-r="0" data-c="${c}" scope="col" tabindex="0" title="\u9009\u62E9${name}\u5217"><span class="heading"><i>${"ABCD"[c]}</i><span>${name}</span>${c === 2 ? '<svg><use href="#imageIcon"/></svg>' : ""}</span></th>`
+  ).join("\n");
+  yield `${signature}
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-${scriptHash}'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>\u7FFB\u8BD1\u8BCD\u6761\u4E0E\u622A\u56FE \xB7 Collect I18n</title>
+<style>${styles}</style>
+</head>
+<body>
+<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden"><defs>
+<symbol id="copyIcon" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1"/></symbol>
+<symbol id="imageIcon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m4 18 4-4 3 3 5-6 5 6"/></symbol>
+<symbol id="expand" viewBox="0 0 24 24"><path d="M14 4h6v6m-6 0 6-6M10 20H4v-6m6 0-6 6"/></symbol>
+<symbol id="gridIcon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/></symbol>
+</defs></svg>
+<main>
+<header>
+<div class="brand"><span class="logo"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M3 10V6a3 3 0 0 1 3-3h4m8 0h4a3 3 0 0 1 3 3v4m0 8v4a3 3 0 0 1-3 3h-4m-8 0H6a3 3 0 0 1-3-3v-4M9 11h10v6H9z"/></svg></span><div><small>COLLECT I18N</small><h1>\u7FFB\u8BD1\u8BCD\u6761\u4E0E\u622A\u56FE</h1></div></div>
+<div class="stats"><span><strong>${rows.length}</strong> \u4E2A\u8BCD\u6761</span><i></i><span><strong>${imageCount}</strong> \u5F20\u622A\u56FE</span>${imageCount ? `<i></i><span class="resolution">${resolution}</span>` : ""}</div>
+</header>
+<section class="tools" aria-label="\u8868\u683C\u5DE5\u5177">
+<div class="legend" ${imageCount ? "" : 'style="display:none"'}>\u9884\u89C8\u5927\u5C0F<div class="size" role="group" aria-label="\u622A\u56FE\u9884\u89C8\u5927\u5C0F"><button data-w="144" aria-pressed="false">\u5C0F</button><button data-w="208" aria-pressed="true">\u4E2D</button><button data-w="320" aria-pressed="false">\u5927</button></div><span id="dimensions" class="thin"></span></div>
+<div class="controls">
+<button id="all" title="\u542B\u8868\u5934\u9009\u4E2D\u6240\u6709\u884C"><svg><use href="#gridIcon"/></svg>\u9009\u62E9\u6574\u8868</button>
+<button id="shotCopy" title="\u590D\u5236\u622A\u56FE\u5217\uFF0C\u4E0D\u542B\u8868\u5934" ${imageCount ? "" : "disabled"}><svg><use href="#imageIcon"/></svg>\u590D\u5236\u622A\u56FE\u5217</button>
+<button id="copy" class="primary"><svg><use href="#copyIcon"/></svg><span>\u590D\u5236\u9009\u533A</span></button>
+</div></section>
+<div class="grid" tabindex="0" role="region" aria-label="\u8BCD\u6761\u8868\u683C\uFF0C\u53EF\u62D6\u52A8\u9009\u62E9\u533A\u57DF\uFF0C\u6309 Ctrl \u6216 Command \u52A0 C \u590D\u5236">
+<table id="sheet" aria-label="\u7FFB\u8BD1\u8BCD\u6761\u53CA\u539F\u56FE">
+<colgroup><col style="width:54px"><col><col><col style="width:calc(var(--shot) + 66px)"><col style="width:24%"></colgroup>
+<thead><tr><th id="corner" tabindex="0" aria-label="\u9009\u62E9\u6574\u8868" title="\u9009\u62E9\u6574\u8868"><svg><use href="#gridIcon"/></svg></th>
+${columnHeaders}
+</tr></thead>
+<tbody>`;
+  for (let i = 0; i < rows.length; i++) yield tableRow(rows[i], i + 1);
+  yield `</tbody>
+</table></div>
+<footer><output id="statusText" aria-live="polite"></output><span class="help">\u5355\u51FB\u9009\u683C\uFF0C\u6309\u4F4F <kbd>Shift</kbd> \u70B9\u9009\u53E6\u4E00\u89D2\uFF0C\u53CC\u51FB\u622A\u56FE\u67E5\u770B\u539F\u56FE\u3002\u6309 <kbd id="shortcut">Ctrl + C</kbd> \u590D\u5236\u3002</span></footer>
+</main>
+<div id="message" role="status" hidden></div>
+<dialog id="lightbox" aria-labelledby="name">
+<header><div><h2 id="name"></h2><small id="meta"></small></div><nav>
+<button id="prev" aria-label="\u4E0A\u4E00\u5F20">\u2190</button><button id="next" aria-label="\u4E0B\u4E00\u5F20">\u2192</button>
+<button id="scale">\u539F\u59CB\u5C3A\u5BF8</button><a class="btn" id="download" download>\u4E0B\u8F7D\u539F\u56FE</a><button id="close" aria-label="\u5173\u95ED\u539F\u56FE">\u5173\u95ED</button>
+</nav></header>
+<div class="viewer"><img id="raw" alt=""></div>
+</dialog>
+<script>${viewerScript}</script>
+</body></html>`;
+}
 var EMU_PER_PIXEL = 9525;
 var POINTS_PER_PIXEL = 72 / 96;
 var MARGIN = 8;
@@ -98313,8 +98835,15 @@ function validateRows(rows) {
     seen.add(row.keyPath);
   }
 }
+function htmlPathForWorkbook(outputPath) {
+  return resolve(outputPath).replace(/\.xlsx$/i, "") + ".html";
+}
 async function exportTranslationWorkbook(rows, outputPath) {
   validateRows(rows);
+  const resolvedOutput = resolve(outputPath);
+  if (/\.html?$/i.test(resolvedOutput)) throw new Error("\u8BF7\u6307\u5B9A Excel \u8F93\u51FA\u8DEF\u5F84\uFF08.xlsx\uFF09\uFF0CHTML \u4F1A\u540C\u6B65\u751F\u6210");
+  const htmlPath = htmlPathForWorkbook(resolvedOutput);
+  const htmlRows = [];
   const workbook = new import_exceljs.default.Workbook();
   workbook.creator = "";
   workbook.lastModifiedBy = "";
@@ -98356,6 +98885,7 @@ async function exportTranslationWorkbook(rows, outputPath) {
     manual: 0
   };
   for (const source of orderedRows) {
+    let image;
     const row = worksheet.addRow([
       source.chinese,
       // Every export is a clean translation task. Existing en-us values are
@@ -98381,14 +98911,15 @@ async function exportTranslationWorkbook(rows, outputPath) {
         if (!imageMatchesExtension(buffer, extension)) {
           throw new Error(`Screenshot content does not match its extension: ${source.screenshotPath}`);
         }
-        if (source.screenshotSha256 && createHash("sha256").update(buffer).digest("hex") !== source.screenshotSha256) {
+        if (source.screenshotSha256 && createHash2("sha256").update(buffer).digest("hex") !== source.screenshotSha256) {
           throw new Error(`Screenshot integrity check failed for Key Path: ${source.keyPath}`);
         }
-        const imageId = workbook.addImage({ base64: buffer.toString("base64"), extension });
         const dimensions = imageDimensions(buffer, extension);
         if (!dimensions || !dimensions.width || !dimensions.height) {
           throw new Error(`Unable to read screenshot dimensions: ${source.screenshotPath}`);
         }
+        image = { base64: buffer.toString("base64"), extension, ...dimensions };
+        const imageId = workbook.addImage({ base64: image.base64, extension });
         addScreenshot(worksheet, row, imageId, dimensions, source.keyPath);
         imageCount += 1;
         stats.captured += 1;
@@ -98417,22 +98948,44 @@ async function exportTranslationWorkbook(rows, outputPath) {
       cell.alignment = { vertical: "middle", horizontal: "center" };
       cell.font = { italic: true, color: { argb: "FF6B7280" } };
     }
+    htmlRows.push({
+      chinese: row.getCell(1).text,
+      english: row.getCell(2).text,
+      annotation: row.getCell(3).text,
+      keyPath: source.keyPath,
+      image
+    });
     applyCellBorders(worksheet, row.number, worksheet.rowCount, 4);
   }
   if (imageCount) {
     worksheet.views = [{ state: "frozen", ySplit: 1, showGridLines: false, zoomScale: 75, zoomScaleNormal: 100 }];
   }
   if (worksheet.rowCount === orderedRows.length + 1) worksheet.autoFilter = { from: "A1", to: "D1" };
-  const resolvedOutput = resolve(outputPath);
   await mkdir(dirname(resolvedOutput), { recursive: true });
-  const temporary = `${resolvedOutput}.${process.pid}.${randomUUID()}.tmp`;
+  const suffix = `.${process.pid}.${randomUUID()}.tmp`;
+  const temporary = resolvedOutput + suffix;
+  const temporaryHtml = htmlPath + suffix;
+  const previousHtml = temporaryHtml + ".previous";
   try {
     await writeWorkbook(workbook, temporary, imageCount);
-    await rename(temporary, resolvedOutput);
+    await writeFile(temporaryHtml, translationHtml(htmlRows), { flag: "wx", mode: 384 });
+    const replacing = await checkHtmlDestination(htmlPath);
+    if (replacing) await rename(htmlPath, previousHtml);
+    let publishedHtml = false;
+    try {
+      await rename(temporaryHtml, htmlPath);
+      publishedHtml = true;
+      await rename(temporary, resolvedOutput);
+    } catch (error51) {
+      if (replacing) await rename(previousHtml, htmlPath);
+      else if (publishedHtml) await rm(htmlPath, { force: true });
+      throw error51;
+    }
+    if (replacing) await rm(previousHtml, { force: true });
   } finally {
-    await rm(temporary, { force: true });
+    await Promise.all([rm(temporary, { force: true }), rm(temporaryHtml, { force: true })]);
   }
-  return { outputPath: resolvedOutput, rowCount: orderedRows.length, imageCount, stats };
+  return { outputPath: resolvedOutput, htmlPath, rowCount: orderedRows.length, imageCount, stats };
 }
 function text(value) {
   if (value == null) return "";
@@ -98583,7 +99136,7 @@ async function writeChanges(changes, englishRoot, backup) {
   try {
     for (const file2 of staged) {
       await mkdir2(dirname2(file2.targetFile), { recursive: true });
-      await writeFile(file2.temporary, file2.body, { encoding: "utf8", flag: "wx" });
+      await writeFile2(file2.temporary, file2.body, { encoding: "utf8", flag: "wx" });
     }
     if (backup) {
       for (const file2 of staged) {
@@ -98600,7 +99153,7 @@ async function writeChanges(changes, englishRoot, backup) {
       for (const file2 of committed.reverse()) {
         if (file2.existed && file2.original) {
           const rollback = `${file2.targetFile}.${process.pid}.${randomUUID2()}.rollback`;
-          await writeFile(rollback, file2.original, { flag: "wx" });
+          await writeFile2(rollback, file2.original, { flag: "wx" });
           await rename2(rollback, file2.targetFile);
         } else {
           await rm2(file2.targetFile, { force: true });
@@ -98779,8 +99332,8 @@ async function importTranslationWorkbook(options) {
 }
 
 // ../runner/dist/index.js
-import { createHash as createHash2, randomUUID as randomUUID3 } from "crypto";
-import { mkdir as mkdir3, readFile as readFile4, rename as rename3, rm as rm3, writeFile as writeFile2 } from "fs/promises";
+import { createHash as createHash3, randomUUID as randomUUID3 } from "crypto";
+import { mkdir as mkdir3, readFile as readFile4, rename as rename3, rm as rm3, writeFile as writeFile3 } from "fs/promises";
 import { resolve as resolve3 } from "path";
 var mockRuleSchema = MockRuleSchema;
 var triggerPlanSchema = TriggerPlanSchema;
@@ -99790,15 +100343,15 @@ var BrowserCollector = class {
     let previousSignature = "";
     let stableSince = Date.now();
     while (Date.now() < deadline) {
-      const signature2 = latest.snapshots.filter(
+      const signature3 = latest.snapshots.filter(
         (snapshot) => snapshot.key && snapshot.connected !== false && Boolean(snapshot.rect && snapshot.rect.width > 0 && snapshot.rect.height > 0)
       ).map(
         (snapshot) => `${snapshot.key}:${snapshot.visible ? 1 : 0}`
       ).sort().join("|");
-      if (signature2 && signature2 === previousSignature) {
+      if (signature3 && signature3 === previousSignature) {
         if (Date.now() - stableSince >= quietMs) return latest;
       } else {
-        previousSignature = signature2;
+        previousSignature = signature3;
         stableSince = Date.now();
       }
       await this.activePage.waitForTimeout(100);
@@ -100178,14 +100731,14 @@ var BrowserCollector = class {
       await this.liveTarget(resolvedTarget.key, resolvedTarget);
       const after = await this.sampleTargetAndFrame(rect);
       if (after.targetBlocked || after.overlayRects.some((overlay) => !sameRectIn(overlay, gate.overlayRects))) continue;
-      const screenshotSha256 = createHash2("sha256").update(screenshot).digest("hex");
+      const screenshotSha256 = createHash3("sha256").update(screenshot).digest("hex");
       const screenshotPath = resolve3(
         this.options.artifactDir,
         `${safeFilePart(resolvedTarget.key)}-${screenshotSha256}.png`
       );
       const temporaryPath = resolve3(this.options.artifactDir, `${randomUUID3()}.tmp.png`);
       try {
-        await writeFile2(temporaryPath, screenshot, { flag: "wx" });
+        await writeFile3(temporaryPath, screenshot, { flag: "wx" });
         await rename3(temporaryPath, screenshotPath);
       } catch (error51) {
         await rm3(temporaryPath, { force: true }).catch(() => void 0);
@@ -100214,7 +100767,7 @@ var BrowserCollector = class {
 };
 
 // src/config.ts
-import { access, mkdir as mkdir4, readFile as readFile5, readdir, writeFile as writeFile3 } from "fs/promises";
+import { access, mkdir as mkdir4, readFile as readFile5, readdir, writeFile as writeFile4 } from "fs/promises";
 import { createServer } from "net";
 import { dirname as dirname3, isAbsolute as isAbsolute2, join, relative as relative2, resolve as resolve4, sep as sep2 } from "path";
 var CONFIG_DIRECTORY = ".collect-i18n";
@@ -100305,7 +100858,7 @@ async function saveConfig(config2) {
   const parsed = ProjectConfigSchema.parse(config2);
   const file2 = configPath(parsed.projectRoot);
   await mkdir4(dirname3(file2), { recursive: true });
-  await writeFile3(file2, `${JSON.stringify(parsed, null, 2)}
+  await writeFile4(file2, `${JSON.stringify(parsed, null, 2)}
 `, "utf8");
   return file2;
 }
@@ -100374,12 +100927,12 @@ import { readFile as readFile6 } from "fs/promises";
 import { join as join3, resolve as resolve6 } from "path";
 
 // src/state-root.ts
-import { createHash as createHash3 } from "crypto";
+import { createHash as createHash4 } from "crypto";
 import { homedir } from "os";
 import { join as join2, resolve as resolve5 } from "path";
 function resolveStateRoot(projectRoot) {
   const base = process.env.COLLECT_I18N_STATE_DIR ? resolve5(process.env.COLLECT_I18N_STATE_DIR) : join2(homedir(), ".collect-i18n");
-  const hash2 = createHash3("sha256").update(resolve5(projectRoot)).digest("hex").slice(0, 16);
+  const hash2 = createHash4("sha256").update(resolve5(projectRoot)).digest("hex").slice(0, 16);
   return join2(base, "projects", hash2);
 }
 function legacyStateRoot(projectRoot) {
@@ -100417,9 +100970,9 @@ async function callService(projectRoot, path4, init) {
 }
 
 // src/service.ts
-import { createHash as createHash5, randomBytes as randomBytes2, randomUUID as randomUUID6, timingSafeEqual as timingSafeEqual2 } from "crypto";
+import { createHash as createHash6, randomBytes as randomBytes2, randomUUID as randomUUID6, timingSafeEqual as timingSafeEqual2 } from "crypto";
 import { createReadStream } from "fs";
-import { mkdir as mkdir6, readFile as readFile7, realpath as realpath2, stat as stat2, writeFile as writeFile4 } from "fs/promises";
+import { mkdir as mkdir6, readFile as readFile7, realpath as realpath2, stat as stat2, writeFile as writeFile5 } from "fs/promises";
 import { createServer as createHttpServer } from "http";
 import { dirname as dirname6, isAbsolute as isAbsolute3, join as join7, normalize, relative as relative3, resolve as resolve11 } from "path";
 import { createRequire } from "module";
@@ -100434,7 +100987,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { resolve as resolve7 } from "path";
 var probe = "/.well-known/collect-i18n";
 var challenge = "x-collect-i18n-challenge";
-var signature = "x-collect-i18n-proof";
+var signature2 = "x-collect-i18n-proof";
 var baseHeader = "x-collect-i18n-base";
 function proof(token, root, origin, base, nonce) {
   return createHmac("sha256", token).update(JSON.stringify([probe, resolve7(root), origin, base, nonce])).digest();
@@ -100456,7 +101009,7 @@ function registerServerProbe(server, root) {
     res.writeHead(204, {
       "cache-control": "no-store",
       [baseHeader]: base,
-      [signature]: proof(token, root, origin, base, nonce).toString("hex")
+      [signature2]: proof(token, root, origin, base, nonce).toString("hex")
     });
     res.end();
   });
@@ -100477,7 +101030,7 @@ async function verifyExistingViteServer(root, origin) {
     signal: AbortSignal.timeout(3e3)
   }).catch(() => void 0);
   const base = response?.headers.get(baseHeader);
-  const received = response?.headers.get(signature);
+  const received = response?.headers.get(signature2);
   if (response?.status !== 204 || !base || !received || !/^[a-f0-9]{64}$/.test(received) || !timingSafeEqual(Buffer.from(received, "hex"), proof(token, root, url2.origin, base, nonce))) {
     throw new Error(`\u65E0\u6CD5\u786E\u8BA4 ${url2.origin} \u662F\u5F53\u524D\u9879\u76EE\u7684 Key Marker \u670D\u52A1\u3002\u8BF7\u68C0\u67E5\u63D2\u4EF6\u548C\u5171\u4EAB\u4EE4\u724C\uFF0C\u6216\u53D6\u6D88 COLLECT_I18N_REUSE_SERVER \u4EE5\u81EA\u52A8\u542F\u52A8\u72EC\u7ACB\u670D\u52A1\u3002`);
   }
@@ -100593,7 +101146,7 @@ function collectI18nKeyPlugin(options) {
 }
 
 // src/store.ts
-import { createHash as createHash4, randomUUID as randomUUID4 } from "crypto";
+import { createHash as createHash5, randomUUID as randomUUID4 } from "crypto";
 import { cpSync, existsSync as existsSync2 } from "fs";
 import { mkdir as mkdir5 } from "fs/promises";
 import { join as join4, resolve as resolve8 } from "path";
@@ -100634,9 +101187,9 @@ function representativeRouteTasks(candidates, anchor, limit = 12) {
   const signatures = /* @__PURE__ */ new Set();
   for (const task of ordered) {
     const section = task.keyPath.split(".").slice(0, 2).join(".");
-    const signature2 = section;
-    if (task.id !== anchor.id && signatures.has(signature2)) continue;
-    signatures.add(signature2);
+    const signature3 = section;
+    if (task.id !== anchor.id && signatures.has(signature3)) continue;
+    signatures.add(signature3);
     selected.push(task);
     if (selected.length >= bounded2) return selected;
   }
@@ -100674,7 +101227,7 @@ function agentTaskPriority(task) {
   return (task.attempts > 0 ? 1e5 : 0) + agentActionScore(task) + Math.min(reliableRoutes, 2) * 300 + 0;
 }
 function stableId(prefix, value) {
-  return `${prefix}_${createHash4("sha256").update(value).digest("hex").slice(0, 20)}`;
+  return `${prefix}_${createHash5("sha256").update(value).digest("hex").slice(0, 20)}`;
 }
 function parseJson(value, fallback2) {
   if (typeof value !== "string" || !value) return fallback2;
@@ -101677,7 +102230,7 @@ function releaseExitedServiceLock(projectRoot, sessionId, pid) {
 }
 
 // src/vite-cache.ts
-import { lstat } from "fs/promises";
+import { lstat as lstat2 } from "fs/promises";
 import { dirname as dirname5, join as join6, resolve as resolve10 } from "path";
 function isConfigTempWriteDenied(error51, modules) {
   const { code, path: path4 } = error51 ?? {};
@@ -101687,7 +102240,7 @@ function isConfigTempWriteDenied(error51, modules) {
 }
 async function createCollectorViteServer(vite, stateRoot, config2) {
   const modules = resolve10(config2.root, "node_modules");
-  const linked = await lstat(modules).then((info) => info.isSymbolicLink(), (error51) => {
+  const linked = await lstat2(modules).then((info) => info.isSymbolicLink(), (error51) => {
     if (error51.code === "ENOENT") return false;
     throw error51;
   });
@@ -101893,10 +102446,11 @@ var LocalService = class {
   constructor(options) {
     this.options = options;
     this.capability = options.capability ?? randomBytes2(32).toString("base64url");
-    this.capabilityCookie = `${CAPABILITY_COOKIE_PREFIX}${createHash5("sha256").update(this.capability).digest("hex").slice(0, 16)}`;
+    this.capabilityCookie = `${CAPABILITY_COOKIE_PREFIX}${createHash6("sha256").update(this.capability).digest("hex").slice(0, 16)}`;
   }
   options;
   collectors = /* @__PURE__ */ new Map();
+  downloads = /* @__PURE__ */ new Map();
   capability;
   capabilityCookie;
   vite;
@@ -102725,6 +103279,12 @@ var LocalService = class {
     const englishRoot = chineseFile.namespace === "" ? chineseFile.localeDirectory : join7(dirname6(chineseFile.localeDirectory), "en-us");
     return { projectRoot, englishRoot };
   }
+  async exportSession(sessionId, destination) {
+    const { projectRoot, englishRoot } = await this.localeRoots(sessionId);
+    const output2 = await resolveStateFile(projectRoot, destination, false);
+    await resolveStateFile(projectRoot, htmlPathForWorkbook(output2), false);
+    return exportTranslationWorkbook(this.store.localeCatalog(sessionId, englishRoot), output2);
+  }
   async route(request, response) {
     const url2 = new URL(request.url ?? "/", this.serviceUrl ?? "http://127.0.0.1");
     if (url2.pathname === "/auth" && request.method === "GET") {
@@ -102861,22 +103421,33 @@ var LocalService = class {
     if (url2.pathname === "/api/export" && request.method === "POST") {
       const body = await bodyJson(request);
       const sessionId = String(body.sessionId ?? this.options.sessionId);
-      const roots = await this.localeRoots(sessionId);
-      const rows = store.localeCatalog(sessionId, roots.englishRoot);
-      const output2 = await resolveStateFile(roots.projectRoot, String(body.output ?? join7(roots.projectRoot, ".collect-i18n", "translations.xlsx")), false);
-      sendJson(response, 200, { ok: true, data: await exportTranslationWorkbook(rows, output2) });
+      const output2 = String(body.output ?? join7(".collect-i18n", "translations.xlsx"));
+      sendJson(response, 200, { ok: true, data: await this.exportSession(sessionId, output2) });
       return;
     }
     if (url2.pathname === "/api/export-file" && request.method === "GET") {
       const sessionId = url2.searchParams.get("session") ?? this.options.sessionId;
-      const roots = await this.localeRoots(sessionId);
-      const rows = store.localeCatalog(sessionId, roots.englishRoot);
-      const exportDirectory = join7(roots.projectRoot, ".collect-i18n", "exports");
-      await mkdir6(exportDirectory, { recursive: true });
-      const output2 = join7(exportDirectory, `${sessionId}.xlsx`);
-      await exportTranslationWorkbook(rows, output2);
-      response.writeHead(200, { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "content-disposition": `attachment; filename="collect-i18n-${sessionId}.xlsx"` });
-      const stream = createReadStream(output2);
+      const format = url2.searchParams.get("format") ?? "xlsx";
+      if (!/^[A-Za-z0-9_-]+$/.test(sessionId) || format !== "xlsx" && format !== "html") {
+        sendJson(response, 400, { ok: false, error: { code: "invalid_query_parameter", message: "\u8BF7\u6307\u5B9A\u6709\u6548\u7684\u4F1A\u8BDD ID \u548C\u4E0B\u8F7D\u683C\u5F0F\uFF08xlsx \u6216 html\uFF09" } });
+        return;
+      }
+      let pending = this.downloads.get(sessionId);
+      if (!pending) {
+        pending = this.exportSession(sessionId, join7(".collect-i18n", "exports", `${sessionId}.xlsx`)).finally(() => this.downloads.delete(sessionId));
+        this.downloads.set(sessionId, pending);
+      }
+      const files = await pending;
+      const html = format === "html";
+      response.writeHead(200, {
+        "content-type": html ? "text/html; charset=utf-8" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "content-disposition": `attachment; filename="collect-i18n-${sessionId}.${format}"`,
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        // Only downloaded files may run the offline viewer, never the authenticated Studio origin.
+        ...html && { "content-security-policy": "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'" }
+      });
+      const stream = createReadStream(html ? files.htmlPath : files.outputPath);
       stream.on("error", (error51) => {
         if (!response.headersSent) {
           response.writeHead(500, { "content-type": "application/json; charset=utf-8" });
@@ -102904,7 +103475,7 @@ var LocalService = class {
       const uploadDirectory = join7(roots.projectRoot, ".collect-i18n", "imports");
       await mkdir6(uploadDirectory, { recursive: true });
       const file2 = join7(uploadDirectory, `${Date.now()}-${randomUUID6().slice(0, 8)}-translation-return.xlsx`);
-      await writeFile4(file2, await bodyBuffer(request));
+      await writeFile5(file2, await bodyBuffer(request));
       const catalog = store.localeCatalog(sessionId, roots.englishRoot);
       const result = await importTranslationWorkbook({ workbookPath: file2, catalog, englishRoot: roots.englishRoot, apply: url2.searchParams.get("apply") === "true", backup: true });
       sendJson(response, 200, { ok: true, data: result });
@@ -103143,6 +103714,10 @@ async function executeRunPlans(store, projectRoot, sessionId, plans, deadlineAt)
 }
 
 // src/bin.ts
+var studioDirectory = fileURLToPath2(new URL(
+  existsSync4(new URL("./bootstrap.mjs", import.meta.url)) ? "./studio/" : "../../../apps/studio/dist/",
+  import.meta.url
+));
 function output(command, name, data, warnings = []) {
   const options = command.optsWithGlobals();
   if (options.json) process.stdout.write(`${JSON.stringify(commandSuccess(name, data, warnings))}
@@ -103217,7 +103792,7 @@ async function retireStaleDescriptor(projectRoot) {
 }
 async function writeDescriptor(projectRoot, descriptor) {
   await mkdir8(dirname7(serviceDescriptorPath(projectRoot)), { recursive: true });
-  await writeFile5(serviceDescriptorPath(projectRoot), `${JSON.stringify(descriptor, null, 2)}
+  await writeFile6(serviceDescriptorPath(projectRoot), `${JSON.stringify(descriptor, null, 2)}
 `, { encoding: "utf8", mode: 384 });
 }
 async function startBackground(projectRoot, sessionId) {
@@ -103383,9 +103958,9 @@ async function waitForDeterministicQueue(projectRoot, sessionId, timeoutMs, onPr
     for (; ; ) {
       const status = store.status(sessionId);
       const progress = automaticProgress(status);
-      const signature2 = JSON.stringify(progress);
-      if (signature2 !== previous) {
-        previous = signature2;
+      const signature3 = JSON.stringify(progress);
+      if (signature3 !== previous) {
+        previous = signature3;
         onProgress?.(progress);
       }
       const counts = status.counts;
@@ -103500,7 +104075,7 @@ program2.command("start").description("\u542F\u52A8\u540E\u53F0\u91C7\u96C6\u670
     const service = new LocalService({
       config: config2,
       sessionId,
-      studioDirectory: resolve13(fileURLToPath2(new URL("../../../apps/studio/dist", import.meta.url))),
+      studioDirectory,
       onShutdownRequest: finalize2
     });
     try {
@@ -103540,7 +104115,7 @@ program2.command("start").description("\u542F\u52A8\u540E\u53F0\u91C7\u96C6\u670
     throw error51;
   }
 });
-withInteractions(program2.command("run")).description("\u4E3A Skill \u521D\u59CB\u5316\u3001\u542F\u52A8\u3001\u7B49\u5F85\u9759\u6001\u91C7\u96C6\u5E76\u751F\u6210\u53EF\u7ACB\u5373\u4EA4\u4ED8\u7684\u8FDB\u5EA6 Excel").option("--output <file>", "Excel \u8F93\u51FA\u8DEF\u5F84").option("--key <keyPath...>", "\u53EA\u91C7\u96C6\u6307\u5B9A\u7684\u5B8C\u6574 Key Path\uFF0C\u53EF\u91CD\u590D").option("--deadline-minutes <minutes>", "\u5B8C\u6574\u5DE5\u4F5C\u6D41\u622A\u6B62\u65F6\u95F4", "120").option("--deterministic-timeout-minutes <minutes>", "\u7B49\u5F85\u9759\u6001\u961F\u5217\u7684\u6700\u957F\u65F6\u95F4(\u9ED8\u8BA4 max(15, ceil(\u8BCD\u6761\u6570/60)) \u81EA\u9002\u5E94)").option("--foreground", "\u5728\u5F53\u524D\u8FDB\u7A0B\u4E2D\u8FD0\u884C\u91C7\u96C6\u670D\u52A1(\u8C03\u8BD5/\u53D7\u9650\u73AF\u5883\u7528\uFF0C\u66FF\u4EE3\u540E\u53F0\u5B88\u62A4\u8FDB\u7A0B)").action(async (options, command) => {
+withInteractions(program2.command("run")).description("\u91C7\u96C6\u8BCD\u6761\u5E76\u751F\u6210 Excel \u548C\u79BB\u7EBF HTML").option("--output <file>", "Excel \u8F93\u51FA\u8DEF\u5F84\uFF0C\u540C\u76EE\u5F55\u540C\u65F6\u751F\u6210\u540C\u540D HTML").option("--key <keyPath...>", "\u53EA\u91C7\u96C6\u6307\u5B9A\u7684\u5B8C\u6574 Key Path\uFF0C\u53EF\u91CD\u590D").option("--deadline-minutes <minutes>", "\u5B8C\u6574\u5DE5\u4F5C\u6D41\u622A\u6B62\u65F6\u95F4", "120").option("--deterministic-timeout-minutes <minutes>", "\u7B49\u5F85\u9759\u6001\u961F\u5217\u7684\u6700\u957F\u65F6\u95F4(\u9ED8\u8BA4 max(15, ceil(\u8BCD\u6761\u6570/60)) \u81EA\u9002\u5E94)").option("--foreground", "\u5728\u5F53\u524D\u8FDB\u7A0B\u4E2D\u8FD0\u884C\u91C7\u96C6\u670D\u52A1(\u8C03\u8BD5/\u53D7\u9650\u73AF\u5883\u7528\uFF0C\u66FF\u4EE3\u540E\u53F0\u5B88\u62A4\u8FDB\u7A0B)").action(async (options, command) => {
   const workflowStartedAt = Date.now();
   const plans = await interactionPlans(options, options.planFile ? void 0 : options.key?.[0], true);
   const planKeys = plans.map((plan) => plan.targetKey);
@@ -103560,7 +104135,7 @@ withInteractions(program2.command("run")).description("\u4E3A Skill \u521D\u59CB
     const service = new LocalService({
       config: workflow.config,
       sessionId: workflow.sessionId,
-      studioDirectory: resolve13(fileURLToPath2(new URL("../../../apps/studio/dist", import.meta.url))),
+      studioDirectory,
       onShutdownRequest: async () => {
         await removeDescriptorIfMatches(projectRoot, workflow.descriptor).catch(() => void 0);
       }
@@ -103631,7 +104206,7 @@ withInteractions(program2.command("run")).description("\u4E3A Skill \u521D\u59CB
     } finally {
       store.close();
     }
-    if (!jsonMode) process.stderr.write("[collect-i18n] \u81EA\u52A8\u5904\u7406\u5DF2\u7ED3\u675F\uFF0C\u6B63\u5728\u751F\u6210 Excel\u2026\n");
+    if (!jsonMode) process.stderr.write("[collect-i18n] \u81EA\u52A8\u5904\u7406\u5DF2\u7ED3\u675F\uFF0C\u6B63\u5728\u751F\u6210 Excel \u548C\u79BB\u7EBF HTML\u2026\n");
     const exported = await exportTranslationWorkbook(rows, outputPath ?? join9(projectRoot, ".collect-i18n", "collect-i18n-translations.xlsx"));
     const counts = status.counts;
     const unresolved = counts.pending + counts.running + counts.needs_agent + counts.needs_manual + counts.failed;
@@ -103690,7 +104265,7 @@ program2.command("serve", { hidden: true }).requiredOption("--session <id>").act
   const service = new LocalService({
     config: config2,
     sessionId: options.session,
-    studioDirectory: resolve13(fileURLToPath2(new URL("../../../apps/studio/dist", import.meta.url))),
+    studioDirectory,
     onShutdownRequest: finalize2
   });
   try {
@@ -103836,7 +104411,7 @@ withInteractions(manual.command("capture")).description("\u7ACB\u5373\u9A8C\u8BC
   });
   output(command, "manual.capture", result);
 });
-program2.command("export").description("\u5BFC\u51FA\u53EA\u6709\u4E2D\u6587\u3001\u82F1\u6587\u3001\u622A\u56FE\u3001Key Path \u56DB\u5217\u7684 Excel").requiredOption("--session <id>").requiredOption("--output <file>").option("--key <keyPath...>", "\u53EA\u5BFC\u51FA\u6307\u5B9A\u7684\u5B8C\u6574 Key Path\uFF0C\u53EF\u91CD\u590D").action(async (options, command) => {
+program2.command("export").description("\u5BFC\u51FA\u4E2D\u6587\u3001\u82F1\u6587\u3001\u622A\u56FE\u3001Key Path \u56DB\u5217 Excel \u548C\u79BB\u7EBF HTML").requiredOption("--session <id>").requiredOption("--output <file>", "Excel \u8F93\u51FA\u8DEF\u5F84\uFF0C\u540C\u76EE\u5F55\u540C\u65F6\u751F\u6210\u540C\u540D HTML").option("--key <keyPath...>", "\u53EA\u5BFC\u51FA\u6307\u5B9A\u7684\u5B8C\u6574 Key Path\uFF0C\u53EF\u91CD\u590D").action(async (options, command) => {
   const projectRoot = projectOf(command);
   const config2 = await loadConfig(projectRoot);
   const englishRoot = await findEnglishRoot(config2);

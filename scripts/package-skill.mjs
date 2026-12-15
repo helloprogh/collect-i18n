@@ -159,14 +159,16 @@ async function createZip(files, output, extraEntries = []) {
   await writeFile(output, archive);
 }
 
-// Engine assets generated at package time and embedded in the skill zip. They
-// are not committed source files, so the bundled engine, every executable
-// runtime module (plus source maps), and the skill-cli package.json are added
-// as extra zip entries alongside the walked skill source.
+// Add the built CLI, runtime and Studio alongside the skill sources.
 async function buildEngineEntries(version) {
   const bundlePath = join(repositoryRoot, "packages", "cli", "bundle", "bin.js");
   const runtimeDirectory = join(repositoryRoot, "packages", "runtime", "dist");
-  for (const [label, path] of [["bundled engine", bundlePath], ["runtime entry", join(runtimeDirectory, "index.js")]]) {
+  const studioDirectory = join(repositoryRoot, "apps", "studio", "dist");
+  for (const [label, path] of [
+    ["bundled engine", bundlePath],
+    ["runtime entry", join(runtimeDirectory, "index.js")],
+    ["Studio entry", join(studioDirectory, "index.html")],
+  ]) {
     try {
       await readFile(path);
     } catch {
@@ -181,6 +183,8 @@ async function buildEngineEntries(version) {
     dependencies: { "playwright-core": "^1.55.0" },
   };
   const prefix = portable(basename(skillDirectory));
+  const studioFiles = [join(studioDirectory, "index.html"), ...await walk(join(studioDirectory, "assets"))];
+  if (studioFiles.length === 1) throw new Error("Studio assets are missing. Run pnpm build before packaging.");
   const runtimeFiles = (await walk(runtimeDirectory)).filter((path) => path.endsWith(".js") || path.endsWith(".js.map"));
   const runtimeNames = new Set(runtimeFiles.map((path) => portable(relative(runtimeDirectory, path))));
   for (const runtimeFile of runtimeFiles.filter((path) => extname(path) === ".js")) {
@@ -198,6 +202,10 @@ async function buildEngineEntries(version) {
     ...await Promise.all(runtimeFiles.map(async (runtimeFile) => ({
       entryName: `${prefix}/cli/runtime/${portable(relative(runtimeDirectory, runtimeFile))}`,
       data: await readFile(runtimeFile),
+    }))),
+    ...await Promise.all(studioFiles.map(async (file) => ({
+      entryName: `${prefix}/cli/studio/${portable(relative(studioDirectory, file))}`,
+      data: await readFile(file),
     }))),
   ];
 }

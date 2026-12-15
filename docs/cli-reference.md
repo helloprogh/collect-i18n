@@ -101,7 +101,7 @@ collect-i18n run --key users.edit.title --route /users \
 collect-i18n run --key users.edit.title users.filter.tip --plan-file /tmp/plans.json
 ```
 
-`run` 检查项目、按需初始化或刷新索引、启动或复用服务、执行自动采集并导出四列 Excel。默认输出到项目的 `.collect-i18n/collect-i18n-translations.xlsx`。非 JSON 模式下，进度写到 stderr。
+`run` 检查项目、按需初始化或刷新索引、启动或复用服务、执行自动采集并导出 Excel 和离线 HTML。默认在项目的 `.collect-i18n/` 下生成 `collect-i18n-translations.xlsx` 和 `collect-i18n-translations.html`。JSON 结果中的 `data.workbook.outputPath` 和 `data.workbook.htmlPath` 分别指向这两个文件。非 JSON 模式下，进度写到 stderr。
 
 **词条范围**由 `--key` 决定。`run` 和 `start` 可一次传多个完整 Key Path，也可重复传参。路径按精确值去重，空值或任一未知路径都会使请求失败。省略时创建全量会话。复用活动会话要求词条集合一致。只需从现有会话取部分词条时，可直接使用 `export --key`。
 
@@ -121,7 +121,7 @@ collect-i18n run --key users.edit.title users.filter.tip --plan-file /tmp/plans.
 | `manual` | 使用 `manual open` 或 `manual capture` |
 | `restart` | 检查服务中断原因，再用 `start --session` 恢复 |
 | `failed` | 查看 `status.lastFailure` 和本地服务日志 |
-| `complete` | 检查工作簿结果，按需停止服务 |
+| `complete` | 检查两份导出文件，按需停止服务 |
 
 `--deadline-minutes` 默认 120 分钟。`--deterministic-timeout-minutes` 控制本次自动采集的等待上限，默认取 `max(15, ceil(total/60))`，并受总时限约束。前台 `run` 返回时会关闭本次启动的服务，后续如需继续采集，先用 `start --session "$SESSION_ID"` 恢复。
 
@@ -225,9 +225,9 @@ collect-i18n manual capture --session "$SESSION_ID" --key users.edit.title --pla
 - `manual open` 启用持续监听。省略 `--key` 时从人工、Agent 或失败任务中取一项。可在采集浏览器中手动操作，目标出现后自动高亮并保存截图。
 - `manual capture` 指定一个 Key，直接验证并截图，无需 Studio。默认使用当前页面，保留已打开的菜单或弹窗。若浏览器为空白页，会打开任务提示路由或 `/`。需要导航时传入 `--route`，需要动作时使用与 `agent execute` 相同的 CSS 参数或单个计划。已完成的词条返回 `reused: true`。
 
-`agent execute`、`manual open` 和 `manual capture` 会尝试恢复已停止的同一会话，其他会话占用服务时会报错。恢复后页面状态可能已改变。补采完成后再执行 `export` 更新 Excel。
+`agent execute`、`manual open` 和 `manual capture` 会尝试恢复已停止的同一会话，其他会话占用服务时会报错。恢复后页面状态可能已改变。补采完成后再执行 `export` 更新 Excel 和 HTML。
 
-## Excel 命令
+## 导出与回稿
 
 ### `export`
 
@@ -235,17 +235,35 @@ collect-i18n manual capture --session "$SESSION_ID" --key users.edit.title --pla
 collect-i18n export --session <session-id> --output <absolute-xlsx-path>
 ```
 
-导出单个可见工作表，四列固定为 `中文`、`英文`、`截图`、`Key Path`。英文列逐行复制中文。返回 `sessionId`、`outputPath`、`rowCount`、`imageCount` 与 `stats`。省略 `--key` 时 `scope` 为 `session`，包含本会话全部词条。指定 `--key` 时 `scope` 为 `subset`，只导出会话内的所选词条，原会话保持不变。
+`--output` 指定 Excel 路径。命令同时在同一目录生成同名 HTML。JSON 结果中的 `data.outputPath` 指向 Excel，`data.htmlPath` 指向 HTML，另有 `sessionId`、`rowCount`、`imageCount` 与 `stats`。Studio 可单独下载任一格式。
+
+两个文件都包含 `中文`、`英文`、`截图`、`Key Path` 四列，英文初始值与中文相同。省略 `--key` 时 `scope` 为 `session`，包含本会话全部词条。指定 `--key` 时 `scope` 为 `subset`，只导出会话内的所选词条，原会话保持不变。
 
 ```bash
 collect-i18n export --session "$SESSION_ID" --key form.save form.cancel --output /tmp/form.xlsx
 ```
 
+上例生成 `/tmp/form.xlsx` 和 `/tmp/form.html`。重新导出会更新这两个文件。如果同名 HTML 属于其他应用，导出会停止，换一个 Excel 文件名即可。两份文件都含完整截图，分享或粘贴前请检查其中的敏感信息。
+
+#### 用 HTML 查看和复制
+
+用浏览器即可离线打开 HTML 文件。原图已嵌入文件，每个词条占一行，词条之间没有占位空行。
+
+- 单击选中单元格，双击截图放大查看原图。
+- 先选一个角，再按住 Shift 单击对角，选中矩形区域。单击表头可选整列。
+- 按 Ctrl+A 全选，Ctrl+C 复制，macOS 使用 ⌘A 和 ⌘C。只需要图片时点「复制截图列」。
+
+接收应用需支持粘贴 HTML 和内嵌图片。纯文本粘贴会丢失图片。
+
+#### 用 Excel 填写译文
+
+Excel 只有一张可见工作表。请在英文列填写译文，回稿导入只接受 `.xlsx`。
+
 截图按原始像素宽高直接嵌入 C 列，带图工作表的默认视图缩放为 75%。切换到 100% 可按原尺寸查看。复制时点选图片对象，再按 Ctrl+C 或 ⌘C。若需要逐字节一致的源文件，可解压工作簿副本，从 `xl/media/` 提取。接收应用可能会重新压缩粘贴的图片。
 
 Excel 单行最高约 409 磅。大图跨越的空白行只用于留出显示空间，翻译填写在有 Key Path 的行。此时工作表不启用自动筛选，避免排序或隐藏空行导致图片重叠。图片超出 Excel 最大列宽时，Key Path 位于图片上边缘的上方。
 
-缺少截图文件的词条保留空白截图单元格。等待人工处理的词条可在截图列显示「人工」。
+HTML 与 Excel 的截图状态一致。缺少截图文件时对应单元格留空，等待人工处理的词条可显示「人工」。
 
 ### `import`
 

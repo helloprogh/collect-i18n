@@ -211,9 +211,7 @@ async function runImport(apply: boolean) {
   finally { applying.value = false; }
 }
 
-function downloadWorkbook() {
-  window.location.href = `/api/export-file?session=${encodeURIComponent(sessionId.value)}`;
-}
+const exportUrl = computed(() => `/api/export-file?session=${encodeURIComponent(sessionId.value)}`);
 
 watch(evidenceQuery, () => { evidencePage.value = 1; });
 watch(page, () => void refresh(true, true));
@@ -233,13 +231,13 @@ onBeforeUnmount(() => timer && clearInterval(timer));
         <button :class="{ active: page === 'agent' }" @click="page = 'agent'"><Connection />Agent 处理<span v-if="status?.counts.needs_agent" class="badge agent-badge">{{ status.counts.needs_agent }}</span></button>
         <button :class="{ active: page === 'manual' }" @click="page = 'manual'"><User />人工兜底<span v-if="(status?.counts.needs_manual ?? 0) + (status?.counts.failed ?? 0)" class="badge">{{ (status?.counts.needs_manual ?? 0) + (status?.counts.failed ?? 0) }}</span></button>
         <button :class="{ active: page === 'evidence' }" @click="page = 'evidence'"><Camera />截图证据</button>
-        <button :class="{ active: page === 'excel' }" @click="page = 'excel'"><Files />Excel 交付</button>
+        <button :class="{ active: page === 'excel' }" @click="page = 'excel'"><Files />翻译交付</button>
       </nav>
       <div class="sidebar-foot"><span class="live-dot" />本地服务运行中<small>{{ sessionId.slice(0, 22) }}</small></div>
     </aside>
 
     <main class="content" v-loading="loading">
-      <header class="topbar"><div><p class="eyebrow">{{ status?.project_root || '正在连接项目' }}</p><h1>{{ page === 'overview' ? '任务总览' : page === 'agent' ? 'Agent 处理' : page === 'manual' ? '人工兜底' : page === 'evidence' ? '截图证据' : 'Excel 交付' }}</h1></div><el-button :icon="Refresh" @click="refresh(false, true)">刷新</el-button></header>
+      <header class="topbar"><div><p class="eyebrow">{{ status?.project_root || '正在连接项目' }}</p><h1>{{ page === 'overview' ? '任务总览' : page === 'agent' ? 'Agent 处理' : page === 'manual' ? '人工兜底' : page === 'evidence' ? '截图证据' : '翻译交付' }}</h1></div><el-button :icon="Refresh" @click="refresh(false, true)">刷新</el-button></header>
 
       <template v-if="page === 'overview'">
         <section class="hero-card">
@@ -407,7 +405,21 @@ onBeforeUnmount(() => timer && clearInterval(timer));
 
       <template v-else>
         <section class="excel-grid">
-          <article class="panel delivery-card"><span class="big-icon"><Download /></span><h2>导出翻译任务</h2><p>生成干净的 Excel，只有“中文、英文、截图、Key Path”四列。英文默认复制中文；尚未采集的词条保留空截图单元格。</p><ul><li>共 {{ status?.counts.total ?? 0 }} 个词条</li><li>已嵌入 {{ status?.capturedKeyCount ?? status?.counts.captured ?? 0 }} 个词条的截图</li><li v-if="status?.historicalEvidenceCount">已保留 {{ status.historicalEvidenceCount }} 份不同界面状态的历史证据，Excel 只使用每个词条的最新证据</li><li v-if="status?.duplicateHashCount">检测到 {{ status.duplicateHashCount }} 份重复哈希证据，请运行数据库维护</li><li>不包含状态列或隐藏工作表</li></ul><el-button type="primary" size="large" :icon="Download" @click="downloadWorkbook">下载四列 Excel</el-button></article>
+          <article class="panel delivery-card export-card">
+            <span class="big-icon"><Download /></span>
+            <h2>导出翻译任务</h2>
+            <p>用 Excel 填写译文并回稿。HTML 可离线浏览，支持框选或整列复制截图，双击截图查看原图。</p>
+            <ul>
+              <li>共 {{ status?.counts.total ?? 0 }} 个词条，其中 {{ status?.capturedKeyCount ?? status?.counts.captured ?? 0 }} 个有截图</li>
+              <li>Excel 仅包含中文、英文、截图和 Key Path 四列，英文初始值与中文相同</li>
+              <li v-if="status?.historicalEvidenceCount">已保留 {{ status.historicalEvidenceCount }} 份不同界面状态的历史证据，导出时每个词条只使用最新截图</li>
+              <li v-if="status?.duplicateHashCount">检测到 {{ status.duplicateHashCount }} 份重复哈希证据，请运行数据库维护</li>
+            </ul>
+            <div class="downloads">
+              <el-button tag="a" download :href="exportUrl" type="primary" size="large" :icon="Download">下载四列 Excel</el-button>
+              <el-button tag="a" download :href="`${exportUrl}&format=html`" size="large" :icon="Download">下载 HTML</el-button>
+            </div>
+          </article>
           <article class="panel delivery-card"><span class="big-icon green"><UploadFilled /></span><h2>导入翻译回稿</h2><p>先校验 Key Path、重复项与中文修改。只有英文与中文不同时才写入 en-us。</p><label class="file-drop"><UploadFilled /><strong>{{ importFile?.name || '选择 .xlsx 回稿' }}</strong><span>文件只在本机服务中处理</span><input type="file" accept=".xlsx" @change="pickFile" /></label><div class="button-row"><el-button :loading="applying" @click="runImport(false)">仅校验</el-button><el-button type="primary" :disabled="!importReport?.canApply" :loading="applying" @click="runImport(true)">写入英文语言包</el-button></div></article>
         </section>
         <section v-if="importReport" class="panel import-report"><div class="panel-title"><div><span class="section-kicker">回稿检查结果</span><h3>{{ importReport.canApply ? '可以安全导入' : '需要先修正问题' }}</h3></div><el-tag :type="importReport.canApply ? 'success' : 'danger'">{{ importReport.translatedRows }} 条新翻译</el-tag></div><div class="report-metrics"><span>总行数<strong>{{ importReport.totalRows }}</strong></span><span>未翻译<strong>{{ importReport.unchangedRows }}</strong></span><span>问题<strong>{{ importReport.issues.length }}</strong></span></div><el-table v-if="importReport.issues.length" :data="importReport.issues"><el-table-column prop="row" label="行" width="80" /><el-table-column prop="keyPath" label="Key Path" min-width="240" /><el-table-column prop="message" label="问题" min-width="360" /><el-table-column label="影响" width="110"><template #default="scope"><el-tag :type="scope.row.fatal ? 'danger' : 'warning'">{{ scope.row.fatal ? '阻止导入' : '提醒' }}</el-tag></template></el-table-column></el-table></section>
@@ -418,4 +430,11 @@ onBeforeUnmount(() => timer && clearInterval(timer));
 
 <style scoped>
 .queue-filter{padding:0 10px 10px}.evidence-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}.evidence-pagination{display:flex;justify-content:center;margin-top:24px}.automatic-progress-card{margin:18px 0}.automatic-progress-meta{display:grid;grid-template-columns:120px 150px 90px minmax(220px,1fr);gap:12px;margin-top:16px}.automatic-progress-meta span{display:flex;flex-direction:column;gap:4px;padding:10px 12px;background:#f8fafc;border-radius:9px}.automatic-progress-meta small{color:#667085;font-size:11px}.automatic-progress-meta strong{font-size:18px;color:#344054}.automatic-progress-meta code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#2563eb;font-size:12px}.badge.agent-badge{background:#2563eb}.agent-hero{display:grid;grid-template-columns:minmax(0,1fr) 200px auto;align-items:center;gap:28px;background:linear-gradient(118deg,#14213d,#1d3557 58%,#274c77);border-radius:18px;padding:28px 32px;color:#fff;box-shadow:0 16px 40px #1d35572b}.agent-hero .section-kicker{color:#a9c9ef}.agent-hero h2{margin:7px 0;font-size:25px}.agent-hero p{margin:0;color:#cbdcf1;line-height:1.65;font-size:13px}.agent-progress{display:grid;grid-template-columns:1fr 46px;align-items:center;gap:10px}.agent-progress-track{height:9px;background:#ffffff25;border-radius:20px;overflow:hidden}.agent-progress-track i{display:block;height:100%;background:linear-gradient(90deg,#60a5fa,#5eead4);border-radius:inherit;transition:width .3s}.agent-progress strong{font-size:14px}.agent-stats{display:flex;gap:9px}.agent-stats span{min-width:84px;padding:10px 12px;background:#ffffff12;border:1px solid #ffffff18;border-radius:10px;display:flex;flex-direction:column}.agent-stats small{color:#bcd0e8;font-size:11px}.agent-stats strong{font-size:20px;margin-top:3px}.agent-notice{margin:18px 0}.agent-task-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:18px 0}.agent-task-card{min-height:306px}.agent-target{display:flex;flex-direction:column;gap:7px;padding:15px 16px;background:#f4f7fb;border-radius:11px;border-left:4px solid #3b82f6}.agent-target strong{font-size:20px;color:#172033}.agent-target code{color:#475467;font-size:12px;overflow-wrap:anywhere}.agent-task-meta{margin:17px 0;display:grid;grid-template-columns:1.5fr 1fr 90px;gap:9px}.agent-task-meta div{background:#f8fafc;border-radius:9px;padding:11px 12px;min-width:0}.agent-task-meta dt{color:#667085;font-size:11px;margin-bottom:5px}.agent-task-meta dd{margin:0;color:#344054;font-weight:600;font-size:12px;overflow-wrap:anywhere}.agent-empty-state{height:205px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#667085}.agent-empty-state svg{width:32px;color:#98a2b3;margin-bottom:9px}.agent-empty-state strong{color:#475467}.agent-empty-state p{font-size:12px;line-height:1.6;max-width:390px;margin:7px 0 0}.agent-empty-state.compact{height:230px}.agent-lower-grid{display:grid;grid-template-columns:minmax(0,1.06fr) minmax(0,.94fr);gap:18px}.plan-panel .panel-title code{max-width:290px;overflow:hidden;text-overflow:ellipsis;color:#667085;font-size:11px}.plan-panel pre{height:340px;overflow:auto;margin:0;background:#101828;color:#d1e9ff;border-radius:11px;padding:18px;font-size:12px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}.event-count{font-size:12px;color:#667085;background:#f2f4f7;border-radius:15px;padding:5px 10px}.event-timeline{list-style:none;padding:0;margin:0;max-height:340px;overflow:auto}.event-timeline li{position:relative;display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:11px;padding:2px 0 18px}.event-timeline li:not(:last-child):before{content:"";position:absolute;left:5px;top:13px;bottom:0;width:1px;background:#dbe3ed}.event-timeline li>i{width:11px;height:11px;margin-top:4px;border-radius:50%;background:#3b82f6;box-shadow:0 0 0 4px #3b82f61a;z-index:1}.event-timeline li>i.success{background:#12b76a;box-shadow:0 0 0 4px #12b76a1c}.event-timeline li>i.warning{background:#f79009;box-shadow:0 0 0 4px #f790091c}.event-timeline li div{display:flex;flex-direction:column;gap:4px;min-width:0}.event-timeline strong{font-size:13px;color:#344054}.event-timeline code{font-size:11px;color:#667085;overflow:hidden;text-overflow:ellipsis}.event-timeline p{margin:0;color:#b42318;font-size:11px;line-height:1.5}.event-timeline time{font-size:10px;color:#98a2b3;white-space:nowrap;margin-top:3px}@media(max-width:1280px){.automatic-progress-meta{grid-template-columns:repeat(3,1fr)}.automatic-current{grid-column:1/-1}.agent-hero{grid-template-columns:minmax(0,1fr) 180px}.agent-stats{grid-column:1/-1}.agent-task-meta{grid-template-columns:1fr 1fr}.agent-task-meta div:last-child{grid-column:1/-1}}
+</style>
+
+<style scoped>
+.export-card { display: flex; flex-direction: column; }
+.export-card > p { margin: 8px 0 0; }
+.downloads { margin-top: auto; }
+.downloads a { text-decoration: none; }
 </style>

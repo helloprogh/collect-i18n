@@ -1,7 +1,7 @@
 {
   "name": "@collect-i18n/dsh-plugin",
   "version": "0.12.0",
-  "description": "collect-i18n for DeepSeek Harness: server-side tools that drive the bundled collect-i18n CLI/skill (i18n screenshot collection, Excel export/import, browser-based evidence) with F1-F5 loading-overlay hardening",
+  "description": "Collect UI translation screenshots with the bundled CLI and Studio in DeepSeek Harness. Export Excel and offline HTML, and import translated Excel workbooks.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

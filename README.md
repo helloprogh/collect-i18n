@@ -1,6 +1,6 @@
 # Collect I18n
 
-Collect I18n 是面向 Vue 3 + Vite + Vue I18n 项目的国际化页面采集工具。它以 i18n Key 为唯一身份，通过运行时 Marker 识别真实 DOM 中的国际化内容，并采集页面截图，最终生成可交付翻译人员的 Excel。
+Collect I18n 面向 Vue 3 + Vite + Vue I18n 项目。它通过运行时标记在真实页面中定位 i18n Key，高亮词条并截图，同时生成翻译用的 Excel 和便于查看、复制的离线 HTML。
 
 当前版本为 `v0.12.0`。可下载 [`collect-i18n-skill-v0.12.0.zip`](https://github.com/helloprogh/collect-i18n/releases/download/v0.12.0/collect-i18n-skill-v0.12.0.zip)。
 
@@ -28,7 +28,7 @@ Vue I18n global Composer
   -> Key Registry
   -> visible target
   -> screenshot
-  -> Excel
+  -> Excel + HTML
 ```
 
 ## 指定词条提交翻译
@@ -37,7 +37,13 @@ Vue I18n global Composer
 collect-i18n run --key form.save form.cancel --output /tmp/form.xlsx
 ```
 
-只采集并导出指定的完整 Key Path。已有会话可用 [export --key](docs/cli-reference.md#run) 直接导出子集。
+只采集并导出指定的完整 Key Path。已有会话可用 [export --key](docs/cli-reference.md#export) 直接导出子集。
+
+## 查看截图与交付译文
+
+`run` 和 `export` 默认同时生成两个文件。上例中的 `form.xlsx` 用于填写和导入译文，`form.html` 内嵌原图，每个词条占一行。用浏览器打开 HTML，双击截图可放大，点「复制截图列」可批量复制到支持 HTML 和内嵌图片的应用。Studio 也可单独下载任一格式。
+
+两份文件都可能包含页面上的敏感信息，分享前请检查完整截图。详见[导出与复制](docs/cli-reference.md#export)。
 
 ## 弹窗与悬停提示采集
 

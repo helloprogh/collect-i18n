@@ -9,7 +9,7 @@ import type { ViteDevServer } from "vite";
 import { discoverLocaleFiles } from "@collect-i18n/analyzer";
 import { collectI18nKeyPlugin, verifyExistingViteServer } from "@collect-i18n/vite-vue";
 import { BrowserCollector, collectorErrorCode, isBrowserGoneError, parseTriggerPlan, type MockRule } from "@collect-i18n/runner";
-import { exportTranslationWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
+import { exportTranslationWorkbook, htmlPathForWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
 import type { ProjectConfig } from "@collect-i18n/core";
 import { resolveStateRoot } from "./state-root.js";
 import { preferredAgentRoute, StateStore, type StoredTask, type TaskStatus } from "./store.js";
@@ -248,6 +248,7 @@ function fallbackStudio(sessionId: string): string {
 
 export class LocalService {
   private readonly collectors = new Map<string, BrowserCollector>();
+  private readonly downloads = new Map<string, ReturnType<typeof exportTranslationWorkbook>>();
   private readonly capability: string;
   private readonly capabilityCookie: string;
   private vite?: ViteDevServer;
@@ -1255,6 +1256,14 @@ export class LocalService {
     return { projectRoot, englishRoot };
   }
 
+  private async exportSession(sessionId: string, destination: string) {
+    const { projectRoot, englishRoot } = await this.localeRoots(sessionId);
+    // Both files are written together. Check the sibling as well before writing either.
+    const output = await resolveStateFile(projectRoot, destination, false);
+    await resolveStateFile(projectRoot, htmlPathForWorkbook(output), false);
+    return exportTranslationWorkbook(this.store!.localeCatalog(sessionId, englishRoot), output);
+  }
+
   private async route(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const url = new URL(request.url ?? "/", this.serviceUrl ?? "http://127.0.0.1");
     if (url.pathname === "/auth" && request.method === "GET") {
@@ -1371,24 +1380,35 @@ export class LocalService {
     if (url.pathname === "/api/export" && request.method === "POST") {
       const body = await bodyJson(request);
       const sessionId = String(body.sessionId ?? this.options.sessionId);
-      const roots = await this.localeRoots(sessionId);
-      const rows = store.localeCatalog(sessionId, roots.englishRoot);
-      const output = await resolveStateFile(roots.projectRoot, String(body.output ?? join(roots.projectRoot, ".collect-i18n", "translations.xlsx")), false);
-      sendJson(response, 200, { ok: true, data: await exportTranslationWorkbook(rows, output) }); return;
+      const output = String(body.output ?? join(".collect-i18n", "translations.xlsx"));
+      sendJson(response, 200, { ok: true, data: await this.exportSession(sessionId, output) }); return;
     }
     if (url.pathname === "/api/export-file" && request.method === "GET") {
       const sessionId = url.searchParams.get("session") ?? this.options.sessionId;
-      const roots = await this.localeRoots(sessionId);
-      const rows = store.localeCatalog(sessionId, roots.englishRoot);
-      const exportDirectory = join(roots.projectRoot, ".collect-i18n", "exports");
-      await mkdir(exportDirectory, { recursive: true });
-      const output = join(exportDirectory, `${sessionId}.xlsx`);
-      await exportTranslationWorkbook(rows, output);
-      response.writeHead(200, { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "content-disposition": `attachment; filename="collect-i18n-${sessionId}.xlsx"` });
-      // Stream instead of buffering the whole workbook: screenshot-heavy
-      // exports run into tens of megabytes, and the server already holds the
-      // SQLite rows during the write.
-      const stream = createReadStream(output);
+      const format = url.searchParams.get("format") ?? "xlsx";
+      if (!/^[A-Za-z0-9_-]+$/.test(sessionId) || (format !== "xlsx" && format !== "html")) {
+        sendJson(response, 400, { ok: false, error: { code: "invalid_query_parameter", message: "请指定有效的会话 ID 和下载格式（xlsx 或 html）" } });
+        return;
+      }
+      // Reuse the same export while concurrent requests for both formats are pending.
+      let pending = this.downloads.get(sessionId);
+      if (!pending) {
+        pending = this.exportSession(sessionId, join(".collect-i18n", "exports", `${sessionId}.xlsx`))
+          .finally(() => this.downloads.delete(sessionId));
+        this.downloads.set(sessionId, pending);
+      }
+      const files = await pending;
+      const html = format === "html";
+      response.writeHead(200, {
+        "content-type": html ? "text/html; charset=utf-8" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "content-disposition": `attachment; filename="collect-i18n-${sessionId}.${format}"`,
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        // Only downloaded files may run the offline viewer, never the authenticated Studio origin.
+        ...(html && { "content-security-policy": "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'" }),
+      });
+      // Stream both screenshot-heavy formats without buffering a second copy.
+      const stream = createReadStream(html ? files.htmlPath : files.outputPath);
       stream.on("error", (error) => {
         if (!response.headersSent) {
           response.writeHead(500, { "content-type": "application/json; charset=utf-8" });

@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { extname, dirname, resolve } from "node:path";
 import ExcelJS from "exceljs";
+import { checkHtmlDestination, translationHtml, type HtmlRow } from "./html/export.js";
 import { addScreenshot, writeWorkbook } from "./screenshots.js";
 import {
   WORKBOOK_HEADERS,
@@ -115,11 +116,19 @@ export interface WorkbookStats {
   manual: number;
 }
 
+export function htmlPathForWorkbook(outputPath: string): string {
+  return resolve(outputPath).replace(/\.xlsx$/i, "") + ".html";
+}
+
 export async function exportTranslationWorkbook(
   rows: WorkbookExportRow[],
   outputPath: string,
-): Promise<{ outputPath: string; rowCount: number; imageCount: number; stats: WorkbookStats }> {
+): Promise<{ outputPath: string; htmlPath: string; rowCount: number; imageCount: number; stats: WorkbookStats }> {
   validateRows(rows);
+  const resolvedOutput = resolve(outputPath);
+  if (/\.html?$/i.test(resolvedOutput)) throw new Error("请指定 Excel 输出路径（.xlsx），HTML 会同步生成");
+  const htmlPath = htmlPathForWorkbook(resolvedOutput);
+  const htmlRows: HtmlRow[] = [];
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "";
   workbook.lastModifiedBy = "";
@@ -176,6 +185,7 @@ export async function exportTranslationWorkbook(
   };
 
   for (const source of orderedRows) {
+    let image: HtmlRow["image"];
     const row = worksheet.addRow([
       source.chinese,
       // Every export is a clean translation task. Existing en-us values are
@@ -214,11 +224,14 @@ export async function exportTranslationWorkbook(
         ) {
           throw new Error(`Screenshot integrity check failed for Key Path: ${source.keyPath}`);
         }
-        const imageId = workbook.addImage({ base64: buffer.toString("base64"), extension });
         const dimensions = imageDimensions(buffer, extension);
         if (!dimensions || !dimensions.width || !dimensions.height) {
           throw new Error(`Unable to read screenshot dimensions: ${source.screenshotPath}`);
         }
+        // Share the validated bytes. A concurrent re-capture cannot change
+        // one deliverable while the other is still being written.
+        image = { base64: buffer.toString("base64"), extension, ...dimensions };
+        const imageId = workbook.addImage({ base64: image.base64, extension });
         addScreenshot(worksheet, row, imageId, dimensions, source.keyPath);
         imageCount += 1;
         stats.captured += 1;
@@ -255,6 +268,10 @@ export async function exportTranslationWorkbook(
       cell.alignment = { vertical: "middle", horizontal: "center" };
       cell.font = { italic: true, color: { argb: "FF6B7280" } };
     }
+    htmlRows.push({
+      chinese: row.getCell(1).text, english: row.getCell(2).text,
+      annotation: row.getCell(3).text, keyPath: source.keyPath, image,
+    });
     applyCellBorders(worksheet, row.number, worksheet.rowCount, 4);
   }
 
@@ -264,14 +281,31 @@ export async function exportTranslationWorkbook(
   }
   // Sorting or filtering individual spacer rows would detach screenshots from their keys.
   if (worksheet.rowCount === orderedRows.length + 1) worksheet.autoFilter = { from: "A1", to: "D1" };
-  const resolvedOutput = resolve(outputPath);
   await mkdir(dirname(resolvedOutput), { recursive: true });
-  const temporary = `${resolvedOutput}.${process.pid}.${randomUUID()}.tmp`;
+  const suffix = `.${process.pid}.${randomUUID()}.tmp`;
+  const temporary = resolvedOutput + suffix;
+  const temporaryHtml = htmlPath + suffix;
+  const previousHtml = temporaryHtml + ".previous";
   try {
     await writeWorkbook(workbook, temporary, imageCount);
-    await rename(temporary, resolvedOutput);
+    await writeFile(temporaryHtml, translationHtml(htmlRows), { flag: "wx", mode: 0o600 });
+    // Stage both files first. If Excel has the workbook locked, restore the
+    // previous HTML too, so a failed re-export cannot mix two sessions.
+    const replacing = await checkHtmlDestination(htmlPath);
+    if (replacing) await rename(htmlPath, previousHtml);
+    let publishedHtml = false;
+    try {
+      await rename(temporaryHtml, htmlPath);
+      publishedHtml = true;
+      await rename(temporary, resolvedOutput);
+    } catch (error) {
+      if (replacing) await rename(previousHtml, htmlPath);
+      else if (publishedHtml) await rm(htmlPath, { force: true });
+      throw error;
+    }
+    if (replacing) await rm(previousHtml, { force: true });
   } finally {
-    await rm(temporary, { force: true });
+    await Promise.all([rm(temporary, { force: true }), rm(temporaryHtml, { force: true })]);
   }
-  return { outputPath: resolvedOutput, rowCount: orderedRows.length, imageCount, stats };
+  return { outputPath: resolvedOutput, htmlPath, rowCount: orderedRows.length, imageCount, stats };
 }

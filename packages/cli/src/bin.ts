@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { existsSync } from "node:fs";
 import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +16,13 @@ import { BackgroundStartError, launchBackground, removeDescriptorIfMatches } fro
 import { buildServeCommand } from "./service-command.js";
 import { preferredAgentRoute, StateStore } from "./store.js";
 import { executeRunPlans, interactionPlans, withInteractions, withTaskRoute, type InteractionOptions } from "./interactions.js";
+
+// The standalone Skill and DSH engine carry the built Studio beside bin.js.
+// Only a workspace CLI should look up the workspace's apps directory.
+const studioDirectory = fileURLToPath(new URL(
+  existsSync(new URL("./bootstrap.mjs", import.meta.url)) ? "./studio/" : "../../../apps/studio/dist/",
+  import.meta.url,
+));
 
 interface GlobalOptions { json?: boolean; project?: string }
 
@@ -406,7 +414,7 @@ program.command("start")
       const service = new LocalService({
         config,
         sessionId,
-        studioDirectory: resolve(fileURLToPath(new URL("../../../apps/studio/dist", import.meta.url))),
+        studioDirectory,
         onShutdownRequest: finalize,
       });
       try {
@@ -440,8 +448,8 @@ program.command("start")
   });
 
 withInteractions(program.command("run"))
-  .description("为 Skill 初始化、启动、等待静态采集并生成可立即交付的进度 Excel")
-  .option("--output <file>", "Excel 输出路径")
+  .description("采集词条并生成 Excel 和离线 HTML")
+  .option("--output <file>", "Excel 输出路径，同目录同时生成同名 HTML")
   .option("--key <keyPath...>", "只采集指定的完整 Key Path，可重复")
   .option("--deadline-minutes <minutes>", "完整工作流截止时间", "120")
   .option("--deterministic-timeout-minutes <minutes>", "等待静态队列的最长时间(默认 max(15, ceil(词条数/60)) 自适应)")
@@ -468,7 +476,7 @@ withInteractions(program.command("run"))
       const service = new LocalService({
         config: workflow.config,
         sessionId: workflow.sessionId,
-        studioDirectory: resolve(fileURLToPath(new URL("../../../apps/studio/dist", import.meta.url))),
+        studioDirectory,
         onShutdownRequest: async () => {
           await removeDescriptorIfMatches(projectRoot, workflow.descriptor).catch(() => undefined);
         },
@@ -537,7 +545,7 @@ withInteractions(program.command("run"))
         status = { ...initial, ...store.status(workflow.sessionId) };
         rows = store.localeCatalog(workflow.sessionId, englishRoot);
       } finally { store.close(); }
-      if (!jsonMode) process.stderr.write("[collect-i18n] 自动处理已结束，正在生成 Excel…\n");
+      if (!jsonMode) process.stderr.write("[collect-i18n] 自动处理已结束，正在生成 Excel 和离线 HTML…\n");
       const exported = await exportTranslationWorkbook(rows, outputPath ?? join(projectRoot, ".collect-i18n", "collect-i18n-translations.xlsx"));
       const counts = status.counts as Record<string, number>;
       const unresolved = counts.pending + counts.running + counts.needs_agent + counts.needs_manual + counts.failed;
@@ -603,7 +611,7 @@ program.command("serve", { hidden: true })
     const service = new LocalService({
       config,
       sessionId: options.session,
-      studioDirectory: resolve(fileURLToPath(new URL("../../../apps/studio/dist", import.meta.url))),
+      studioDirectory,
       onShutdownRequest: finalize,
     });
     try {
@@ -757,9 +765,9 @@ withInteractions(manual.command("capture"))
   });
 
 program.command("export")
-  .description("导出只有中文、英文、截图、Key Path 四列的 Excel")
+  .description("导出中文、英文、截图、Key Path 四列 Excel 和离线 HTML")
   .requiredOption("--session <id>")
-  .requiredOption("--output <file>")
+  .requiredOption("--output <file>", "Excel 输出路径，同目录同时生成同名 HTML")
   .option("--key <keyPath...>", "只导出指定的完整 Key Path，可重复")
   .action(async (options: { session: string; output: string; key?: string[] }, command) => {
     const projectRoot = projectOf(command); const config = await loadConfig(projectRoot); const englishRoot = await findEnglishRoot(config);

@@ -110,6 +110,16 @@ function bootstrap(cliDirectory, args, { timeoutMs } = {}) {
   return parsed;
 }
 
+function verifyStudio(cliDirectory) {
+  const root = join(cliDirectory, "studio");
+  const page = readFileSync(join(root, "index.html"), "utf8");
+  const assets = [...page.matchAll(/(?:src|href)="\/(assets\/[^"]+)"/g)].map(match => match[1]);
+  if (!assets.some(name => name.endsWith(".js"))) fail("packaged Studio has no client entry");
+  for (const asset of assets) {
+    if (!existsSync(join(root, asset))) fail(`missing packaged Studio asset: ${asset}`);
+  }
+}
+
 const workspace = join(tmpdir(), `collect-i18n-smoke-${randomUUID()}`);
 const extractedZip = join(workspace, "skill");
 const outputWorkbook = join(workspace, "smoke-report.xlsx");
@@ -129,6 +139,7 @@ try {
     run("unzip", ["-q", options.zip, "-d", extractedZip]);
   }
   const zipCliDirectory = join(extractedZip, "collect-i18n", "cli");
+  verifyStudio(zipCliDirectory);
   const packagedVersion = JSON.parse(readFileSync(join(zipCliDirectory, "package.json"), "utf8")).version;
   if (packagedVersion !== expectedVersion) fail(`packaged engine version ${packagedVersion} != repository version ${expectedVersion}`);
   console.log(`[1/6] skill zip installed (${Math.round(zipBytes / 1e6)} MB, engine v${packagedVersion})`);
@@ -166,6 +177,10 @@ try {
   if (Number(counts.failed) !== 0) fail(`run had failures: ${JSON.stringify(counts)}`);
   if (blockedActions.has(data.nextAction)) fail(`run nextAction is ${data.nextAction}`);
   if (!existsSync(data.workbook?.outputPath ?? "")) fail(`workbook missing: ${data.workbook?.outputPath}`);
+  const htmlPath = outputWorkbook.replace(/\.xlsx$/i, ".html");
+  if (data.workbook.htmlPath !== htmlPath || !existsSync(htmlPath) || !statSync(htmlPath).size) {
+    fail(`missing companion HTML: ${htmlPath}`);
+  }
   console.log(`[4/6] run ok: total ${counts.total}, captured ${counts.captured}, pending ${counts.pending}, needs_agent ${counts.needs_agent}, needs_manual ${counts.needs_manual}, failed 0, nextAction ${data.nextAction}`);
 
   // ---------------------------------------------------------------- workbook
@@ -205,6 +220,7 @@ try {
   run("tar", ["-xzf", tgzName, "-C", tgzDir], { cwd: tgzDir });
   const tgzVersion = JSON.parse(readFileSync(join(extractedTgz, "cli", "package.json"), "utf8")).version;
   if (tgzVersion !== expectedVersion) fail(`tarball engine version ${tgzVersion} != ${expectedVersion}`);
+  verifyStudio(join(extractedTgz, "cli"));
   const tgzDoctor = bootstrap(join(extractedTgz, "cli"), ["doctor"]);
   if (!tgzDoctor.data.ready) fail("doctor failed from the packed dsh plugin engine");
   console.log(`[packaged-smoke] dsh tarball ${tgzName}: engine v${tgzVersion}, doctor ready`);
