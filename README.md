@@ -2,7 +2,7 @@
 
 Collect I18n 是面向 Vue 3 + Vite + Vue I18n 项目的国际化页面采集工具。它以 i18n Key 为唯一身份，通过运行时 Marker 识别真实 DOM 中的国际化内容，并采集页面截图，最终生成可交付翻译人员的 Excel。
 
-当前版本为 `v0.11.1`。Skill 发布包名称：`collect-i18n-skill-v0.11.1.zip`。
+当前版本为 `v0.12.0`。可下载 [`collect-i18n-skill-v0.12.0.zip`](https://github.com/helloprogh/collect-i18n/releases/download/v0.12.0/collect-i18n-skill-v0.12.0.zip)。
 
 ## 核心原则
 
@@ -10,12 +10,12 @@ Collect I18n 是面向 Vue 3 + Vite + Vue I18n 项目的国际化页面采集工
 - 不同 Key 即使翻译文本相同，也有不同的确定性隐形编码。
 - 同一个 Key 出现在多个位置，只创建一个任务，成功后只保留一张截图。
 - 不扫描或改写业务翻译函数，不修改目标项目磁盘源码和 Vite 配置。
-- 只在独立采集开发服务器中注入捕获逻辑。
+- 默认启动独立采集服务，也可以显式复用已接入采集插件并通过验证的同项目 Vite 服务。
 - 不能进入 DOM 的字符串不属于 DOM 采集职责。
 
 ## 自动接入 Vue I18n
 
-新建配置默认在独立采集服务中接入应用调用的 `createI18n()`，无需导出实例或修改业务 Vite 配置。支持通过符号链接共享 `node_modules` 的 Git worktree。详见[自动接入与 worktree](docs/cli-reference.md#自动接入与-worktree)。
+新建配置默认在独立采集服务中接入应用调用的 `createI18n()`，无需导出实例或修改业务 Vite 配置。支持通过符号链接共享 `node_modules` 的 Git worktree。详见 [Vite 与 Worktree](docs/cli-reference.md#vite-与-worktree)。
 
 ## 技术链路
 
@@ -52,6 +52,7 @@ collect-i18n export --session "$SESSION_ID" --output /tmp/form.xlsx
 ## 文档
 
 - [v0.9 架构设计](docs/architecture-v0.9.md)
+- [v0.12.0 发布说明](docs/release-notes-v0.12.0.md)
 - [v0.11.1 发布说明](docs/release-notes-v0.11.1.md)
 - [v0.11.0 发布说明](docs/release-notes-v0.11.0.md)
 - [v0.10.0 发布说明](docs/release-notes-v0.10.0.md)
