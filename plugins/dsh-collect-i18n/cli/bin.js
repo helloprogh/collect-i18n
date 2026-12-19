@@ -99910,7 +99910,8 @@ var BrowserCollector = class {
       await mkdir3(this.options.artifactDir, { recursive: true });
       const context = await chromium.launchPersistentContext(this.options.userDataDir, {
         channel: this.options.channel === "chromium" ? void 0 : this.options.channel ?? "chrome",
-        headless: this.options.headless ?? false,
+        // Every capture path, including retries after a browser crash, uses this context.
+        headless: true,
         viewport: this.options.viewport ?? { width: 1440, height: 960 },
         locale: this.options.locale
       });
@@ -100310,7 +100311,7 @@ var BrowserCollector = class {
     if (issue2) {
       throw new CollectorError(
         "locale_mismatch",
-        `${issue2}\uFF0C\u5DF2\u8DF3\u8FC7\u622A\u56FE\u3002\u8BF7\u5728\u91C7\u96C6\u7A97\u53E3\u5207\u6362\u5230\u7B80\u4F53\u4E2D\u6587\uFF0C\u6216\u68C0\u67E5 browser.localeCookie\u3001browser.localeStorage \u540E\u91CD\u8BD5\u3002`,
+        `${issue2}\uFF0C\u5DF2\u8DF3\u8FC7\u622A\u56FE\u3002\u8BF7\u6838\u5BF9\u8BED\u8A00\u504F\u597D\uFF0C\u6216\u7528\u4EA4\u4E92\u8BA1\u5212\u5207\u6362\u81F3\u7B80\u4F53\u4E2D\u6587\u540E\u91CD\u8BD5\u3002`,
         { key: target.key }
       );
     }
@@ -101105,7 +101106,6 @@ async function createDefaultConfig(projectRootInput) {
       healthPath: "/"
     },
     browser: {
-      headless: false,
       locale: "zh-CN",
       cookies: localeCookie ? [localeCookie] : [],
       localeCookie,
@@ -101126,6 +101126,7 @@ async function loadConfig(projectRoot) {
   const file2 = configPath(projectRoot);
   try {
     const config2 = ProjectConfigSchema.parse(JSON.parse(await readFile6(file2, "utf8")));
+    config2.browser.headless = true;
     const savedRoot = config2.projectRoot;
     config2.projectRoot = resolve4(projectRoot);
     if (savedRoot !== config2.projectRoot) {
@@ -102972,7 +102973,6 @@ var LocalService = class {
       // own i18n keys from the deterministic pass. Explicit language settings
       // also need isolation so localStorage cannot leak into a later run.
       userDataDir: browser.login || languageSettings ? join7(this.stateRoot, "browser-profile", browser.login ? "v1-login" : "v1-locale", sessionId) : join7(this.stateRoot, "browser-profile", "v1"),
-      headless: browser.headless,
       defaultTimeoutMs: browser.timeoutMs,
       viewport: browser.viewport,
       locale: browser.locale,
@@ -104696,7 +104696,7 @@ withInteractions(agent.command("execute")).requiredOption("--session <id>").opti
   output(command, "agent.execute", result);
 });
 var manual = program2.command("manual").description("\u6253\u5F00\u4EBA\u5DE5\u515C\u5E95\u961F\u5217\u5E76\u76D1\u542C\u76EE\u6807 key");
-manual.command("open").requiredOption("--session <id>").option("--key <keyPath>").option("--route <path>").action(async (options, command) => {
+manual.command("open").description("\u5728\u65E0\u5934\u6D4F\u89C8\u5668\u4E2D\u76D1\u542C\u76EE\u6807 Key\uFF0C\u51FA\u73B0\u540E\u81EA\u52A8\u622A\u56FE\u3002\u9700\u8981\u70B9\u51FB\u6216\u60AC\u505C\u65F6\u4F7F\u7528 manual capture").requiredOption("--session <id>").option("--key <keyPath>").option("--route <path>").action(async (options, command) => {
   const projectRoot = projectOf(command);
   const store = await StateStore.open(projectRoot);
   const task = options.key ? store.taskByKey(options.session, options.key) : store.nextTask(options.session, ["needs_manual", "needs_agent", "failed"]);

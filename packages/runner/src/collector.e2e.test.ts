@@ -81,7 +81,7 @@ describe('real browser Key-only collection', () => {
     if (!address || typeof address === 'string') throw new Error('missing smoke-test port')
     collector = new BrowserCollector({
       baseUrl: `http://127.0.0.1:${address.port}`, artifactDir,
-      userDataDir: path.join(root, 'profile'), channel: 'chrome', headless: true,
+      userDataDir: path.join(root, 'profile'), channel: 'chrome',
       viewport: { width: 1000, height: 700 }, defaultTimeoutMs: 10_000, loadingClearWaitMs: 100,
     })
     await collector.start()
@@ -93,12 +93,30 @@ describe('real browser Key-only collection', () => {
     if (root) await rm(root, { recursive: true, force: true })
   })
 
+  it('launches and restarts Chromium headlessly even with a legacy false option', async () => {
+    const browser = new BrowserCollector({
+      baseUrl: 'http://127.0.0.1', artifactDir,
+      userDataDir: path.join(root, 'legacy'), headless: false,
+    })
+    const driver = process.env.COLLECT_I18N_PLAYWRIGHT_MODULE || 'playwright-core'
+    const { chromium } = await import(driver) as typeof import('playwright-core')
+    const launch = vi.spyOn(chromium, 'launchPersistentContext')
+    try {
+      await browser.start()
+      await browser.restart()
+      expect(launch.mock.calls.map(([, options]) => options?.headless)).toEqual([true, true])
+    } finally {
+      launch.mockRestore()
+      await browser.close()
+    }
+  })
+
   it('initializes only the configured settings and discards language changes during manual capture', async () => {
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('missing port')
     const guarded = new BrowserCollector({
       baseUrl: `http://127.0.0.1:${address.port}`, artifactDir,
-      userDataDir: path.join(root, 'guarded'), headless: true,
+      userDataDir: path.join(root, 'guarded'),
       sourceTexts: new Map([['smoke.open', '打开']]),
       localeStorage: [
         { area: 'localStorage', name: 'companyLanguage', value: 'zh_CN' },

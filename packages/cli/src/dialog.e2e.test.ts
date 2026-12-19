@@ -133,7 +133,7 @@ it("captures 34 dialog-only keys after hover + click in a JS hash SPA and re-exp
     expect(init.routerMode).toBe("hash");
     expect(init.discoveredRoutes).toContain("/models");
     const config = JSON.parse(await readFile(init.configFile, "utf8"));
-    config.browser.headless = true;
+    expect(config.browser.headless).toBe(true);
     config.browser.viewport = { width: 1440, height: 900 };
     config.browser.sweep = { enabled: false };
     await writeFile(init.configFile, JSON.stringify(config));

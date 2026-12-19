@@ -139,6 +139,8 @@ collect-i18n start --session <session-id> --background
 
 `start` 读取已有配置，默认启动后台服务。命令返回 `sessionId`、`serviceUrl`、`studioUrl` 和实际 `appUrl`。同一项目只允许一个活动服务，复用时返回 `reused: true`。`start --session` 保留原任务、交互计划、截图和词条范围，不能同时指定 `--key`。省略 `--session` 且无活动服务时会新建会话。
 
+`--foreground` 只控制采集服务进程的运行方式。Playwright 始终以无头模式截图，不弹出采集窗口。
+
 后台启动默认等待 60 秒，可用 `COLLECT_I18N_START_TIMEOUT_MS` 设置正整数毫秒数。超时、进程提前退出或健康检查失败时，按错误提示查看项目状态目录里的 `service.log`。只有确认本次后台启动可安全重试时，`run` 才会自动切到前台。也可显式选择 `run --foreground`。需要在另一个终端继续执行交互命令时，使用持续运行的 `start --foreground`。
 
 ### `status`
@@ -217,6 +219,8 @@ collect-i18n finalize --session <session-id>
 
 ## 人工采集
 
+在 Studio 的「人工兜底」中，选择词条和目标路由。可直接后台监听，或在「截图前操作」逐步添加悬停、点击和对应的 CSS 选择器，再点「执行操作并截图」。操作会在采集器页面上实际执行。
+
 ```bash
 collect-i18n manual open --session "$SESSION_ID" --key users.edit.title --route /users
 collect-i18n manual capture --session "$SESSION_ID" --key users.edit.title
@@ -225,8 +229,8 @@ collect-i18n manual capture --session "$SESSION_ID" --key users.edit.title \
 collect-i18n manual capture --session "$SESSION_ID" --key users.edit.title --plan-file /tmp/edit.json
 ```
 
-- `manual open` 启用持续监听。省略 `--key` 时从人工、Agent 或失败任务中取一项。可在采集浏览器中手动操作，目标出现后自动高亮并保存截图。
-- `manual capture` 指定一个 Key，直接验证并截图，无需 Studio。默认使用当前页面，保留已打开的菜单或弹窗。若浏览器为空白页，会打开任务提示路由或 `/`。需要导航时传入 `--route`，需要动作时使用与 `agent execute` 相同的 CSS 参数或单个计划。已完成的词条返回 `reused: true`。
+- `manual open` 只监听采集器自己的无头页面，目标出现后自动高亮并截图。省略 `--key` 时从人工、Agent 或失败任务中取一项。在其他浏览器打开 `appUrl` 并操作不会改变采集器的页面。
+- `manual capture` 指定一个 Key，直接验证并截图，无需 Studio。默认使用当前页面，保留已打开的菜单或弹窗。若浏览器为空白页，会打开任务提示路由或 `/`。需要导航时传入 `--route`。交互可按顺序传入 `--hover`、`--click` 和对应的 CSS 选择器，或单独用 `--plan-file` 指定一个交互计划。已完成的词条返回 `reused: true`。
 
 `agent execute`、`manual open` 和 `manual capture` 会尝试恢复已停止的同一会话，其他会话占用服务时会报错。恢复后页面状态可能已改变。补采完成后再执行 `export` 更新 Excel 和 HTML。
 
@@ -305,7 +309,7 @@ collect-i18n import --session <session-id> --file <absolute-xlsx-path> --apply
     "healthPath": "/"
   },
   "browser": {
-    "headless": false,
+    "headless": true,
     "viewport": { "width": 1440, "height": 900 },
     "locale": "zh-CN",
     "cookies": [],
@@ -319,6 +323,8 @@ collect-i18n import --session <session-id> --file <absolute-xlsx-path> --apply
   }
 }
 ```
+
+旧配置中的 `browser.headless: false` 会被忽略。加载配置时不会改写原文件。
 
 ### Vite 与 Worktree
 
@@ -380,7 +386,7 @@ collect-i18n run --json --locale-file "$LOCALE_FILE" --key "$KEY"
 
 **核对实际截图。** Playwright 在应用脚本运行前设置语言偏好。采集器尝试选择已加载的简体中文语言包。导航后仍检测到非中文时，会带上中文 `locale` 和 `lang` 参数重试一次，兼容 Hash 路由。自动、Agent 和手动采集都会在截图前和写入文件前核对当前语言、目标文本及视口内最多 12 个标记词条。发现不符或无法确认时，丢弃该张截图并记录 `[locale_mismatch]`。
 
-检查 `status.localeMismatchCount`，其他错误可能覆盖 `status.lastFailure` 中的语言提示。结合 `interactions` 定位失败步骤，并打开实际截图核对目标和周围控件。检查无法覆盖全部硬编码文字、图片文字及第三方控件。手动切换至简体中文后，可用 `manual capture` 补拍。
+检查 `status.localeMismatchCount`，其他错误可能覆盖 `status.lastFailure` 中的语言提示。结合 `interactions` 定位失败步骤，并打开实际截图核对目标和周围控件。检查无法覆盖全部硬编码文字、图片文字及第三方控件。若只能通过界面切换至简体中文，可用 `manual capture --plan-file` 在同一计划中切换语言并补拍。
 
 ### 页面、交互与截图
 

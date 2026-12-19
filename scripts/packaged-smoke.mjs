@@ -15,7 +15,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -150,15 +150,13 @@ try {
   console.log(`[2/6] doctor ready (${doctor.data.checks.filter((c) => c.required && c.ok).length} required checks ok)`);
 
   // ------------------------------------------------------------------- init
-  // Fresh config, then force headless: the smoke must drive the real
-  // background daemon + Vite + Chrome on a display-less runner.
+  // Exercise the shipped defaults on a display-less runner without patching config.
   bootstrap(zipCliDirectory, ["init"]);
   const configPath = join(options.projectRoot, ".collect-i18n", "config.json");
   if (!existsSync(configPath)) fail("init did not create .collect-i18n/config.json");
   const config = JSON.parse(readFileSync(configPath, "utf8"));
-  config.browser.headless = true;
-  writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
-  console.log(`[3/6] initialized (${config.locales.roots.join(", ")}, headless forced)`);
+  if (config.browser.headless !== true) fail("init must enable headless capture");
+  console.log(`[3/6] initialized (${config.locales.roots.join(", ")}, headless by default)`);
 
   // -------------------------------------------------------------------- run
   // Default background mode on purpose: the daemon spawn path is exactly

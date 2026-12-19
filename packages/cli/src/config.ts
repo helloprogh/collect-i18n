@@ -57,7 +57,6 @@ export async function createDefaultConfig(projectRootInput: string): Promise<Pro
       healthPath: "/",
     },
     browser: {
-      headless: false,
       locale: "zh-CN",
       cookies: localeCookie ? [localeCookie] : [],
       localeCookie,
@@ -79,6 +78,9 @@ export async function loadConfig(projectRoot: string): Promise<ProjectConfig> {
   const file = configPath(projectRoot);
   try {
     const config = ProjectConfigSchema.parse(JSON.parse(await readFile(file, "utf8")));
+    // Older init versions wrote headless:false. Reflect the current capture
+    // mode in memory while leaving the user's file untouched.
+    config.browser.headless = true;
     // A copied config can still point at the original checkout. The selected
     // worktree owns the session and must provide the application's Composer.
     const savedRoot = config.projectRoot;

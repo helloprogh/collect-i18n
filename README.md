@@ -11,6 +11,7 @@ Collect I18n 面向 Vue 3 + Vite + Vue I18n 项目。它通过运行时标记在
 - 同一个 Key 出现在多个位置，只创建一个任务，成功后只保留一张截图。
 - 不扫描或改写业务翻译函数，不修改目标项目磁盘源码和 Vite 配置。
 - 默认启动独立采集服务，也可以显式复用已接入采集插件并通过验证的同项目 Vite 服务。
+- Playwright 一律在无头模式下截图，不弹出采集窗口。`--foreground` 只控制服务进程的运行方式。
 - 不能进入 DOM 的字符串不属于 DOM 采集职责。
 
 ## 自动接入 Vue I18n
@@ -55,11 +56,11 @@ collect-i18n run --key form.save form.cancel --output /tmp/form.xlsx
 
 ```bash
 collect-i18n run --key form.title form.save --route /users --hover '#menu' --click '#create'
-collect-i18n manual capture --session "$SESSION_ID" --key form.save
+collect-i18n manual capture --session "$SESSION_ID" --key form.save --route /users --hover '#menu' --click '#create'
 collect-i18n export --session "$SESSION_ID" --output /tmp/form.xlsx
 ```
 
-将示例选择器替换成项目中的实际控件。首条命令按顺序悬停和点击，采集目标及同一弹窗内其他可见的会话词条。已有会话可以用第二条命令补拍，再用第三条导出。截图保留整个视口并高亮目标。详见 [CLI 参考](docs/cli-reference.md)。
+将示例选择器替换成项目中的实际控件。首条命令按顺序悬停和点击，采集目标及同一弹窗内其他可见的会话词条。已有会话可以用第二条命令补拍，也可用 `--plan-file` 指定交互计划，补拍后再导出。截图保留整个视口并高亮目标。详见 [CLI 参考](docs/cli-reference.md)。
 
 ## 文档
 

@@ -23,6 +23,7 @@ Run `--version` before touching the target project. Treat `<skill-directory>` as
 - Run commands against the user's real project. Never add expected strings, test-only pages, fake routes, or forced visibility code to improve coverage.
 - Add `--project <absolute-path> --json --non-interactive` to every command.
 - Treat successful runtime evidence as completion. Static text matches and Agent claims are hints, not evidence.
+- Playwright always captures headlessly. `--foreground` only controls the service process. Never ask the user to trigger a capture by interacting with a desktop window or a separate browser tab.
 - Do not manipulate the project browser while `agent execute` is running. Wait for the CLI result, then analyze its evidence or error.
 - Do not use arbitrary browser evaluation, shell steps, external navigation, or unbounded waits in a TriggerPlan.
 - Use the selected worktree as `--project`, including when it links to shared `node_modules`. The collector handles Vite integration itself. Never edit the application's Vite config, install project dependencies or replace the link to enable capture. New configs use `i18n.module: "auto"` to attach at `createI18n()`. If `collector_not_ready` persists, check the reported stage and actual client import. For a pre-bundled instance, inspect its exported module and suggest `i18n.module` and `i18n.exportName` in the collector config. Never infer Key identity from translated text.
@@ -97,9 +98,9 @@ After finalization, run `export` immediately even if manual items remain. Confir
 
 Confirm that both exports exist. Report screenshot collection as complete only when no manual items remain.
 
-To capture a currently visible Key without Studio, run `manual capture --session <id> --key <key>`. The command also accepts an explicit route and ordered hover/click steps. When further human actions are necessary, run `manual open --session <id>` to activate the next remaining task. Return the Studio URL and summarize the exact target Key, Chinese text, route hints, and any last error.
+To capture a currently visible Key without Studio, run `manual capture --session <id> --key <key>`. For interactive targets, supply `--route` and ordered `--hover` and `--click` steps as needed, or use `--plan-file` with one TriggerPlan. If you need the user’s help, ask for the missing workflow steps. Summarize the exact target Key, Chinese text, route hints and any last error.
 
-The human performs normal business operations in the opened project. The tool listens for the exact Key Marker in real DOM text nodes, supported attributes and form values, including content rendered through slots, nested components and Teleport. When a visible marker appears, the tool highlights its DOM element and screenshots the whole viewport. The scanner keeps the key on the observed node and cleans the visible text and ARIA attribute so exact accessible-name locators can work. Repeated instances of the same Key share one task and one screenshot. Strings that never enter the DOM are outside the collector's scope. The human does not manually crop or label screenshots.
+Use `manual open --session <id>` only when the target can appear on the collector’s own headless page without further interaction. The tool listens for the exact Key Marker in real DOM text nodes, supported attributes and form values, including content rendered through slots, nested components and Teleport. When a visible marker appears, the tool highlights its DOM element and screenshots the whole viewport. The scanner keeps the key on the observed node and cleans the visible text and ARIA attribute so exact accessible-name locators can work. Repeated instances of the same Key share one task and one screenshot. Strings that never enter the DOM are outside the collector's scope. The human does not manually crop or label screenshots.
 
 Repeat `manual open` only after the previous target is captured or the user asks to move on.
 

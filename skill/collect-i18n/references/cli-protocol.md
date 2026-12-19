@@ -68,6 +68,8 @@ The file replaces the session's full set of language preferences. Include all re
 
 ### Running and resuming
 
+Playwright always captures headlessly. The collector ignores legacy `browser.headless: false` on load and leaves the file unchanged. `--foreground` only controls the service process.
+
 `run` is the Skill default. It diagnoses, initializes or refreshes, starts or reuses the service, waits for deterministic work, and exports a progress workbook with a matching offline HTML file. It returns `sessionId`, `studioUrl`, `appUrl`, `deadlineAt`, `nextAction`, status, and workbook details. Foreground runs release their ports and omit the Studio URL. Use `start --session <id> --foreground` for a long-lived service when needed. On startup issues inspect `status.lastFailure` and the reported service log. Give the command enough time for the deterministic pass.
 
 `run` executes the specified interactions for the first selected Key. A plan file can instead supply one TriggerPlan or an ordered array for multiple targets. Read `interactions` and compare `status.scope` with the intended selection. `export --session <id>` preserves the session selection. An explicit `--key` can narrow it further.
@@ -130,7 +132,7 @@ The result contains `settled`, the exact `keys` in each category, and the latest
 <CLI> manual capture --session <id> --key <key-path> --route /users --click "#open"
 ```
 
-`manual open` listens until the Key is visible. `manual capture` checks a live Key, saves the highlighted viewport and returns evidence directly. Omit the route to keep the current page. A captured Key returns `reused: true`. Neither command requires Studio.
+`manual open` listens only on the collector’s headless page. Opening `appUrl` in another browser cannot control that page. Use `manual capture` with ordered `--hover` and `--click` steps or a single `--plan-file` for interactive targets. It checks the live Key, saves the highlighted viewport and returns evidence directly. Omit the route to keep the current page. A captured Key returns `reused: true`. Neither command requires Studio.
 
 ## Export and import
 

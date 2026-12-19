@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElMessage, ElNotification } from "element-plus";
 import { Camera, Checked, Connection, DataAnalysis, Download, Files, Monitor, Refresh, UploadFilled, User } from "@element-plus/icons-vue";
-import { api, type Evidence, type ImportReport, type SessionEvent, type SessionStatus, type Task } from "./api";
+import { api, type Evidence, type ImportReport, type ManualAction, type SessionEvent, type SessionStatus, type Task } from "./api";
 
 type Page = "overview" | "agent" | "manual" | "evidence" | "excel";
 const page = ref<Page>("overview");
@@ -14,8 +14,9 @@ const events = ref<SessionEvent[]>([]);
 const selectedTask = ref<Task>();
 const selectedRoute = ref("");
 const listeningKey = ref("");
+const manualActions = ref<ManualAction[]>([]);
+const submittingManual = ref(false);
 const loading = ref(false);
-const lastCaptured = ref(0);
 const importFile = ref<File>();
 const importReport = ref<ImportReport>();
 const applying = ref(false);
@@ -159,15 +160,17 @@ async function refresh(silent = false, forceDetails = false) {
       events.value = [...merged.values()].sort((left, right) => left.id - right.id);
     }
 
+    const previousCaptured = status.value?.counts.captured ?? 0;
     status.value = nextStatus;
     lastStatusSignature = nextSignature;
-    if (lastCaptured.value && nextStatus.counts.captured > lastCaptured.value) {
-      ElNotification({ title: "已捕获目标词条", message: "系统已自动标记并保存截图。", type: "success" });
-      if (nextTasks && selectedTask.value?.status !== "captured") {
-        selectedTask.value = nextTasks.find((task) => task.id === selectedTask.value?.id);
-      }
+    if (nextTasks && selectedTask.value) {
+      selectedTask.value = nextTasks.find(task => task.id === selectedTask.value?.id && task.status !== "captured");
     }
-    lastCaptured.value = nextStatus.counts.captured;
+    const listenerCaptured = listeningKey.value && nextTasks?.some(task => task.keyPath === listeningKey.value && task.status === "captured");
+    if (listenerCaptured) listeningKey.value = "";
+    if (listenerCaptured || (!submittingManual.value && previousCaptured > 0 && nextStatus.counts.captured > previousCaptured)) {
+      ElNotification({ title: "已捕获目标词条", message: "系统已自动标记并保存截图。", type: "success" });
+    }
     if (!selectedTask.value && manualQueue.value.length) chooseTask(manualQueue.value[0]!);
   } catch (error) {
     if (!silent) ElMessage.error(error instanceof Error ? error.message : String(error));
@@ -178,20 +181,26 @@ async function refresh(silent = false, forceDetails = false) {
 }
 
 function chooseTask(task: Task) {
+  if (selectedTask.value?.id !== task.id) manualActions.value = [];
   selectedTask.value = task;
   selectedRoute.value = task.routeHints.find((hint) => hint.path)?.path ?? "";
 }
 
-async function startListening() {
-  if (!selectedTask.value) return;
-  loading.value = true;
+async function captureManual() {
+  if (!selectedTask.value || submittingManual.value) return;
+  const keyPath = selectedTask.value.keyPath;
+  submittingManual.value = true;
   try {
     const parsedMocks = mockEnabled.value ? mocks.value.map((rule) => ({ ...rule, body: rule.body.trim() ? JSON.parse(rule.body) : {} })) : [];
-    await api.manualOpen({ sessionId: sessionId.value, keyPath: selectedTask.value.keyPath, route: selectedRoute.value || undefined, mocks: parsedMocks });
-    listeningKey.value = selectedTask.value.keyPath;
-    ElMessage.success("监听已开始，请在打开的项目页面中完成操作");
+    const result = await api.manualCapture({
+      sessionId: sessionId.value, keyPath, route: selectedRoute.value || undefined, mocks: parsedMocks,
+    }, manualActions.value);
+    listeningKey.value = result.listening ? keyPath : "";
+    if (result.listening) ElMessage.success("已在后台监听，目标出现后会自动截图");
+    else if (result.captured) ElMessage.success("已保存目标词条截图");
+    await refresh(true, true);
   } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
-  finally { loading.value = false; }
+  finally { submittingManual.value = false; }
 }
 
 function pickFile(event: Event) {
@@ -380,12 +389,30 @@ onBeforeUnmount(() => timer && clearInterval(timer));
             <div class="target-head"><div><span class="section-kicker">目标词条</span><h2>{{ selectedTask.chinese }}</h2><code>{{ selectedTask.keyPath }}</code></div><span class="listen-chip" :class="{ on: listeningKey === selectedTask.keyPath }"><i />{{ listeningKey === selectedTask.keyPath ? '正在监听' : '尚未监听' }}</span></div>
             <div class="info-grid"><label>源码文件<strong>{{ selectedTask.relativeFile }}</strong></label><label>已尝试次数<strong>{{ selectedTask.attempts }}</strong></label></div>
             <div class="field"><label>建议路由</label><el-input v-model="selectedRoute" placeholder="例如 /users/create" /></div>
-            <div class="hints"><h4>操作提示</h4><p v-if="!selectedTask.actionHints.length">源码中没有可靠动作提示，请在项目页面中按正常业务流程操作。</p><ol v-else><li v-for="(hint, index) in selectedTask.actionHints" :key="index"><strong>{{ hint.kind }}</strong> {{ hint.label || hint.selector || '按界面提示操作' }}</li></ol></div>
+            <div class="hints"><h4>操作提示</h4><p v-if="!selectedTask.actionHints.length">未找到可靠的操作提示。如需交互，请按页面实际操作顺序添加步骤。</p><ol v-else><li v-for="(hint, index) in selectedTask.actionHints" :key="index"><strong>{{ hint.kind }}</strong> {{ hint.label || hint.selector || '按界面提示操作' }}</li></ol></div>
+            <div class="mock-box">
+              <div class="mock-title">
+                <div><h4>截图前操作</h4><p>在无头浏览器中按顺序执行。无需交互时可直接监听。</p></div>
+                <el-button :disabled="manualActions.length >= 40" @click="manualActions.push({ type: 'click', selector: '' })">添加操作</el-button>
+              </div>
+              <div v-for="(action, index) in manualActions" :key="index" class="manual-step">
+                <el-select v-model="action.type" :aria-label="`第 ${index + 1} 步操作`">
+                  <el-option label="点击" value="click" /><el-option label="悬停" value="hover" />
+                </el-select>
+                <el-input v-model="action.selector" maxlength="500" :aria-label="`第 ${index + 1} 步选择器`" placeholder="CSS 选择器，如 #create" />
+                <el-button text @click="manualActions.splice(index, 1)">移除</el-button>
+              </div>
+            </div>
             <div class="mock-box"><div class="mock-title"><div><h4>请求 Mock</h4><p>只在需要制造接口成功或失败状态时开启。</p></div><el-switch v-model="mockEnabled" /></div>
               <template v-if="mockEnabled"><div v-for="rule in mocks" :key="rule.id" class="mock-rule"><el-input v-model="rule.url" placeholder="**/api/users" /><el-select v-model="rule.method"><el-option v-for="method in ['GET','POST','PUT','DELETE']" :key="method" :label="method" :value="method" /></el-select><el-input-number v-model="rule.status" :min="100" :max="599" /><el-input v-model="rule.body" type="textarea" :rows="3" /></div></template>
             </div>
             <el-alert v-if="selectedTask.lastError" :title="selectedTask.lastError" type="warning" :closable="false" show-icon />
-            <div class="action-bar"><el-button type="primary" size="large" :icon="Monitor" @click="startListening">打开项目并监听该 Key</el-button><p>目标出现后会自动标框、截图并提示你，无需手动截屏。</p></div>
+            <div class="action-bar">
+              <el-button type="primary" size="large" :icon="manualActions.length ? Camera : Monitor" :loading="submittingManual" @click="captureManual">
+                {{ manualActions.length ? "执行操作并截图" : "在后台监听该 Key" }}
+              </el-button>
+              <p>目标出现后会自动高亮并截图，无需打开项目窗口。</p>
+            </div>
           </section>
           <section v-else class="panel empty-detail"><el-empty description="请选择一个待处理词条" /></section>
         </div>

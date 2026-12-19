@@ -52,7 +52,7 @@ it("captures distinct same-text keys without a project plugin or exported instan
     await server.listen();
     const url = new URL(server.resolvedUrls!.local[0]);
     collector = new BrowserCollector({
-      baseUrl: url.origin, viteBase: url.pathname, headless: true,
+      baseUrl: url.origin, viteBase: url.pathname,
       artifactDir: join(state, "evidence"), userDataDir: join(state, "profile"),
     });
     await collector.start();

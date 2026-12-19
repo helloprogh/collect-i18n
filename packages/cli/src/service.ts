@@ -457,7 +457,6 @@ export class LocalService {
       userDataDir: browser.login || languageSettings
         ? join(this.stateRoot, "browser-profile", browser.login ? "v1-login" : "v1-locale", sessionId)
         : join(this.stateRoot, "browser-profile", "v1"),
-      headless: browser.headless,
       defaultTimeoutMs: browser.timeoutMs,
       viewport: browser.viewport,
       locale: browser.locale,

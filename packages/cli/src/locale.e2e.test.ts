@@ -114,7 +114,9 @@ it.each([
     const { configFile } = await run("init");
     const config = JSON.parse(await readFile(configFile, "utf8"));
     if (cookie) expect(config.browser.localeCookie).toEqual(planned ? undefined : { name, value });
-    config.browser.headless = true;
+    expect(config.browser.headless).toBe(true);
+    // Exercise the previous init default together with a session override.
+    if (planned) config.browser.headless = false;
     config.browser.sweep = { enabled: false };
     await writeFile(configFile, JSON.stringify(config));
     const click = catalog === "partial" ? ["--click", "#edit"] : [];

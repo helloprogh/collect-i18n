@@ -38,6 +38,34 @@ describe("Studio API client", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/tasks?session=session_test&limit=250&afterKey=a", undefined);
   });
 
+  it("listens without opening a window and forwards ordered manual actions to the same session", async () => {
+    const send = vi.fn()
+      .mockResolvedValueOnce(response({ listening: true }))
+      .mockResolvedValueOnce(response({ captured: true }));
+    vi.stubGlobal("fetch", send);
+    const target = { sessionId: "session_test", keyPath: "form.save", route: "/users", mocks: [] };
+    await expect(api.manualCapture(target, [])).resolves.toEqual({ listening: true });
+    expect(send.mock.calls[0]![0]).toBe("/api/manual/open");
+    expect(JSON.parse(send.mock.calls[0]![1].body)).toEqual(target);
+    await expect(api.manualCapture(target, [{ type: "click", selector: "  " }])).rejects.toThrow("CSS");
+    expect(send).toHaveBeenCalledTimes(1);
+    await expect(api.manualCapture(target, [
+      { type: "hover", selector: "#menu" },
+      { type: "click", selector: " #edit " },
+    ])).resolves.toEqual({ captured: true });
+    expect(send.mock.calls[1]![0]).toBe("/api/manual/capture");
+    expect(JSON.parse(send.mock.calls[1]![1].body)).toEqual({
+      sessionId: target.sessionId, keyPath: target.keyPath,
+      plan: {
+        version: 1, targetKey: target.keyPath, route: target.route, mocks: [],
+        steps: [
+          { type: "hover", locator: { kind: "css", value: "#menu" } },
+          { type: "click", locator: { kind: "css", value: "#edit" } },
+        ],
+      },
+    });
+  });
+
   it("reports a clear error when health data has no session id", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({})));
     await expect(api.health()).rejects.toThrow("sessionId");

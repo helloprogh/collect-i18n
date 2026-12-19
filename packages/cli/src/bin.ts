@@ -738,6 +738,7 @@ withInteractions(agent.command("execute"))
 
 const manual = program.command("manual").description("打开人工兜底队列并监听目标 key");
 manual.command("open")
+  .description("在无头浏览器中监听目标 Key，出现后自动截图。需要点击或悬停时使用 manual capture")
   .requiredOption("--session <id>")
   .option("--key <keyPath>")
   .option("--route <path>")

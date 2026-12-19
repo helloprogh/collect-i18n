@@ -139,6 +139,27 @@ async function events(session: string, after = 0): Promise<SessionEvent[]> {
   }
 }
 
+export interface ManualAction {
+  type: "hover" | "click";
+  selector: string;
+}
+
+async function manualCapture(
+  target: { sessionId: string; keyPath: string; route?: string; mocks?: unknown[] },
+  actions: ManualAction[],
+) {
+  const { sessionId, keyPath, route, mocks } = target;
+  const steps = actions.map(({ type, selector }) => ({ type, locator: { kind: "css", value: selector.trim() } }));
+  if (steps.some(step => !step.locator.value)) throw new Error("请填写每个操作的 CSS 选择器");
+  // Without a plan the collector can keep listening for asynchronously rendered text.
+  const plan = { version: 1, targetKey: keyPath, route, mocks, steps };
+  return request<{ captured?: boolean; listening?: boolean }>(steps.length ? "/api/manual/capture" : "/api/manual/open", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(steps.length ? { sessionId, keyPath, plan } : target),
+  });
+}
+
 export const api = {
   health: async () => {
     const data = await request<unknown>("/api/health");
@@ -151,6 +172,6 @@ export const api = {
   tasks,
   evidence: (session: string) => request<Evidence[]>(`/api/evidence?session=${encodeURIComponent(session)}&limit=2000`),
   events,
-  manualOpen: (body: { sessionId: string; keyPath: string; route?: string; mocks?: unknown[] }) => request<Record<string, unknown>>("/api/manual/open", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+  manualCapture,
   importWorkbook: async (session: string, file: File, apply: boolean) => request<ImportReport>(`/api/import-upload?session=${encodeURIComponent(session)}&apply=${apply}`, { method: "POST", headers: { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }, body: await file.arrayBuffer() }),
 };

@@ -13,6 +13,7 @@ export interface BrowserCollectorOptions {
   hashRouter?: boolean;
   artifactDir: string;
   userDataDir: string;
+  /** @deprecated Accepted for compatibility. Capture always runs headlessly. */
   headless?: boolean;
   channel?: "chrome" | "msedge" | "chromium";
   defaultTimeoutMs?: number;
@@ -724,7 +725,8 @@ export class BrowserCollector {
       await mkdir(this.options.artifactDir, { recursive: true });
       const context = await chromium.launchPersistentContext(this.options.userDataDir, {
         channel: this.options.channel === "chromium" ? undefined : (this.options.channel ?? "chrome"),
-        headless: this.options.headless ?? false,
+        // Every capture path, including retries after a browser crash, uses this context.
+        headless: true,
         viewport: this.options.viewport ?? { width: 1440, height: 960 },
         locale: this.options.locale,
       });
@@ -1180,7 +1182,7 @@ export class BrowserCollector {
     const issue = localeIssue(catalog, await this.probeLocale(this.activePage, false), target);
     if (issue) {
       throw new CollectorError("locale_mismatch",
-        `${issue}，已跳过截图。请在采集窗口切换到简体中文，或检查 browser.localeCookie、browser.localeStorage 后重试。`,
+        `${issue}，已跳过截图。请核对语言偏好，或用交互计划切换至简体中文后重试。`,
         { key: target.key });
     }
     if (target.text !== expected.text) {

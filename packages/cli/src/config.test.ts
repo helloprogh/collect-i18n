@@ -58,6 +58,19 @@ describe("worktree configuration", () => {
 });
 
 describe("default project configuration", () => {
+  it("initializes headless and ignores legacy headed defaults without changing the file", async () => {
+    const root = await project("");
+    const config = await createDefaultConfig(root);
+    await saveConfig(config);
+    expect(JSON.parse(await readFile(configPath(root), "utf8")).browser.headless).toBe(true);
+    const legacy = JSON.stringify({ projectRoot: root, browser: { headless: false, viewport: { width: 1200, height: 800 } } });
+    await writeFile(configPath(root), legacy);
+    expect((await loadConfig(root)).browser).toMatchObject({
+      headless: true, viewport: { width: 1200, height: 800 },
+    });
+    expect(await readFile(configPath(root), "utf8")).toBe(legacy);
+  });
+
   it("does not advertise a dev command that the service never executes", async () => {
     const root = await project("");
     expect((await createDefaultConfig(root)).app).not.toHaveProperty("devCommand");
