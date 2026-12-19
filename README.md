@@ -19,7 +19,9 @@ Collect I18n 面向 Vue 3 + Vite + Vue I18n 项目。它通过运行时标记在
 
 ## 采集中文界面
 
-`collect-i18n doctor --json` 可在启动浏览器前查看识别到的语言 Cookie 和存储键。采集时由 Playwright 打开项目，采集器选择应用已加载的简体中文语言包，并在每次截图前后核对 Vue I18n 当前语言、目标词条和周围可见词条。无法确认中文时跳过该张截图，记录 `locale_mismatch`。详见[语言检查和自定义设置](docs/cli-reference.md#中文界面检查)。
+启动浏览器前，Skill 会指导模型用 `collect-i18n doctor --json` 查找语言偏好，再对照项目的初始化代码和语言菜单，确认简体中文对应的实际存储值。若自动识别不足，模型会在项目外构造临时 JSON，先用 `doctor --locale-file` 校验，再交给 `run` 或 `start`。无需修改业务代码。
+
+Playwright 会在页面脚本执行前应用语言设置。采集器在每次截图前后核对 Vue I18n 语言、目标和周围可见词条。无法确认中文时跳过该张截图，记录 `locale_mismatch`。详见[语言检查和会话设置](docs/cli-reference.md#中文界面检查)。
 
 ## 技术链路
 

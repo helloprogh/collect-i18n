@@ -65,7 +65,10 @@ node /opt/collect-i18n/cli/bootstrap.mjs --project /repo/app --json --non-intera
 
 ```text
 collect-i18n doctor
+collect-i18n doctor --json --locale-file "$LOCALE_FILE"
 ```
+
+`data.localePreflight` 提供项目语言设置的线索。`doctor`、`run` 和 `start` 都支持 [`--locale-file`](#中文界面检查)。
 
 ### `init`
 
@@ -305,10 +308,7 @@ collect-i18n import --session <session-id> --file <absolute-xlsx-path> --apply
     "headless": false,
     "viewport": { "width": 1440, "height": 900 },
     "locale": "zh-CN",
-    "cookies": [
-      { "name": "x-gde-locale", "value": "zh_CN" }
-    ],
-    "localeCookie": { "name": "x-gde-locale", "value": "zh_CN" },
+    "cookies": [],
     "timeoutMs": 15000,
     "loadingSelectors": [".custom-spinner"],
     "loadingClearWaitMs": 5000
@@ -354,23 +354,33 @@ SQLite、截图、独立浏览器配置、日志和隔离缓存位于 `~/.collec
 
 ### 中文界面检查
 
-运行 `collect-i18n doctor --json` 可在启动浏览器前查看 `data.localePreflight`，包含浏览器首选语言、语言 Cookie 名和存储键名。探查不执行应用代码，也不返回 Cookie 或存储值。此时尚无实际界面，运行时会再检查渲染结果。
+**让模型先确认项目如何切换语言。** 启动浏览器前运行 `collect-i18n doctor --json`。查看 `data.localePreflight` 中的语言 Cookie 名、`localeCookieSources.read` 和 `.write` 项目相对路径以及 `localeStorage` 的存储区与键名。预检不执行应用代码，不回显偏好值。浏览器首选语言无法证明应用已经切换到中文。
 
-1. `init` 和启动服务时会在项目 `src`、`app` 的 JS、TS、Vue 文件中查找语言设置，优先检查 i18n 模块和应用入口。已保存的显式配置优先，旧配置缺少的设置在内存中补充。自动识别有文件数量与大小限制，动态键、读取封装或账号偏好可能需要手动指定。
-2. Playwright 使用 `browser.locale`（默认 `zh-CN`）启动独立浏览器配置，在项目页面脚本执行前设置已识别或指定的语言 Cookie 和存储键。采集页会从 Vue I18n 已加载的语言包中选择简体中文，沿用项目自己的拼法，如 `zh_CN`、`zh-CN`、`zh-Hans` 或 `zh`。如果导航后仍检测到非中文，采集器会带上中文 `locale` 和 `lang` 参数再打开一次页面，兼容 Hash 路由。
-3. 自动、Agent 和手动采集都在截图前和写入文件前检查当前语言，并用中文源文案核对目标和视口内最多 12 个标记词条。即使只指定一个 Key，也会抽查周围未选中的词条。允许插值和纯数字等内容。发现语言不符或无法确认中文时，跳过截图并在任务错误中记录 `[locale_mismatch]`。请检查 `status.lastFailure`、`interactions` 或相应任务的错误信息。
+1. 从 `createI18n` 的初始语言往回找，检查路由守卫、登录后的用户设置、Cookie、浏览器存储和默认值的优先级。静态扫描只覆盖 `src` 和 `app` 中部分 JS、TS、Vue 文件。没有命中时，继续查找语言菜单、读写函数和导入的常量。
+2. 顺着“简体中文”菜单的点击处理函数，找到实际写入的键和字符串。再从启动读取处反向验证该字符串确实会选中简体中文语言包。保留大小写、分隔符和项目自定义编码，避免直接套用语言包目录名或 Vue I18n 语言码。
+3. 已有配置或自动探查结果与项目一致时，正常运行即可。需要补充或纠正时，由模型在项目外创建临时 JSON，仅包含有依据的语言偏好。若涉及账号级修改、签名值或复合偏好对象，不要覆盖它们。可通过安全的界面操作切换语言时，用真实控件构造交互计划并核对截图。
 
-若项目从 `sessionStorage.getItem('ui.language')` 读取 `zh_CN`，可以在 `.collect-i18n/config.json` 的 `browser` 对象里加入以下字段。
+**按项目生成会话设置。** 文件顶层至少包含下表一项。它会整体替换本次会话的语言偏好，项目依赖两种存储时要同时提供。不要添加 `browser` 外层、登录凭据、整组 Cookie 或脚本。
 
-```json
-{
-  "localeStorage": [
-    { "area": "sessionStorage", "name": "ui.language", "value": "zh_CN" }
-  ]
-}
+| 字段 | 如何构造 |
+| --- | --- |
+| `localeCookie` | 对象的 `name` 取自项目读取的 Cookie 名，`value` 取自切换到简体中文时写入的值，不含路径等属性。 |
+| `localeStorage` | 每个数组元素包含实际的 `area`（`localStorage` 或 `sessionStorage`）、`name` 和字符串 `value`。同一存储区的键名不能重复。 |
+
+文件上限为 16 KiB，最多一个 Cookie 和 20 个存储项。键名允许 1–128 个 ASCII 字母、数字、下划线、点、冒号或连字符，值允许 1–32 个字母、数字、下划线或连字符。文件仅用于语言设置，工具会拒绝常见凭据键名。
+
+将 `$LOCALE_FILE` 设为临时文件的绝对路径。先检查退出码、`ok`、`data.ready` 和预检返回的键名与存储区，再将同一文件交给 `run` 或 `start`。
+
+```bash
+collect-i18n doctor --json --locale-file "$LOCALE_FILE"
+collect-i18n run --json --locale-file "$LOCALE_FILE" --key "$KEY"
 ```
 
-`area` 也支持 `localStorage`。显式指定 `localeStorage: []` 可关闭存储键自动填充。请只填写项目实际使用的语言偏好，勿填写凭据或用单个语言值覆盖复合设置。修改配置后重启采集服务再补拍。如果语言只能通过界面切换，在采集窗口选择简体中文后使用 `manual capture`。检查基于 Vue I18n 与页面中的标记词条，无法覆盖硬编码文本、图片中的文字及所有第三方控件。旧会话已经保存的截图不会自动重拍。
+显式设置使用独立的会话浏览器配置，可能需要重新登录。语言设置保存在项目外的本地会话数据库中，不写入项目配置。恢复会话时直接用 `start --session "$SESSION_ID"`。运行中不能替换设置。要修正已停止会话，先校验新文件，再执行 `start --session "$SESSION_ID" --locale-file "$LOCALE_FILE"`。因语言不符而进入 Agent 或手动队列的任务会重新尝试，已保存截图不会自动重拍。
+
+**核对实际截图。** Playwright 在应用脚本运行前设置语言偏好。采集器尝试选择已加载的简体中文语言包。导航后仍检测到非中文时，会带上中文 `locale` 和 `lang` 参数重试一次，兼容 Hash 路由。自动、Agent 和手动采集都会在截图前和写入文件前核对当前语言、目标文本及视口内最多 12 个标记词条。发现不符或无法确认时，丢弃该张截图并记录 `[locale_mismatch]`。
+
+检查 `status.localeMismatchCount`，其他错误可能覆盖 `status.lastFailure` 中的语言提示。结合 `interactions` 定位失败步骤，并打开实际截图核对目标和周围控件。检查无法覆盖全部硬编码文字、图片文字及第三方控件。手动切换至简体中文后，可用 `manual capture` 补拍。
 
 ### 页面、交互与截图
 

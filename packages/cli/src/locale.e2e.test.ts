@@ -13,10 +13,11 @@ const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const cli = join(repo, "plugins/dsh-collect-i18n/cli/bootstrap.mjs");
 const runnerRequire = createRequire(join(repo, "packages/runner/package.json"));
 
-// The same source catalog is on disk for all three cases. The app ignores
-// navigator.language and loads all, none, or part of the Chinese catalog.
+// Each app has the same source catalog on disk and ignores navigator.language.
 it.each([
   { scenario: "switches a single selected key and its page to zh_CN", catalog: "full" },
+  { scenario: "sets an imported language cookie before the first hash-route render", catalog: "cookie" },
+  { scenario: "applies an explicit project-specific preference before lazy loading the first locale pack", catalog: "planned" },
   { scenario: "rejects English evidence when Chinese messages are unavailable", catalog: "missing" },
   { scenario: "rejects an English fallback after a click even with a Chinese Composer", catalog: "partial" },
 ])("$scenario", async ({ catalog }) => {
@@ -43,20 +44,38 @@ it.each([
     await writeFile(join(project, "vite.config.js"), "export default {}");
     await writeFile(join(project, "index.html"), '<div id="app"></div><script type="module" src="/src/main.js"></script>');
     await writeFile(join(project, "src/locales/zh-cn/form.json"), JSON.stringify({ title: "设置", save: "保存" }));
+    const planned = catalog === "planned";
+    const cookie = catalog === "cookie" || planned;
+    const name = planned ? "uiRegion" : "x-ui-locale";
+    const value = planned ? "CN_1" : "zh_CN";
+    if (cookie) await writeFile(join(project, "src/constants.ts"), "export const UI_COOKIE = " + JSON.stringify(name));
+    // Without the cookie at startup there is no Chinese pack for the
+    // collector to switch to, even if it changes the Composer later.
+    const initialLocale = cookie ? `
+      import { UI_COOKIE as LANGUAGE_COOKIE } from './constants'
+      function getCookie(name) {
+        return document.cookie.split('; ').find(pair => pair.startsWith(name + '='))?.split('=')[1]
+      }
+      const locale = getCookie(LANGUAGE_COOKIE) === '${value}' ? 'zh-CN' : 'en-US'
+      if (locale === 'zh-CN') messages[locale] = { form: (await import('./locales/zh-cn/form.json')).default }
+    ` : `
+      import form from './locales/zh-cn/form.json'
+      const locale = 'en-US'
+    `;
     await writeFile(join(project, "src/main.js"), `
       import { createApp, h } from 'vue'
       import { createI18n } from 'vue-i18n'
       import { createRouter, createWebHashHistory, RouterView } from 'vue-router'
-      import form from './locales/zh-cn/form.json'
       const router = createRouter({ history: createWebHashHistory(), routes: [
         { path: '/', component: { render: () => h('main', 'Home') } },
         { path: '/settings', component: () => import('./panel.js') }
       ] })
       const messages = { 'en-US': { form: { title: 'Settings', save: 'Save' } } }
+      ${initialLocale}
       ${catalog === "full" ? "messages.zh_CN = { form }" : ""}
       ${catalog === "partial" ? "messages.zh_CN = { form: { title: form.title } }" : ""}
       createApp({ render: () => h(RouterView) })
-        .use(createI18n({ legacy: false, locale: 'en-US', fallbackLocale: 'en-US', messages }))
+        .use(createI18n({ legacy: false, locale, fallbackLocale: 'en-US', messages }))
         .use(router).mount('#app')
     `);
     // The evidence URL records the unselected heading's actual DOM text,
@@ -81,17 +100,31 @@ it.each([
         ])
       } }
     `);
+    const preferenceFile = join(root, "preference.json");
+    const args = planned ? ["--locale-file", preferenceFile] : [];
+    if (planned) {
+      expect((await run("doctor")).localePreflight.localeCookie).toBeUndefined();
+      await writeFile(preferenceFile, JSON.stringify({ localeCookie: { name, value } }));
+    }
+    if (cookie) {
+      const { localePreflight } = await run("doctor", ...args);
+      expect(localePreflight.localeCookie).toBe(name);
+      expect(JSON.stringify(localePreflight)).not.toContain(value);
+    }
     const { configFile } = await run("init");
     const config = JSON.parse(await readFile(configFile, "utf8"));
+    if (cookie) expect(config.browser.localeCookie).toEqual(planned ? undefined : { name, value });
     config.browser.headless = true;
     config.browser.sweep = { enabled: false };
     await writeFile(configFile, JSON.stringify(config));
     const click = catalog === "partial" ? ["--click", "#edit"] : [];
-    const result = await run("run", "--foreground", "--key", "form.save", ...click);
-    if (catalog !== "full") {
+    const result = await run("run", "--foreground", "--key", "form.save", ...click, ...args);
+    if (planned) expect(await readFile(configFile, "utf8")).toBe(JSON.stringify(config));
+    if (catalog !== "full" && !cookie) {
       expect(result.status).toMatchObject({ counts: { total: 1, captured: 0 }, evidenceCount: 0 });
       expect(result.workbook.imageCount).toBe(0);
       expect(result.status.lastFailure.message).toContain("locale_mismatch");
+      expect(result.status.localeMismatchCount).toBe(1);
       if (catalog === "partial") expect(result.interactions[0].error).toContain("locale_mismatch");
       return;
     }
@@ -102,7 +135,12 @@ it.each([
       const row = db.prepare("SELECT data_json FROM evidence WHERE session_id=?").get(result.sessionId);
       const evidence = JSON.parse(String(row?.data_json));
       expect(evidence).toMatchObject({ key: "form.save", text: "保存" });
-      expect(new URL(evidence.route).searchParams.get("heading")).toMatch(/^设置/);
+      const url = new URL(evidence.route);
+      expect(url.searchParams.get("heading")).toMatch(/^设置/);
+      if (cookie) {
+        expect(url.hash).toBe("#/settings");
+        expect([...url.searchParams.keys()]).toEqual(["heading"]);
+      }
     } finally { db.close(); }
   } finally {
     await rm(root, { recursive: true, force: true });

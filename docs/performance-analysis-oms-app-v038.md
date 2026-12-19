@@ -2,7 +2,7 @@
 
 > 分析对象：`examples/oms-complex-app`（Vue 3 + Vite `base=/oms/web` + Element Plus + vue-router **hash 模式** + vue-i18n，无 mock，词条 1000 条）
 > 执行方式：本机 Claude Code 调用已安装的 collect-i18n v0.3.8 skill 完整执行采集；本分析仅基于采集运行的真实事件/状态数据。
-> 本轮差异：已清除全部项目缓存；引擎新增「每次导航前重新注入语言 Cookie（x-gde-locale=zh_CN）」「导航 settle 后再检查运行时快照」「检查超时 3s→8s」；预算改为 `--deadline-minutes 240`（不再 45 分钟封顶）。
+> 本轮差异：已清除全部项目缓存；引擎新增「每次导航前重新注入语言 Cookie」「导航 settle 后再检查运行时快照」「检查超时 3s→8s」；预算改为 `--deadline-minutes 240`（不再 45 分钟封顶）。
 
 ## 一、运行概况
 
@@ -37,7 +37,7 @@
 ## 三、本轮关键改进的实证
 
 1. **语言 Cookie 每次导航前重新注入**
-   `browser.localeCookie`（`x-gde-locale=zh_CN`）从配置经 service 传入 collector；`start()`/`restart()` 注入一次，且每次 `open()`（goto/刷新/路由跳转）前重新注入。真实 OMS 类应用依赖该 Cookie 决定渲染语言时，可保证采集始终处于中文源语言界面（代码与配置层已核实；运行中浏览器 Cookies DB 因 Chrome 占用无法离线读取）。示例工程配置已声明该 Cookie。
+   `browser.localeCookie`从配置经 service 传入 collector；`start()`/`restart()` 注入一次，且每次 `open()`（goto/刷新/路由跳转）前重新注入。真实 OMS 类应用依赖该 Cookie 决定渲染语言时，可保证采集始终处于中文源语言界面（代码与配置层已核实；运行中浏览器 Cookies DB 因 Chrome 占用无法离线读取）。示例工程配置已声明该 Cookie。
 
 2. **确定性阶段导航稳定（上一轮改进点 1 落地）**
    上一轮 `/orders` 路由偶发 `Runtime inspection timed out while the page was navigating` 导致整路由回退 needs_agent。本轮 `inspectRuntime` 前先做 `settleNavigation()`（等待 readyState 稳定且 pending descriptors=0），并把检查超时 3s→8s。确定性阶段本轮未再出现 inspection 超时整路由降级：确定性 captured 332 → 376。

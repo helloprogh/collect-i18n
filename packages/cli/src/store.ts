@@ -3,6 +3,7 @@ import { cpSync, existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { LocaleSettingsSchema, type LocaleSettings } from "@collect-i18n/core";
 import type { ProjectAnalysis } from "@collect-i18n/analyzer";
 import type { CollectedEvidence } from "@collect-i18n/runner";
 import { legacyStateRoot, resolveStateRoot } from "./state-root.js";
@@ -327,6 +328,10 @@ export class StateStore {
         updated_at TEXT NOT NULL,
         FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
       );
+      CREATE TABLE IF NOT EXISTS session_locale_settings (
+        session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+        settings_json TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS session_locale_keys (
         session_id TEXT NOT NULL,
         key_path TEXT NOT NULL,
@@ -501,7 +506,18 @@ export class StateStore {
     }
   }
 
-  createSession(projectId: string, baseUrl: string, serviceUrl?: string, requested?: string[]): string {
+  // Keep values outside sessions.* so status, exports and events do not disclose them.
+  sessionLocaleSettings(sessionId: string): LocaleSettings | undefined {
+    const row = this.db.prepare("SELECT settings_json FROM session_locale_settings WHERE session_id=?").get(sessionId);
+    return row ? LocaleSettingsSchema.parse(JSON.parse(String(row.settings_json))) : undefined;
+  }
+
+  private saveLocaleSettings(sessionId: string, settings: LocaleSettings): void {
+    this.db.prepare("INSERT OR REPLACE INTO session_locale_settings(session_id, settings_json) VALUES (?,?)")
+      .run(sessionId, JSON.stringify(LocaleSettingsSchema.parse(settings)));
+  }
+
+  createSession(projectId: string, baseUrl: string, serviceUrl?: string, requested?: string[], settings?: LocaleSettings): string {
     const id = `session_${randomUUID()}`;
     const now = new Date().toISOString();
     this.transaction(() => {
@@ -526,6 +542,7 @@ export class StateStore {
       for (const key of keys) {
         insertTask.run(stableId("task", `${id}:${key.key_path}`), id, key.key_path, "pending", "deterministic", key.route_hints_json, now);
       }
+      if (settings) this.saveLocaleSettings(id, settings);
       this.addEvent(id, "session.created", { projectId, keyCount: keys.length, origin: "system" });
     });
     return id;
@@ -557,12 +574,15 @@ export class StateStore {
     });
   }
 
-  resumeSession(sessionId: string): void {
+  resumeSession(sessionId: string, settings?: LocaleSettings): void {
     this.transaction(() => {
       const session = this.session(sessionId);
       if (!session) throw new Error(`会话不存在：${sessionId}`);
       if (session.status === "failed") throw new Error(`失败会话不能恢复：${sessionId}`);
-      if (session.status === "running") return;
+      if (session.status === "running") {
+        if (settings) throw new Error("采集服务运行中，不能替换会话语言设置");
+        return;
+      }
 
       const active = this.db.prepare(
         "SELECT id FROM sessions WHERE project_id=? AND status='running' AND id<>? LIMIT 1",
@@ -590,6 +610,13 @@ export class StateStore {
       this.db.prepare(
         "UPDATE sessions SET status='running',service_url=NULL,updated_at=? WHERE id=?",
       ).run(now, sessionId);
+      if (settings) {
+        this.saveLocaleSettings(sessionId, settings);
+        this.db.prepare(`
+          UPDATE tasks SET status='pending',stage='deterministic',last_error=NULL,updated_at=?
+          WHERE session_id=? AND status IN ('needs_agent','needs_manual') AND instr(last_error,'[locale_mismatch]')>0
+        `).run(now, sessionId);
+      }
       this.addEvent(sessionId, "session.resumed", { previousStatus: session.status, origin: "system" });
     });
   }
@@ -653,7 +680,12 @@ export class StateStore {
   status(sessionId: string): Record<string, unknown> {
     const session = this.session(sessionId);
     if (!session) throw new Error(`会话不存在：${sessionId}`);
-    const rows = this.db.prepare("SELECT status,COUNT(*) AS count FROM tasks WHERE session_id=? GROUP BY status").all(sessionId) as Array<{ status: string; count: number }>;
+    const rows = this.db.prepare(`
+      SELECT status, COUNT(*) AS count,
+        COUNT(CASE WHEN status IN ('needs_agent','needs_manual','failed')
+          AND instr(last_error,'[locale_mismatch]')>0 THEN 1 END) AS mismatches
+      FROM tasks WHERE session_id=? GROUP BY status
+    `).all(sessionId) as Array<{ status: string; count: number; mismatches: number }>;
     const counts: Record<string, number> = { total: 0, pending: 0, running: 0, captured: 0, needs_agent: 0, needs_manual: 0, failed: 0, skipped: 0 };
     for (const row of rows) { counts[row.status] = Number(row.count); counts.total += Number(row.count); }
     const current = this.db.prepare("SELECT key_path,stage,status,last_error FROM tasks WHERE session_id=? AND status IN ('running','needs_manual') ORDER BY updated_at LIMIT 1").get(sessionId) as Record<string, unknown> | undefined;
@@ -683,6 +715,7 @@ export class StateStore {
           ? (this.db.prepare("SELECT key_path FROM session_locale_keys WHERE session_id=? ORDER BY key_path").all(sessionId) as { key_path: string }[]).map(row => row.key_path)
           : undefined,
       },
+      localeMismatchCount: rows.reduce((sum, row) => sum + Number(row.mismatches), 0),
       lastFailure: this.db.prepare(`
         SELECT key_path AS keyPath,stage,last_error AS message FROM tasks
         WHERE session_id=? AND last_error IS NOT NULL AND status IN ('failed','needs_agent','needs_manual')

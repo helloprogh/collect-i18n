@@ -9,6 +9,25 @@ import { z } from 'zod'
 export const LocaleCodeSchema = z.enum(['zh-cn', 'en-us'])
 export type LocaleCode = z.infer<typeof LocaleCodeSchema>
 
+// Model-provided session settings are deliberately narrower than the user's
+// project config. Accept only simple, non-sensitive language preferences.
+const preference = {
+  name: z.string().regex(/^[\w.:-]{1,128}$/).refine(name => !/auth|token|secret|password|session|credential|api[-_]?key|^sid$/i.test(name)),
+  value: z.string().regex(/^[\p{L}\p{N}_-]{1,32}$/u),
+}
+
+export const LocaleSettingsSchema = z.object({
+  localeCookie: z.object(preference).strict().optional(),
+  localeStorage: z.array(z.object({
+    ...preference, area: z.enum(['localStorage', 'sessionStorage']),
+  }).strict()).max(20).optional(),
+}).strict().refine(settings => {
+  const storage = settings.localeStorage ?? []
+  return Boolean(settings.localeCookie || storage.length)
+    && new Set(storage.map(item => item.area + ':' + item.name)).size === storage.length
+})
+export type LocaleSettings = z.infer<typeof LocaleSettingsSchema>
+
 export const ProjectConfigSchema = z
   .object({
     version: z.literal(1).default(1),

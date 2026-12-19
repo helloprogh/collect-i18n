@@ -4,7 +4,7 @@
 
 ## 改进
 
-- **语言 Cookie 每次导航前重新注入**：新增 `browser.localeCookie` 配置（如 `x-gde-locale=zh_CN`），采集器在启动、重启以及每次打开页面/路由跳转前重新写入该 Cookie，保证依赖 Cookie 决定渲染语言的应用始终停留在中文源语言界面；现有 `browser.cookies` 仅在建上下文时注入一次。
+- **语言 Cookie 每次导航前重新注入**：新增 `browser.localeCookie` 配置，采集器在启动、重启以及每次打开页面/路由跳转前重新写入该 Cookie，保证依赖 Cookie 决定渲染语言的应用始终停留在中文源语言界面；现有 `browser.cookies` 仅在建上下文时注入一次。
 - **导航 settle 后再检查运行时快照**：`inspectRuntime` 前等待页面 readyState 稳定且 pending 描述符清空，消除上一轮 `/orders` 等路由「Runtime inspection timed out while the page was navigating」导致的整路由确定性回退；检查超时从 3s 放宽到 8s。
 - **无预算封顶的完整排空**：验证轮使用 `--deadline-minutes 240`，Agent 队列首次完整排空（`agent next` 返回 `done(queue_empty)`），不再把大量未尝试键在 finalize 时沉降。
 

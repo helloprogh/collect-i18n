@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProjectConfigSchema } from "@collect-i18n/core";
-import { configPath, createDefaultConfig, findAvailablePort, loadConfig, localePreflight, resolveBrowserSettings, saveConfig } from "./config.js";
+import { configPath, createDefaultConfig, findAvailablePort, loadConfig, localePreflight, readLocaleSettings, resolveBrowserSettings, saveConfig } from "./config.js";
 
 const roots: string[] = [];
 
@@ -88,15 +88,83 @@ describe("default project configuration", () => {
 
   it("detects a source-declared Chinese locale cookie", async () => {
     const root = await project(`
-      export const LOCALE_COOKIE = 'x-gde-locale'
+      export const LOCALE_COOKIE = 'ui.language'
       export const locale = readCookie(LOCALE_COOKIE) === 'zh_CN' ? 'zh-CN' : 'en-US'
     `);
     await expect(createDefaultConfig(root)).resolves.toMatchObject({
       browser: {
-        cookies: [{ name: "x-gde-locale", value: "zh_CN" }],
-        localeCookie: { name: "x-gde-locale", value: "zh_CN" },
+        cookies: [{ name: "ui.language", value: "zh_CN" }],
+        localeCookie: { name: "ui.language", value: "zh_CN" },
       },
     });
+  });
+
+  it("follows imported aliases and ties the serialized value to the actual cookie", async () => {
+    const root = await project(`
+      import { KEY as pref } from '@/constants'
+      const raw = Cookies.get(pref)
+      const locale = raw === 'zh' ? 'zh_CN' : 'en_US'
+    `);
+    await writeFile(join(root, "src/constants.ts"), "export const KEY = 'ui.language' as const");
+    await writeFile(join(root, "src/switch.ts"), "import { KEY } from './constants'; Cookies.set(KEY, 'zh')");
+    expect((await createDefaultConfig(root)).browser.localeCookie).toEqual({ name: "ui.language", value: "zh" });
+    expect(await localePreflight(root)).toMatchObject({
+      localeCookie: "ui.language", localeCookieSources: { read: "src/i18n.ts", write: "src/switch.ts" },
+    });
+  });
+
+  it.each([
+    "getCookie('site-lang'); const other = 'zh-CN'",
+    "readCookie('site-lang') === 'zh'; Cookies.set('site-lang', 'zh_CN')",
+    "getCookie('site-lang') === 'zh'; getCookie('appLanguage') === 'zh_CN'",
+    "const raw = readCookie('site-lang'); if (raw === 'zh' || raw === 'zh-CN') {}",
+    "document.cookie = `${unknown}locale=zh; path=/`",
+    "document.cookie = `site-lang=zh${region}; path=/`",
+    "Cookies.get('site-lang') + 'zh'",
+  ])("does not guess a Cookie for %s", async (source) => {
+    const root = await project(source);
+    expect((await createDefaultConfig(root)).browser.localeCookie).toBeUndefined();
+  });
+
+  it("applies only the verified language override and reports names without values", async () => {
+    const root = await project("readCookie('site-lang') === 'zh'; localStorage.getItem('appLocale') || 'zh'");
+    const config = await createDefaultConfig(root);
+    config.browser.cookies.push({ name: "keep", value: "other" }, { name: "uiRegion", value: "old" });
+    await saveConfig(config);
+    const file = join(root, "settings.json");
+    const plan = {
+      localeCookie: { name: "uiRegion", value: "CN_1" },
+      localeStorage: [{ area: "sessionStorage", name: "region", value: "02" }],
+    };
+    await writeFile(file, JSON.stringify(plan));
+    const settings = await readLocaleSettings(file);
+    expect(settings).toEqual(plan);
+    expect(await resolveBrowserSettings(config, settings)).toMatchObject({
+      ...plan, cookies: [{ name: "keep", value: "other" }],
+    });
+    expect(await localePreflight(root, settings)).toEqual({
+      browserLocale: "zh-CN", localeCookie: "uiRegion", localeStorage: [{ area: "sessionStorage", name: "region" }],
+    });
+    expect((await loadConfig(root)).browser).toEqual(config.browser);
+    expect(await readLocaleSettings()).toBeUndefined();
+  });
+
+  it("rejects empty, sensitive, ambiguous or executable preferences without echoing input", async () => {
+    const file = join(await project(""), "settings.json");
+    const item = { name: "locale", value: "private", area: "localStorage" };
+    for (const content of [
+      "invalid private", "{}", '{"localeStorage":[]}', "private".repeat(3000),
+      ...[
+        { localeCookie: { name: "auth-token", value: "private" } },
+        { localeCookie: { name: "lang", value: "private; Path=/" } },
+        { localeStorage: [item], script: "private" },
+        { localeStorage: [{ ...item, area: "cookie" }] },
+        { localeStorage: [item, item] },
+      ].map(data => JSON.stringify(data)),
+    ]) {
+      await writeFile(file, content);
+      await expect(readLocaleSettings(file)).rejects.toThrow(/^--locale-file(?!.*private)/);
+    }
   });
 
   it("does not invent a locale cookie when the project does not declare one", async () => {
@@ -110,13 +178,13 @@ describe("default project configuration", () => {
     const root = await project(`
       throw new Error('the detector must not execute the application')
       const LANG_KEY = 'vendor.uiLanguage'
-      const lang = window.localStorage.getItem(LANG_KEY) || 'en_US'
+      const lang = window.localStorage.getItem(LANG_KEY) || 'zh_CN'
     `, "main.js");
     await writeFile(join(root, "src", "App.vue"), `
       <script setup lang="ts">
         const lang: string = sessionStorage.getItem('preferred-lang') ?? 'zh-Hans'
         document.cookie = 'x-token=private; Path=/'
-        document.cookie = 'x-gde-locale=zh_CN; Path=/'
+        document.cookie = 'ui.language=zh_CN; Path=/'
       </script>
     `);
     const storage = [
@@ -124,26 +192,31 @@ describe("default project configuration", () => {
       { area: "localStorage", name: "vendor.uiLanguage", value: "zh_CN" },
     ];
     expect(await localePreflight(root)).toEqual({
-      browserLocale: "zh-CN", localeCookie: "x-gde-locale",
+      browserLocale: "zh-CN", localeCookie: "ui.language", localeCookieSources: { write: "src/App.vue" },
       localeStorage: storage.map(({ area, name }) => ({ area, name })),
     });
     await expect(readFile(configPath(root))).rejects.toMatchObject({ code: "ENOENT" });
     const config = await createDefaultConfig(root);
-    expect(config.browser.localeCookie).toEqual({ name: "x-gde-locale", value: "zh_CN" });
+    expect(config.browser.localeCookie).toEqual({ name: "ui.language", value: "zh_CN" });
     expect(config.browser.localeStorage).toEqual(storage);
     await saveConfig(config);
     expect((await loadConfig(root)).browser.localeStorage).toEqual(storage);
   });
 
   it("prefers the cookie format used by a language switcher over the Composer locale", async () => {
-    const root = await project("const locale = readCookie('x-gde-locale') === 'en_US' ? 'en-US' : 'zh-CN'");
+    const root = await project("const locale = readCookie('ui.language') === 'en_US' ? 'en-US' : 'zh-CN'");
     await writeFile(join(root, "src", "App.vue"), `
       <script setup>
         const cookieLocale = locale.value === 'zh-CN' ? 'en_US' : 'zh_CN'
-        document.cookie = \`x-gde-locale=\${cookieLocale}; path=/\`
+        document.cookie = \`ui.language=\${cookieLocale}; path=/\`
       </script>
     `);
-    expect((await createDefaultConfig(root)).browser.localeCookie).toEqual({ name: "x-gde-locale", value: "zh_CN" });
+    expect((await createDefaultConfig(root)).browser.localeCookie).toEqual({ name: "ui.language", value: "zh_CN" });
+  });
+
+  it("does not translate an English storage default into a guessed Chinese preference", async () => {
+    const root = await project("const locale = localStorage.getItem('uiLang') || 'en_US'");
+    expect((await localePreflight(root)).localeStorage).toEqual([]);
   });
 
   it("recognizes an unquoted Chinese message key despite an English default", async () => {
@@ -200,7 +273,7 @@ describe("default project configuration", () => {
       JSON.parse(localStorage.getItem('locale') || '{}')
       const raw = localStorage.getItem('companyLocale')
       const preferences = JSON.parse(raw || '{}')
-      document.cookie = \`x-gde-token=\${source}; path=/\`
+      document.cookie = \`auth-token=\${source}; path=/\`
       Cookies.get('auth-locale')
     `);
     await writeFile(join(root, "src", "i18n.spec.ts"), "localStorage.getItem('lang') || 'zh-CN'");

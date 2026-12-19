@@ -23,9 +23,8 @@ export interface BrowserCollectorOptions {
   localeStorage?: Array<{ area: "localStorage" | "sessionStorage"; name: string; value: string }>;
   cookies?: Array<{ name: string; value: string }>;
   /**
-   * Locale cookie injected on every page open (for example
-   * x-gde-locale=zh_CN). Some apps select their rendered language from this
-   * cookie. Actual rendered text is checked independently at capture time.
+   * The application’s own language preference is applied before navigation.
+   * Rendered text is checked independently at capture time.
    */
   localeCookie?: { name: string; value: string };
   planTimeoutMs?: number;

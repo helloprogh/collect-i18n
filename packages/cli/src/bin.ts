@@ -5,10 +5,10 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command } from "commander";
 import { analyzeProject, discoverLocaleFiles } from "@collect-i18n/analyzer";
-import { commandFailure, commandSuccess, type ProjectConfig } from "@collect-i18n/core";
+import { commandFailure, commandSuccess, type LocaleSettings, type ProjectConfig } from "@collect-i18n/core";
 import { exportTranslationWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
 import { parseTriggerPlan } from "@collect-i18n/runner";
-import { configPath, createDefaultConfig, doctorProject, loadConfig, localePreflight, saveConfig } from "./config.js";
+import { configPath, createDefaultConfig, doctorProject, loadConfig, localePreflight, readLocaleSettings, saveConfig } from "./config.js";
 import { callService, readServiceDescriptor, serviceDescriptorPath, type ServiceDescriptor } from "./service-client.js";
 import { LocalService } from "./service.js";
 import { hasLiveServiceLock } from "./service-lock.js";
@@ -173,10 +173,11 @@ async function checkScope(projectRoot: string, sessionId: string, keys?: string[
 
 async function prepareWorkflow(
   projectRoot: string,
-  opts: { foreground?: boolean; key?: string[]; planKeys: string[] },
+  opts: { foreground?: boolean; key?: string[]; planKeys: string[]; localeSettings?: LocaleSettings },
 ): Promise<{ descriptor: ServiceDescriptor; config: ProjectConfig; reused: boolean; foreground: boolean; sessionId: string }> {
   const existing = await descriptorAlive(projectRoot);
   if (existing) {
+    if (opts.localeSettings) throw new Error("采集服务运行中，不能替换会话语言设置");
     await checkScope(projectRoot, existing.sessionId, opts.key);
     if (opts.planKeys.length) {
       const store = await StateStore.open(projectRoot);
@@ -210,7 +211,7 @@ async function prepareWorkflow(
   let sessionId: string;
   try {
     const projectId = store.syncProject(projectRoot, config, analysis);
-    sessionId = store.createSession(projectId, config.app.baseUrl, undefined, opts.key);
+    sessionId = store.createSession(projectId, config.app.baseUrl, undefined, opts.key, opts.localeSettings);
     store.inheritPlans(sessionId, projectId);
   } finally { store.close(); }
   if (!opts.foreground) {
@@ -309,10 +310,11 @@ program
 
 program.command("doctor")
   .description("检查项目与运行环境，不写入文件")
-  .action(async (_options, command) => {
+  .option("--locale-file <file>", "校验当前项目的语言设置 JSON，不启动浏览器")
+  .action(async (options: { localeFile?: string }, command) => {
     const root = projectOf(command);
     const report = await doctorProject(root);
-    output(command, "doctor", { ...report, localePreflight: await localePreflight(root) });
+    output(command, "doctor", { ...report, localePreflight: await localePreflight(root, await readLocaleSettings(options.localeFile)) });
   });
 
 program.command("init")
@@ -364,12 +366,15 @@ program.command("start")
   .option("--background", "后台运行", true)
   .option("--foreground", "前台运行")
   .option("--session <id>", "恢复指定的已停止或中断会话")
+  .option("--locale-file <file>", "使用按目标项目构造的语言设置 JSON，仅作用于本会话")
   .option("--key <keyPath...>", "只采集指定的完整 Key Path，可重复")
-  .action(async (options: { foreground?: boolean; session?: string; key?: string[] }, command) => {
+  .action(async (options: { foreground?: boolean; session?: string; key?: string[]; localeFile?: string }, command) => {
+    const localeSettings = await readLocaleSettings(options.localeFile);
     if (options.session && options.key) throw new Error("恢复会话时不能通过 --key 更改词条范围");
     const projectRoot = projectOf(command);
     const existing = await descriptorAlive(projectRoot);
     if (existing) {
+      if (localeSettings) throw new Error("采集服务运行中，不能替换会话语言设置");
       if (options.session && existing.sessionId !== options.session) {
         throw new Error(`当前服务正在管理另一采集会话：${existing.sessionId}`);
       }
@@ -380,6 +385,7 @@ program.command("start")
     await new Promise((done) => setTimeout(done, 250));
     const recovered = await descriptorAlive(projectRoot);
     if (recovered) {
+      if (localeSettings) throw new Error("采集服务运行中，不能替换会话语言设置");
       if (options.session && recovered.sessionId !== options.session) {
         throw new Error(`当前服务正在管理另一采集会话：${recovered.sessionId}`);
       }
@@ -399,12 +405,12 @@ program.command("start")
         if (resolve(String(session.project_root)).toLowerCase() !== resolve(projectRoot).toLowerCase()) {
           throw new Error(`会话不属于当前项目：${options.session}`);
         }
-        store.resumeSession(options.session);
+        store.resumeSession(options.session, localeSettings);
         sessionId = options.session;
       } else {
         const analysis = await analyze(config);
         const projectId = store.syncProject(projectRoot, config, analysis);
-        sessionId = store.createSession(projectId, config.app.baseUrl, undefined, options.key);
+        sessionId = store.createSession(projectId, config.app.baseUrl, undefined, options.key, localeSettings);
       }
     } finally { store.close(); }
     if (options.foreground) {
@@ -454,12 +460,14 @@ program.command("start")
 withInteractions(program.command("run"))
   .description("采集词条并生成 Excel 和离线 HTML")
   .option("--output <file>", "Excel 输出路径，同目录同时生成同名 HTML")
+  .option("--locale-file <file>", "使用按目标项目构造的语言设置 JSON，仅作用于本会话")
   .option("--key <keyPath...>", "只采集指定的完整 Key Path，可重复")
   .option("--deadline-minutes <minutes>", "完整工作流截止时间", "120")
   .option("--deterministic-timeout-minutes <minutes>", "等待静态队列的最长时间(默认 max(15, ceil(词条数/60)) 自适应)")
   .option("--foreground", "在当前进程中运行采集服务(调试/受限环境用，替代后台守护进程)")
-  .action(async (options: InteractionOptions & { output?: string; key?: string[]; deadlineMinutes: string; deterministicTimeoutMinutes?: string; foreground?: boolean }, command) => {
+  .action(async (options: InteractionOptions & { localeFile?: string; output?: string; key?: string[]; deadlineMinutes: string; deterministicTimeoutMinutes?: string; foreground?: boolean }, command) => {
     const workflowStartedAt = Date.now();
+    const localeSettings = await readLocaleSettings(options.localeFile);
     const plans = await interactionPlans(options, options.planFile ? undefined : options.key?.[0], true);
     const planKeys = plans.map(plan => plan.targetKey);
     for (const key of planKeys) {
@@ -474,7 +482,7 @@ withInteractions(program.command("run"))
     const deadlineAt = new Date(workflowStartedAt + deadlineMinutes * 60_000).toISOString();
     const jsonMode = Boolean((command.optsWithGlobals() as GlobalOptions).json);
     if (!jsonMode) process.stderr.write("[collect-i18n] 正在检查项目并启动采集服务…\n");
-    const workflow = await prepareWorkflow(projectRoot, { foreground: options.foreground, key: options.key, planKeys });
+    const workflow = await prepareWorkflow(projectRoot, { foreground: options.foreground, key: options.key, planKeys, localeSettings });
     let foregroundService: LocalService | undefined;
     if (workflow.foreground) {
       const service = new LocalService({

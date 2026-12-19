@@ -1,7 +1,7 @@
 # Collect I18n v0.3.10 性能分析（1000 词条 OMS 应用）
 
 > 验证目标：修复 v0.3.9 的 `page.evaluate` 作用域回归后，在真实复杂应用（Vite + Element Plus + vue-router hash + vue-i18n JSON，1000 词条）上的采集准确率与执行效率。
-> 工程栈：Vite(base=`/oms/web`) + Vue3 + Element Plus + vue-router（hash 模式、全部路由懒加载）+ vue-i18n；中文/英文词条分 `zh-cn`/`en-us` 两个目录、json 文件名作为第一层 key；启动时注入 `x-gde-locale=zh_CN` cookie。
+> 工程栈：Vite(base=`/oms/web`) + Vue3 + Element Plus + vue-router（hash 模式、全部路由懒加载）+ vue-i18n；中文/英文词条分 `zh-cn`/`en-us` 两个目录、json 文件名作为第一层 key；启动时使用项目指定的语言 Cookie。
 
 ## 1. 结论
 

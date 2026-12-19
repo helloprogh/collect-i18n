@@ -5,7 +5,7 @@ description: "Operate Collect I18n for real Vue 3/Vite/Vue I18n projects: diagno
 
 # Collect I18n
 
-Use the stable `collect-i18n` CLI as the execution and truth layer. Let the local service own scanning, browser state, request mocks, evidence, SQLite state, Excel and HTML exports, and file writes. Use Agent reasoning only to move the browser to a state where a queued Key is rendered, using route hints and visible page context to create a bounded TriggerPlan. Key is the only task identity; do not use source occurrence locations or translation-text similarity.
+Use the `collect-i18n` CLI for scanning, browser state, request mocks, evidence, SQLite state and exports. Your job is to determine how the application selects Simplified Chinese before launch, prepare any required language settings and design bounded TriggerPlans for unresolved Keys. Identify tasks by Key alone. Never infer identity from source locations or similar translations.
 
 ## Resolve the CLI first
 
@@ -38,9 +38,14 @@ Read [CLI protocol](references/cli-protocol.md) before operating the tool. Read 
 
 ### 1. Prepare and start
 
-Before starting the browser for a new project, run `doctor` and review `data.localePreflight`. Check the project's Vue I18n setup and language switcher if the language preference is unclear. Identify the actual cookie or storage name and Chinese locale spelling. Avoid guessing preference keys or editing business code. The browser's preferred language alone cannot confirm the rendered language.
+Before each new Chinese capture session, determine the language settings yourself.
 
-For a Chinese source session, check `status.lastFailure` and `interactions` for `[locale_mismatch]`. The collector discards unverified screenshots. If needed, use the application's language selector in the collection window or configure the verified `browser.localeCookie` or `browser.localeStorage` setting and restart the service before retrying. Do not count a missing image as a successful capture.
+1. Run `doctor` before launching the browser. Read `data.localePreflight` for the suggested `localeCookie` name, project-relative `localeCookieSources.read` and `.write` paths, and `localeStorage` names and areas. `browserLocale` is only a browser preference.
+2. Inspect the actual Vue I18n initialization and language switcher, even when detection found nothing. Follow imported constants and helpers. Trace the Simplified Chinese choice to the exact stored value, then check how startup reads and decodes it and which preference wins. A UI locale code can differ from the stored value.
+3. If the existing settings match, omit `--locale-file`. Otherwise write a temporary, strict JSON file outside the project using the [session language settings](references/cli-protocol.md#session-language-settings) format. Include only verified, non-sensitive language preferences. Never guess, copy a cookie jar, include tokens, inject scripts or edit application code.
+4. Validate the file with `doctor --locale-file <absolute-json>`. Check the resulting names and areas, then add the same `--locale-file <absolute-json>` to the `run` below or to a new `start`. Choose one launch command. Resume an existing session with its saved settings. Never replace them mid-session, launch a second collector or stop another service.
+
+The collector checks the active locale and rendered text before and after each screenshot. Inspect actual evidence for the target and surrounding UI to catch fallback translations. Check `status.localeMismatchCount` even if `status.lastFailure` shows an unrelated error. Inspect `interactions` for `[locale_mismatch]`. If the preference cannot be safely expressed or the UI is still wrong, use a bounded TriggerPlan to select Simplified Chinese through the real switcher. If no safe UI path works, report the blocker and any correction supported by the source for a future session. Never count a rejected screenshot.
 
 When the user specifies individual translation keys, append `--key form.save form.cancel` (using their exact Key Paths) to `run` or a new `start`. For an existing session containing those keys, use `export --session <id> --key form.save form.cancel --output <absolute-xlsx-path>` to deliver only the requested rows. A selected session automatically retains its scope on export. Check `status.scope` and repeat the filter only when exporting a subset of a broader session. Report unknown keys or conflicting scopes without falling back to a full run.
 

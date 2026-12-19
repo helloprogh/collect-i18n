@@ -36,7 +36,37 @@ Failed output is written to stderr and has `ok: false`, `error.code`, `error.mes
 <CLI> stop --session <session-id>
 ```
 
-`doctor` reports `data.localePreflight.browserLocale`, the optional language cookie name in `localeCookie`, and `localeStorage` entries with `area` and `name`. This static check runs without opening a browser. Chinese capture sessions also inspect Vue I18n and rendered marker text before and after each screenshot. A task with `[locale_mismatch]` has no new screenshot. Verify the application's language selection and retry after switching to Simplified Chinese.
+### Session language settings
+
+Run `doctor` before a new session. `data.localePreflight` reports `browserLocale`, the optional `localeCookie` name, any project-relative `localeCookieSources.read` and `localeCookieSources.write` paths, and `localeStorage` entries with `area` and `name`. Values are withheld. This static check does not open the browser.
+
+Read the indicated files and the app's locale initialization and switcher. Resolve imports, key constants, aliases and serialization helpers. Follow the Simplified Chinese menu option through the write path, then trace the stored string back through the startup reader to the Simplified Chinese catalog. Check priority among the user profile, cookie, storage and browser default. A fallback catalog can translate one label while the rest of the UI is in another language.
+
+When paths are missing, search the target project's source for `createI18n`, `setLocale`, `switchLanguage`, `document.cookie`, `getCookie`, `Cookies.get`, `getItem`, `setItem` and the language menu text. Inspect startup, route guards, post-login initialization and the actual switch handler. Check whether a reload is required. Do not infer a preference from a translation folder, a browser locale or an English default.
+
+- For a cookie, resolve the name passed to the reader and the exact string written for Simplified Chinese, preserving case and punctuation. Keep attributes such as Path out of the value.
+- For Web Storage, take the area, key and plain string from the matching reader and writer. If startup requires both mechanisms, include both. Do not overwrite JSON objects or invent a profile response.
+- For a UI-only switch, find the real control and option selectors in source and confirm the visible labels. Use those selectors in a bounded TriggerPlan, then wait for the translated target and verify the screenshot. Avoid changing account-wide preferences without permission.
+
+If the effective settings already match, launch normally. If the app needs an override, write a temporary JSON file outside the project yourself. Keep only the required top-level members, replace every placeholder with a verified string and use the actual storage area (`localStorage` or `sessionStorage`).
+
+```json
+{
+  "localeCookie": { "name": "<cookie name>", "value": "<stored language value>" },
+  "localeStorage": [
+    { "area": "localStorage", "name": "<storage key>", "value": "<stored language value>" }
+  ]
+}
+```
+
+The file replaces the session's full set of language preferences. Include all required fields. Limit the file to 16 KiB, one cookie and 20 distinct storage keys per file. Names accept 1–128 ASCII letters, digits, underscores, dots, colons or hyphens. Values accept 1–32 letters, numbers, underscores or hyphens. Use only non-sensitive language settings. Exclude tokens, credentials, complete cookies, profile objects, scripts and unrelated settings. Never modify the application. If the source is ambiguous or the preference requires a protected value, use the actual language selector in a TriggerPlan instead.
+
+1. Run `<CLI> doctor --locale-file <absolute-json>`. Check the exit code, `ok`, `data.ready` and the reported names and storage areas. This validates structure only. Inspect the source to verify the actual values.
+2. Pass the same file to **one** new session using `<CLI> run --locale-file <absolute-json>` or `<CLI> start --background --locale-file <absolute-json>`. Settings belong to that session and survive resume. Omit the flag when resuming. Do not change a running session's launch settings, start a duplicate collector or stop unrelated services.
+3. The collector checks Vue I18n and rendered marker text before and after capture. Inspect the target and nearby controls in a saved screenshot for unexpected fallback text. Check `status.localeMismatchCount`, `status.lastFailure` and `interactions`. Other errors may obscure a language mismatch in `lastFailure`. A rejected capture yields no new image.
+4. If the settings were wrong, recheck the reader and priority order. After validating a corrected file, use `<CLI> start --session <stopped-session-id> --background --locale-file <absolute-json>` to retry unresolved language mismatches in your stopped session. For a running session, use `click` or `select` on the verified switcher, wait for the Chinese UI, then `waitForKey` and verify fresh evidence. Report unresolved failures.
+
+### Running and resuming
 
 `run` is the Skill default. It diagnoses, initializes or refreshes, starts or reuses the service, waits for deterministic work, and exports a progress workbook with a matching offline HTML file. It returns `sessionId`, `studioUrl`, `appUrl`, `deadlineAt`, `nextAction`, status, and workbook details. Foreground runs release their ports and omit the Studio URL. Use `start --session <id> --foreground` for a long-lived service when needed. On startup issues inspect `status.lastFailure` and the reported service log. Give the command enough time for the deterministic pass.
 

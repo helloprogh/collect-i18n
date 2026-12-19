@@ -1209,7 +1209,7 @@ var require_command = __commonJS({
     "use strict";
     var EventEmitter = __require("events").EventEmitter;
     var childProcess = __require("child_process");
-    var path4 = __require("path");
+    var path6 = __require("path");
     var fs = __require("fs");
     var process3 = __require("process");
     var { Argument: Argument2, humanReadableArgName } = require_argument();
@@ -2222,9 +2222,9 @@ Expecting one of '${allowedValues.join("', '")}'`);
         let launchWithNode = false;
         const sourceExt = [".js", ".ts", ".tsx", ".mjs", ".cjs"];
         function findFile(baseDir, baseName) {
-          const localBin = path4.resolve(baseDir, baseName);
+          const localBin = path6.resolve(baseDir, baseName);
           if (fs.existsSync(localBin)) return localBin;
-          if (sourceExt.includes(path4.extname(baseName))) return void 0;
+          if (sourceExt.includes(path6.extname(baseName))) return void 0;
           const foundExt = sourceExt.find(
             (ext) => fs.existsSync(`${localBin}${ext}`)
           );
@@ -2242,17 +2242,17 @@ Expecting one of '${allowedValues.join("', '")}'`);
           } catch {
             resolvedScriptPath = this._scriptPath;
           }
-          executableDir = path4.resolve(
-            path4.dirname(resolvedScriptPath),
+          executableDir = path6.resolve(
+            path6.dirname(resolvedScriptPath),
             executableDir
           );
         }
         if (executableDir) {
           let localFile = findFile(executableDir, executableFile);
           if (!localFile && !subcommand._executableFile && this._scriptPath) {
-            const legacyName = path4.basename(
+            const legacyName = path6.basename(
               this._scriptPath,
-              path4.extname(this._scriptPath)
+              path6.extname(this._scriptPath)
             );
             if (legacyName !== this._name) {
               localFile = findFile(
@@ -2263,7 +2263,7 @@ Expecting one of '${allowedValues.join("', '")}'`);
           }
           executableFile = localFile || executableFile;
         }
-        launchWithNode = sourceExt.includes(path4.extname(executableFile));
+        launchWithNode = sourceExt.includes(path6.extname(executableFile));
         let proc;
         if (process3.platform !== "win32") {
           if (launchWithNode) {
@@ -3178,7 +3178,7 @@ Expecting one of '${allowedValues.join("', '")}'`);
        * @return {Command}
        */
       nameFromFilename(filename) {
-        this._name = path4.basename(filename, path4.extname(filename));
+        this._name = path6.basename(filename, path6.extname(filename));
         return this;
       }
       /**
@@ -3192,9 +3192,9 @@ Expecting one of '${allowedValues.join("', '")}'`);
        * @param {string} [path]
        * @return {(string|null|Command)}
        */
-      executableDir(path5) {
-        if (path5 === void 0) return this._executableDir;
-        this._executableDir = path5;
+      executableDir(path7) {
+        if (path7 === void 0) return this._executableDir;
+        this._executableDir = path7;
         return this;
       }
       /**
@@ -3545,7 +3545,7 @@ var require_path = __commonJS({
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.convertPosixPathToPattern = exports2.convertWindowsPathToPattern = exports2.convertPathToPattern = exports2.escapePosixPath = exports2.escapeWindowsPath = exports2.escape = exports2.removeLeadingDotSegment = exports2.makeAbsolute = exports2.unixify = void 0;
     var os = __require("os");
-    var path4 = __require("path");
+    var path6 = __require("path");
     var IS_WINDOWS_PLATFORM = os.platform() === "win32";
     var LEADING_DOT_SEGMENT_CHARACTERS_COUNT = 2;
     var POSIX_UNESCAPED_GLOB_SYMBOLS_RE = /(\\?)([()*?[\]{|}]|^!|[!+@](?=\()|\\(?![!()*+?@[\]{|}]))/g;
@@ -3557,7 +3557,7 @@ var require_path = __commonJS({
     }
     exports2.unixify = unixify;
     function makeAbsolute(cwd, filepath) {
-      return path4.resolve(cwd, filepath);
+      return path6.resolve(cwd, filepath);
     }
     exports2.makeAbsolute = makeAbsolute;
     function removeLeadingDotSegment(entry) {
@@ -4856,7 +4856,7 @@ var require_braces = __commonJS({
 var require_constants2 = __commonJS({
   "../../node_modules/.pnpm/picomatch@2.3.2/node_modules/picomatch/lib/constants.js"(exports2, module2) {
     "use strict";
-    var path4 = __require("path");
+    var path6 = __require("path");
     var WIN_SLASH = "\\\\/";
     var WIN_NO_SLASH = `[^${WIN_SLASH}]`;
     var DEFAULT_MAX_EXTGLOB_RECURSION = 0;
@@ -5030,7 +5030,7 @@ var require_constants2 = __commonJS({
       /* | */
       CHAR_ZERO_WIDTH_NOBREAK_SPACE: 65279,
       /* \uFEFF */
-      SEP: path4.sep,
+      SEP: path6.sep,
       /**
        * Create EXTGLOB_CHARS
        */
@@ -5057,7 +5057,7 @@ var require_constants2 = __commonJS({
 var require_utils2 = __commonJS({
   "../../node_modules/.pnpm/picomatch@2.3.2/node_modules/picomatch/lib/utils.js"(exports2) {
     "use strict";
-    var path4 = __require("path");
+    var path6 = __require("path");
     var win32 = process.platform === "win32";
     var {
       REGEX_BACKSLASH,
@@ -5086,7 +5086,7 @@ var require_utils2 = __commonJS({
       if (options && typeof options.windows === "boolean") {
         return options.windows;
       }
-      return win32 === true || path4.sep === "\\";
+      return win32 === true || path6.sep === "\\";
     };
     exports2.escapeLast = (input, char, lastIdx) => {
       const idx = input.lastIndexOf(char, lastIdx);
@@ -6450,7 +6450,7 @@ var require_parse2 = __commonJS({
 var require_picomatch = __commonJS({
   "../../node_modules/.pnpm/picomatch@2.3.2/node_modules/picomatch/lib/picomatch.js"(exports2, module2) {
     "use strict";
-    var path4 = __require("path");
+    var path6 = __require("path");
     var scan = require_scan();
     var parse5 = require_parse2();
     var utils = require_utils2();
@@ -6535,7 +6535,7 @@ var require_picomatch = __commonJS({
     };
     picomatch.matchBase = (input, glob, options, posix = utils.isWindows(options)) => {
       const regex = glob instanceof RegExp ? glob : picomatch.makeRe(glob, options);
-      return regex.test(path4.basename(input));
+      return regex.test(path6.basename(input));
     };
     picomatch.isMatch = (str, patterns, options) => picomatch(patterns, options)(str);
     picomatch.parse = (pattern, options) => {
@@ -6762,7 +6762,7 @@ var require_pattern = __commonJS({
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.isAbsolute = exports2.partitionAbsoluteAndRelative = exports2.removeDuplicateSlashes = exports2.matchAny = exports2.convertPatternsToRe = exports2.makeRe = exports2.getPatternParts = exports2.expandBraceExpansion = exports2.expandPatternsWithBraceExpansion = exports2.isAffectDepthOfReadingPattern = exports2.endsWithSlashGlobStar = exports2.hasGlobStar = exports2.getBaseDirectory = exports2.isPatternRelatedToParentDirectory = exports2.getPatternsOutsideCurrentDirectory = exports2.getPatternsInsideCurrentDirectory = exports2.getPositivePatterns = exports2.getNegativePatterns = exports2.isPositivePattern = exports2.isNegativePattern = exports2.convertToNegativePattern = exports2.convertToPositivePattern = exports2.isDynamicPattern = exports2.isStaticPattern = void 0;
-    var path4 = __require("path");
+    var path6 = __require("path");
     var globParent = require_glob_parent();
     var micromatch = require_micromatch();
     var GLOBSTAR = "**";
@@ -6857,7 +6857,7 @@ var require_pattern = __commonJS({
     }
     exports2.endsWithSlashGlobStar = endsWithSlashGlobStar;
     function isAffectDepthOfReadingPattern(pattern) {
-      const basename = path4.basename(pattern);
+      const basename = path6.basename(pattern);
       return endsWithSlashGlobStar(pattern) || isStaticPattern(basename);
     }
     exports2.isAffectDepthOfReadingPattern = isAffectDepthOfReadingPattern;
@@ -6915,7 +6915,7 @@ var require_pattern = __commonJS({
     }
     exports2.partitionAbsoluteAndRelative = partitionAbsoluteAndRelative;
     function isAbsolute4(pattern) {
-      return path4.isAbsolute(pattern);
+      return path6.isAbsolute(pattern);
     }
     exports2.isAbsolute = isAbsolute4;
   }
@@ -7092,8 +7092,8 @@ var require_utils3 = __commonJS({
     exports2.errno = errno;
     var fs = require_fs();
     exports2.fs = fs;
-    var path4 = require_path();
-    exports2.path = path4;
+    var path6 = require_path();
+    exports2.path = path6;
     var pattern = require_pattern();
     exports2.pattern = pattern;
     var stream = require_stream();
@@ -7205,8 +7205,8 @@ var require_async = __commonJS({
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.read = void 0;
-    function read(path4, settings, callback) {
-      settings.fs.lstat(path4, (lstatError, lstat3) => {
+    function read(path6, settings, callback) {
+      settings.fs.lstat(path6, (lstatError, lstat3) => {
         if (lstatError !== null) {
           callFailureCallback(callback, lstatError);
           return;
@@ -7215,7 +7215,7 @@ var require_async = __commonJS({
           callSuccessCallback(callback, lstat3);
           return;
         }
-        settings.fs.stat(path4, (statError, stat3) => {
+        settings.fs.stat(path6, (statError, stat4) => {
           if (statError !== null) {
             if (settings.throwErrorOnBrokenSymbolicLink) {
               callFailureCallback(callback, statError);
@@ -7225,9 +7225,9 @@ var require_async = __commonJS({
             return;
           }
           if (settings.markSymbolicLink) {
-            stat3.isSymbolicLink = () => true;
+            stat4.isSymbolicLink = () => true;
           }
-          callSuccessCallback(callback, stat3);
+          callSuccessCallback(callback, stat4);
         });
       });
     }
@@ -7247,17 +7247,17 @@ var require_sync = __commonJS({
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.read = void 0;
-    function read(path4, settings) {
-      const lstat3 = settings.fs.lstatSync(path4);
+    function read(path6, settings) {
+      const lstat3 = settings.fs.lstatSync(path6);
       if (!lstat3.isSymbolicLink() || !settings.followSymbolicLink) {
         return lstat3;
       }
       try {
-        const stat3 = settings.fs.statSync(path4);
+        const stat4 = settings.fs.statSync(path6);
         if (settings.markSymbolicLink) {
-          stat3.isSymbolicLink = () => true;
+          stat4.isSymbolicLink = () => true;
         }
-        return stat3;
+        return stat4;
       } catch (error51) {
         if (!settings.throwErrorOnBrokenSymbolicLink) {
           return lstat3;
@@ -7324,17 +7324,17 @@ var require_out = __commonJS({
     var sync = require_sync();
     var settings_1 = require_settings();
     exports2.Settings = settings_1.default;
-    function stat3(path4, optionsOrSettingsOrCallback, callback) {
+    function stat4(path6, optionsOrSettingsOrCallback, callback) {
       if (typeof optionsOrSettingsOrCallback === "function") {
-        async.read(path4, getSettings(), optionsOrSettingsOrCallback);
+        async.read(path6, getSettings(), optionsOrSettingsOrCallback);
         return;
       }
-      async.read(path4, getSettings(optionsOrSettingsOrCallback), callback);
+      async.read(path6, getSettings(optionsOrSettingsOrCallback), callback);
     }
-    exports2.stat = stat3;
-    function statSync(path4, optionsOrSettings) {
+    exports2.stat = stat4;
+    function statSync(path6, optionsOrSettings) {
       const settings = getSettings(optionsOrSettings);
-      return sync.read(path4, settings);
+      return sync.read(path6, settings);
     }
     exports2.statSync = statSync;
     function getSettings(settingsOrOptions = {}) {
@@ -7552,16 +7552,16 @@ var require_async2 = __commonJS({
           return;
         }
         const tasks = names.map((name) => {
-          const path4 = common.joinPathSegments(directory, name, settings.pathSegmentSeparator);
+          const path6 = common.joinPathSegments(directory, name, settings.pathSegmentSeparator);
           return (done) => {
-            fsStat.stat(path4, settings.fsStatSettings, (error51, stats) => {
+            fsStat.stat(path6, settings.fsStatSettings, (error51, stats) => {
               if (error51 !== null) {
                 done(error51);
                 return;
               }
               const entry = {
                 name,
-                path: path4,
+                path: path6,
                 dirent: utils.fs.createDirentFromStats(name, stats)
               };
               if (settings.stats) {
@@ -7679,7 +7679,7 @@ var require_settings2 = __commonJS({
   "../../node_modules/.pnpm/@nodelib+fs.scandir@2.1.5/node_modules/@nodelib/fs.scandir/out/settings.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
-    var path4 = __require("path");
+    var path6 = __require("path");
     var fsStat = require_out();
     var fs = require_fs4();
     var Settings = class {
@@ -7687,7 +7687,7 @@ var require_settings2 = __commonJS({
         this._options = _options;
         this.followSymbolicLinks = this._getValue(this._options.followSymbolicLinks, false);
         this.fs = fs.createFileSystemAdapter(this._options.fs);
-        this.pathSegmentSeparator = this._getValue(this._options.pathSegmentSeparator, path4.sep);
+        this.pathSegmentSeparator = this._getValue(this._options.pathSegmentSeparator, path6.sep);
         this.stats = this._getValue(this._options.stats, false);
         this.throwErrorOnBrokenSymbolicLink = this._getValue(this._options.throwErrorOnBrokenSymbolicLink, true);
         this.fsStatSettings = new fsStat.Settings({
@@ -7714,17 +7714,17 @@ var require_out2 = __commonJS({
     var sync = require_sync2();
     var settings_1 = require_settings2();
     exports2.Settings = settings_1.default;
-    function scandir(path4, optionsOrSettingsOrCallback, callback) {
+    function scandir(path6, optionsOrSettingsOrCallback, callback) {
       if (typeof optionsOrSettingsOrCallback === "function") {
-        async.read(path4, getSettings(), optionsOrSettingsOrCallback);
+        async.read(path6, getSettings(), optionsOrSettingsOrCallback);
         return;
       }
-      async.read(path4, getSettings(optionsOrSettingsOrCallback), callback);
+      async.read(path6, getSettings(optionsOrSettingsOrCallback), callback);
     }
     exports2.scandir = scandir;
-    function scandirSync(path4, optionsOrSettings) {
+    function scandirSync(path6, optionsOrSettings) {
       const settings = getSettings(optionsOrSettings);
-      return sync.read(path4, settings);
+      return sync.read(path6, settings);
     }
     exports2.scandirSync = scandirSync;
     function getSettings(settingsOrOptions = {}) {
@@ -8371,7 +8371,7 @@ var require_settings3 = __commonJS({
   "../../node_modules/.pnpm/@nodelib+fs.walk@1.2.8/node_modules/@nodelib/fs.walk/out/settings.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
-    var path4 = __require("path");
+    var path6 = __require("path");
     var fsScandir = require_out2();
     var Settings = class {
       constructor(_options = {}) {
@@ -8381,7 +8381,7 @@ var require_settings3 = __commonJS({
         this.deepFilter = this._getValue(this._options.deepFilter, null);
         this.entryFilter = this._getValue(this._options.entryFilter, null);
         this.errorFilter = this._getValue(this._options.errorFilter, null);
-        this.pathSegmentSeparator = this._getValue(this._options.pathSegmentSeparator, path4.sep);
+        this.pathSegmentSeparator = this._getValue(this._options.pathSegmentSeparator, path6.sep);
         this.fsScandirSettings = new fsScandir.Settings({
           followSymbolicLinks: this._options.followSymbolicLinks,
           fs: this._options.fs,
@@ -8443,7 +8443,7 @@ var require_reader2 = __commonJS({
   "../../node_modules/.pnpm/fast-glob@3.3.3/node_modules/fast-glob/out/readers/reader.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
-    var path4 = __require("path");
+    var path6 = __require("path");
     var fsStat = require_out();
     var utils = require_utils3();
     var Reader = class {
@@ -8456,7 +8456,7 @@ var require_reader2 = __commonJS({
         });
       }
       _getFullEntryPath(filepath) {
-        return path4.resolve(this._settings.cwd, filepath);
+        return path6.resolve(this._settings.cwd, filepath);
       }
       _makeEntry(stats, pattern) {
         const entry = {
@@ -8872,7 +8872,7 @@ var require_provider = __commonJS({
   "../../node_modules/.pnpm/fast-glob@3.3.3/node_modules/fast-glob/out/providers/provider.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
-    var path4 = __require("path");
+    var path6 = __require("path");
     var deep_1 = require_deep();
     var entry_1 = require_entry();
     var error_1 = require_error2();
@@ -8886,7 +8886,7 @@ var require_provider = __commonJS({
         this.entryTransformer = new entry_2.default(this._settings);
       }
       _getRootDirectory(task) {
-        return path4.resolve(this._settings.cwd, task.base);
+        return path6.resolve(this._settings.cwd, task.base);
       }
       _getReaderOptions(task) {
         const basePath = task.base === "." ? "" : task.base;
@@ -28101,7 +28101,7 @@ var require_BufferList = __commonJS({
         this.head = this.tail = null;
         this.length = 0;
       };
-      BufferList.prototype.join = function join11(s) {
+      BufferList.prototype.join = function join10(s) {
         if (this.length === 0) return "";
         var p = this.head;
         var ret2 = "" + p.data;
@@ -30691,8 +30691,8 @@ var require_utils5 = __commonJS({
       var result = transform3[inputType][outputType](input);
       return result;
     };
-    exports2.resolve = function(path4) {
-      var parts = path4.split("/");
+    exports2.resolve = function(path6) {
+      var parts = path6.split("/");
       var result = [];
       for (var index2 = 0; index2 < parts.length; index2++) {
         var part = parts[index2];
@@ -36539,18 +36539,18 @@ var require_object = __commonJS({
       var object2 = new ZipObject(name, zipObjectContent, o);
       this.files[name] = object2;
     };
-    var parentFolder = function(path4) {
-      if (path4.slice(-1) === "/") {
-        path4 = path4.substring(0, path4.length - 1);
+    var parentFolder = function(path6) {
+      if (path6.slice(-1) === "/") {
+        path6 = path6.substring(0, path6.length - 1);
       }
-      var lastSlash = path4.lastIndexOf("/");
-      return lastSlash > 0 ? path4.substring(0, lastSlash) : "";
+      var lastSlash = path6.lastIndexOf("/");
+      return lastSlash > 0 ? path6.substring(0, lastSlash) : "";
     };
-    var forceTrailingSlash = function(path4) {
-      if (path4.slice(-1) !== "/") {
-        path4 += "/";
+    var forceTrailingSlash = function(path6) {
+      if (path6.slice(-1) !== "/") {
+        path6 += "/";
       }
-      return path4;
+      return path6;
     };
     var folderAdd = function(name, createFolders) {
       createFolders = typeof createFolders !== "undefined" ? createFolders : defaults.createFolders;
@@ -37681,7 +37681,7 @@ var require_buffer_list = __commonJS({
         }
       }, {
         key: "join",
-        value: function join11(s) {
+        value: function join10(s) {
           if (this.length === 0) return "";
           var p = this.head;
           var ret2 = "" + p.data;
@@ -40290,8 +40290,8 @@ var require_utils6 = __commonJS({
         };
       },
       getRelsPath(filepath) {
-        const path4 = utils.parsePath(filepath);
-        return `${path4.path}/_rels/${path4.name}.rels`;
+        const path6 = utils.parsePath(filepath);
+        return `${path6.path}/_rels/${path6.name}.rels`;
       },
       xmlEncode(text2) {
         const regexResult = xmlDecodeRegex.exec(text2);
@@ -40368,9 +40368,9 @@ var require_utils6 = __commonJS({
         return result;
       },
       fs: {
-        exists(path4) {
+        exists(path6) {
           return new Promise((resolve14) => {
-            fs.access(path4, fs.constants.F_OK, (err) => {
+            fs.access(path6, fs.constants.F_OK, (err) => {
               resolve14(!err);
             });
           });
@@ -52708,11 +52708,11 @@ var require_xlsx = __commonJS({
         delete model.drawingRels;
         delete model.vmlDrawings;
       }
-      async _processWorksheetEntry(stream, model, sheetNo, options, path4) {
+      async _processWorksheetEntry(stream, model, sheetNo, options, path6) {
         const xform = new WorksheetXform(options);
         const worksheet = await xform.parseStream(stream);
         worksheet.sheetNo = sheetNo;
-        model.worksheetHash[path4] = worksheet;
+        model.worksheetHash[path6] = worksheet;
         model.worksheets.push(worksheet);
       }
       async _processCommentEntry(stream, model, name) {
@@ -53008,8 +53008,8 @@ var require_xlsx = __commonJS({
         const themes = model.themes || { theme1: theme1Xml };
         Object.keys(themes).forEach((name) => {
           const xml = themes[name];
-          const path4 = `xl/theme/${name}.xml`;
-          zip.append(xml, { name: path4 });
+          const path6 = `xl/theme/${name}.xml`;
+          zip.append(xml, { name: path6 });
         });
       }
       async addOfficeRels(zip) {
@@ -54429,8 +54429,8 @@ var require_src = __commonJS({
       });
     };
     exports2.writeToString = (rows, options) => exports2.writeToBuffer(rows, options).then((buffer) => buffer.toString());
-    exports2.writeToPath = (path4, rows, options) => {
-      const stream = fs.createWriteStream(path4, { encoding: "utf8" });
+    exports2.writeToPath = (path6, rows, options) => {
+      const stream = fs.createWriteStream(path6, { encoding: "utf8" });
       return exports2.write(rows, options).pipe(stream);
     };
   }
@@ -55290,11 +55290,11 @@ var require_lodash8 = __commonJS({
     function baseForOwn(object2, iteratee) {
       return object2 && baseFor(object2, iteratee, keys);
     }
-    function baseGet(object2, path4) {
-      path4 = isKey(path4, object2) ? [path4] : castPath(path4);
-      var index2 = 0, length = path4.length;
+    function baseGet(object2, path6) {
+      path6 = isKey(path6, object2) ? [path6] : castPath(path6);
+      var index2 = 0, length = path6.length;
       while (object2 != null && index2 < length) {
-        object2 = object2[toKey(path4[index2++])];
+        object2 = object2[toKey(path6[index2++])];
       }
       return index2 && index2 == length ? object2 : void 0;
     }
@@ -55416,18 +55416,18 @@ var require_lodash8 = __commonJS({
         return object2 === source || baseIsMatch(object2, source, matchData);
       };
     }
-    function baseMatchesProperty(path4, srcValue) {
-      if (isKey(path4) && isStrictComparable(srcValue)) {
-        return matchesStrictComparable(toKey(path4), srcValue);
+    function baseMatchesProperty(path6, srcValue) {
+      if (isKey(path6) && isStrictComparable(srcValue)) {
+        return matchesStrictComparable(toKey(path6), srcValue);
       }
       return function(object2) {
-        var objValue = get(object2, path4);
-        return objValue === void 0 && objValue === srcValue ? hasIn(object2, path4) : baseIsEqual(srcValue, objValue, void 0, UNORDERED_COMPARE_FLAG | PARTIAL_COMPARE_FLAG);
+        var objValue = get(object2, path6);
+        return objValue === void 0 && objValue === srcValue ? hasIn(object2, path6) : baseIsEqual(srcValue, objValue, void 0, UNORDERED_COMPARE_FLAG | PARTIAL_COMPARE_FLAG);
       };
     }
-    function basePropertyDeep(path4) {
+    function basePropertyDeep(path6) {
       return function(object2) {
-        return baseGet(object2, path4);
+        return baseGet(object2, path6);
       };
     }
     function baseToString(value) {
@@ -55645,11 +55645,11 @@ var require_lodash8 = __commonJS({
         return result;
       };
     }
-    function hasPath(object2, path4, hasFunc) {
-      path4 = isKey(path4, object2) ? [path4] : castPath(path4);
-      var result, index2 = -1, length = path4.length;
+    function hasPath(object2, path6, hasFunc) {
+      path6 = isKey(path6, object2) ? [path6] : castPath(path6);
+      var result, index2 = -1, length = path6.length;
       while (++index2 < length) {
-        var key = toKey(path4[index2]);
+        var key = toKey(path6[index2]);
         if (!(result = object2 != null && hasFunc(object2, key))) {
           break;
         }
@@ -55786,12 +55786,12 @@ var require_lodash8 = __commonJS({
     function toString(value) {
       return value == null ? "" : baseToString(value);
     }
-    function get(object2, path4, defaultValue) {
-      var result = object2 == null ? void 0 : baseGet(object2, path4);
+    function get(object2, path6, defaultValue) {
+      var result = object2 == null ? void 0 : baseGet(object2, path6);
       return result === void 0 ? defaultValue : result;
     }
-    function hasIn(object2, path4) {
-      return object2 != null && hasPath(object2, path4, baseHasIn);
+    function hasIn(object2, path6) {
+      return object2 != null && hasPath(object2, path6, baseHasIn);
     }
     function keys(object2) {
       return isArrayLike2(object2) ? arrayLikeKeys(object2) : baseKeys(object2);
@@ -55799,8 +55799,8 @@ var require_lodash8 = __commonJS({
     function identity(value) {
       return value;
     }
-    function property2(path4) {
-      return isKey(path4) ? baseProperty(toKey(path4)) : basePropertyDeep(path4);
+    function property2(path6) {
+      return isKey(path6) ? baseProperty(toKey(path6)) : basePropertyDeep(path6);
     }
     module2.exports = groupBy2;
   }
@@ -57817,7 +57817,7 @@ var require_minimatch = __commonJS({
     "use strict";
     module2.exports = minimatch;
     minimatch.Minimatch = Minimatch;
-    var path4 = (function() {
+    var path6 = (function() {
       try {
         return __require("path");
       } catch (e) {
@@ -57825,7 +57825,7 @@ var require_minimatch = __commonJS({
     })() || {
       sep: "/"
     };
-    minimatch.sep = path4.sep;
+    minimatch.sep = path6.sep;
     var GLOBSTAR = minimatch.GLOBSTAR = Minimatch.GLOBSTAR = {};
     var expand = require_brace_expansion();
     var plTypes = {
@@ -57914,8 +57914,8 @@ var require_minimatch = __commonJS({
       assertValidPattern(pattern);
       if (!options) options = {};
       pattern = pattern.trim();
-      if (!options.allowWindowsEscape && path4.sep !== "/") {
-        pattern = pattern.split(path4.sep).join("/");
+      if (!options.allowWindowsEscape && path6.sep !== "/") {
+        pattern = pattern.split(path6.sep).join("/");
       }
       this.options = options;
       this.maxGlobstarRecursion = options.maxGlobstarRecursion !== void 0 ? options.maxGlobstarRecursion : 200;
@@ -58286,8 +58286,8 @@ var require_minimatch = __commonJS({
       if (this.empty) return f === "";
       if (f === "/" && partial2) return true;
       var options = this.options;
-      if (path4.sep !== "/") {
-        f = f.split(path4.sep).join("/");
+      if (path6.sep !== "/") {
+        f = f.split(path6.sep).join("/");
       }
       f = f.split(slashSplit);
       this.debug(this.pattern, "split", f);
@@ -58526,7 +58526,7 @@ var require_readdir_glob = __commonJS({
         });
       });
     }
-    function stat3(file2, followSyslinks) {
+    function stat4(file2, followSyslinks) {
       return new Promise((resolve15, reject2) => {
         const statFunc = followSyslinks ? fs.stat : fs.lstat;
         statFunc(file2, (err, stats) => {
@@ -58534,7 +58534,7 @@ var require_readdir_glob = __commonJS({
             switch (err.code) {
               case "ENOENT":
                 if (followSyslinks) {
-                  resolve15(stat3(file2, false));
+                  resolve15(stat4(file2, false));
                 } else {
                   resolve15(null);
                 }
@@ -58549,25 +58549,25 @@ var require_readdir_glob = __commonJS({
         });
       });
     }
-    async function* exploreWalkAsync(dir2, path4, followSyslinks, useStat, strict) {
-      let files = await readdir(path4 + dir2, strict);
+    async function* exploreWalkAsync(dir2, path6, followSyslinks, useStat, strict) {
+      let files = await readdir(path6 + dir2, strict);
       for (const file2 of files) {
         const filename = dir2 + "/" + file2.name;
         const relative4 = filename.slice(1);
-        const absolute = path4 + "/" + relative4;
+        const absolute = path6 + "/" + relative4;
         let stats = null;
         if (useStat || followSyslinks) {
-          stats = await stat3(absolute, followSyslinks);
+          stats = await stat4(absolute, followSyslinks);
         }
         stats = stats || file2;
         yield { relative: relative4, absolute, stats };
         if (stats.isDirectory()) {
-          yield* exploreWalkAsync(filename, path4, followSyslinks, useStat, false);
+          yield* exploreWalkAsync(filename, path6, followSyslinks, useStat, false);
         }
       }
     }
-    async function* explore(path4, followSyslinks, useStat) {
-      yield* exploreWalkAsync("", path4, followSyslinks, useStat, true);
+    async function* explore(path6, followSyslinks, useStat) {
+      yield* exploreWalkAsync("", path6, followSyslinks, useStat, true);
     }
     function readOptions(options) {
       return {
@@ -60591,14 +60591,14 @@ var require_polyfills = __commonJS({
       fs.fstatSync = statFixSync(fs.fstatSync);
       fs.lstatSync = statFixSync(fs.lstatSync);
       if (fs.chmod && !fs.lchmod) {
-        fs.lchmod = function(path4, mode, cb) {
+        fs.lchmod = function(path6, mode, cb) {
           if (cb) process.nextTick(cb);
         };
         fs.lchmodSync = function() {
         };
       }
       if (fs.chown && !fs.lchown) {
-        fs.lchown = function(path4, uid, gid, cb) {
+        fs.lchown = function(path6, uid, gid, cb) {
           if (cb) process.nextTick(cb);
         };
         fs.lchownSync = function() {
@@ -60665,9 +60665,9 @@ var require_polyfills = __commonJS({
         };
       })(fs.readSync);
       function patchLchmod(fs2) {
-        fs2.lchmod = function(path4, mode, callback) {
+        fs2.lchmod = function(path6, mode, callback) {
           fs2.open(
-            path4,
+            path6,
             constants.O_WRONLY | constants.O_SYMLINK,
             mode,
             function(err, fd) {
@@ -60683,8 +60683,8 @@ var require_polyfills = __commonJS({
             }
           );
         };
-        fs2.lchmodSync = function(path4, mode) {
-          var fd = fs2.openSync(path4, constants.O_WRONLY | constants.O_SYMLINK, mode);
+        fs2.lchmodSync = function(path6, mode) {
+          var fd = fs2.openSync(path6, constants.O_WRONLY | constants.O_SYMLINK, mode);
           var threw = true;
           var ret2;
           try {
@@ -60705,8 +60705,8 @@ var require_polyfills = __commonJS({
       }
       function patchLutimes(fs2) {
         if (constants.hasOwnProperty("O_SYMLINK") && fs2.futimes) {
-          fs2.lutimes = function(path4, at, mt, cb) {
-            fs2.open(path4, constants.O_SYMLINK, function(er, fd) {
+          fs2.lutimes = function(path6, at, mt, cb) {
+            fs2.open(path6, constants.O_SYMLINK, function(er, fd) {
               if (er) {
                 if (cb) cb(er);
                 return;
@@ -60718,8 +60718,8 @@ var require_polyfills = __commonJS({
               });
             });
           };
-          fs2.lutimesSync = function(path4, at, mt) {
-            var fd = fs2.openSync(path4, constants.O_SYMLINK);
+          fs2.lutimesSync = function(path6, at, mt) {
+            var fd = fs2.openSync(path6, constants.O_SYMLINK);
             var ret2;
             var threw = true;
             try {
@@ -60838,11 +60838,11 @@ var require_legacy_streams = __commonJS({
         ReadStream,
         WriteStream
       };
-      function ReadStream(path4, options) {
-        if (!(this instanceof ReadStream)) return new ReadStream(path4, options);
+      function ReadStream(path6, options) {
+        if (!(this instanceof ReadStream)) return new ReadStream(path6, options);
         Stream.call(this);
         var self2 = this;
-        this.path = path4;
+        this.path = path6;
         this.fd = null;
         this.readable = true;
         this.paused = false;
@@ -60887,10 +60887,10 @@ var require_legacy_streams = __commonJS({
           self2._read();
         });
       }
-      function WriteStream(path4, options) {
-        if (!(this instanceof WriteStream)) return new WriteStream(path4, options);
+      function WriteStream(path6, options) {
+        if (!(this instanceof WriteStream)) return new WriteStream(path6, options);
         Stream.call(this);
-        this.path = path4;
+        this.path = path6;
         this.fd = null;
         this.writable = true;
         this.flags = "w";
@@ -61034,14 +61034,14 @@ var require_graceful_fs = __commonJS({
       fs2.createWriteStream = createWriteStream2;
       var fs$readFile = fs2.readFile;
       fs2.readFile = readFile11;
-      function readFile11(path4, options, cb) {
+      function readFile11(path6, options, cb) {
         if (typeof options === "function")
           cb = options, options = null;
-        return go$readFile(path4, options, cb);
-        function go$readFile(path5, options2, cb2, startTime) {
-          return fs$readFile(path5, options2, function(err) {
+        return go$readFile(path6, options, cb);
+        function go$readFile(path7, options2, cb2, startTime) {
+          return fs$readFile(path7, options2, function(err) {
             if (err && (err.code === "EMFILE" || err.code === "ENFILE"))
-              enqueue([go$readFile, [path5, options2, cb2], err, startTime || Date.now(), Date.now()]);
+              enqueue([go$readFile, [path7, options2, cb2], err, startTime || Date.now(), Date.now()]);
             else {
               if (typeof cb2 === "function")
                 cb2.apply(this, arguments);
@@ -61051,14 +61051,14 @@ var require_graceful_fs = __commonJS({
       }
       var fs$writeFile = fs2.writeFile;
       fs2.writeFile = writeFile7;
-      function writeFile7(path4, data, options, cb) {
+      function writeFile7(path6, data, options, cb) {
         if (typeof options === "function")
           cb = options, options = null;
-        return go$writeFile(path4, data, options, cb);
-        function go$writeFile(path5, data2, options2, cb2, startTime) {
-          return fs$writeFile(path5, data2, options2, function(err) {
+        return go$writeFile(path6, data, options, cb);
+        function go$writeFile(path7, data2, options2, cb2, startTime) {
+          return fs$writeFile(path7, data2, options2, function(err) {
             if (err && (err.code === "EMFILE" || err.code === "ENFILE"))
-              enqueue([go$writeFile, [path5, data2, options2, cb2], err, startTime || Date.now(), Date.now()]);
+              enqueue([go$writeFile, [path7, data2, options2, cb2], err, startTime || Date.now(), Date.now()]);
             else {
               if (typeof cb2 === "function")
                 cb2.apply(this, arguments);
@@ -61069,14 +61069,14 @@ var require_graceful_fs = __commonJS({
       var fs$appendFile = fs2.appendFile;
       if (fs$appendFile)
         fs2.appendFile = appendFile;
-      function appendFile(path4, data, options, cb) {
+      function appendFile(path6, data, options, cb) {
         if (typeof options === "function")
           cb = options, options = null;
-        return go$appendFile(path4, data, options, cb);
-        function go$appendFile(path5, data2, options2, cb2, startTime) {
-          return fs$appendFile(path5, data2, options2, function(err) {
+        return go$appendFile(path6, data, options, cb);
+        function go$appendFile(path7, data2, options2, cb2, startTime) {
+          return fs$appendFile(path7, data2, options2, function(err) {
             if (err && (err.code === "EMFILE" || err.code === "ENFILE"))
-              enqueue([go$appendFile, [path5, data2, options2, cb2], err, startTime || Date.now(), Date.now()]);
+              enqueue([go$appendFile, [path7, data2, options2, cb2], err, startTime || Date.now(), Date.now()]);
             else {
               if (typeof cb2 === "function")
                 cb2.apply(this, arguments);
@@ -61107,31 +61107,31 @@ var require_graceful_fs = __commonJS({
       var fs$readdir = fs2.readdir;
       fs2.readdir = readdir;
       var noReaddirOptionVersions = /^v[0-5]\./;
-      function readdir(path4, options, cb) {
+      function readdir(path6, options, cb) {
         if (typeof options === "function")
           cb = options, options = null;
-        var go$readdir = noReaddirOptionVersions.test(process.version) ? function go$readdir2(path5, options2, cb2, startTime) {
-          return fs$readdir(path5, fs$readdirCallback(
-            path5,
+        var go$readdir = noReaddirOptionVersions.test(process.version) ? function go$readdir2(path7, options2, cb2, startTime) {
+          return fs$readdir(path7, fs$readdirCallback(
+            path7,
             options2,
             cb2,
             startTime
           ));
-        } : function go$readdir2(path5, options2, cb2, startTime) {
-          return fs$readdir(path5, options2, fs$readdirCallback(
-            path5,
+        } : function go$readdir2(path7, options2, cb2, startTime) {
+          return fs$readdir(path7, options2, fs$readdirCallback(
+            path7,
             options2,
             cb2,
             startTime
           ));
         };
-        return go$readdir(path4, options, cb);
-        function fs$readdirCallback(path5, options2, cb2, startTime) {
+        return go$readdir(path6, options, cb);
+        function fs$readdirCallback(path7, options2, cb2, startTime) {
           return function(err, files) {
             if (err && (err.code === "EMFILE" || err.code === "ENFILE"))
               enqueue([
                 go$readdir,
-                [path5, options2, cb2],
+                [path7, options2, cb2],
                 err,
                 startTime || Date.now(),
                 Date.now()
@@ -61202,7 +61202,7 @@ var require_graceful_fs = __commonJS({
         enumerable: true,
         configurable: true
       });
-      function ReadStream(path4, options) {
+      function ReadStream(path6, options) {
         if (this instanceof ReadStream)
           return fs$ReadStream.apply(this, arguments), this;
         else
@@ -61222,7 +61222,7 @@ var require_graceful_fs = __commonJS({
           }
         });
       }
-      function WriteStream(path4, options) {
+      function WriteStream(path6, options) {
         if (this instanceof WriteStream)
           return fs$WriteStream.apply(this, arguments), this;
         else
@@ -61240,22 +61240,22 @@ var require_graceful_fs = __commonJS({
           }
         });
       }
-      function createReadStream2(path4, options) {
-        return new fs2.ReadStream(path4, options);
+      function createReadStream2(path6, options) {
+        return new fs2.ReadStream(path6, options);
       }
-      function createWriteStream2(path4, options) {
-        return new fs2.WriteStream(path4, options);
+      function createWriteStream2(path6, options) {
+        return new fs2.WriteStream(path6, options);
       }
       var fs$open = fs2.open;
       fs2.open = open2;
-      function open2(path4, flags, mode, cb) {
+      function open2(path6, flags, mode, cb) {
         if (typeof mode === "function")
           cb = mode, mode = null;
-        return go$open(path4, flags, mode, cb);
-        function go$open(path5, flags2, mode2, cb2, startTime) {
-          return fs$open(path5, flags2, mode2, function(err, fd) {
+        return go$open(path6, flags, mode, cb);
+        function go$open(path7, flags2, mode2, cb2, startTime) {
+          return fs$open(path7, flags2, mode2, function(err, fd) {
             if (err && (err.code === "EMFILE" || err.code === "ENFILE"))
-              enqueue([go$open, [path5, flags2, mode2, cb2], err, startTime || Date.now(), Date.now()]);
+              enqueue([go$open, [path7, flags2, mode2, cb2], err, startTime || Date.now(), Date.now()]);
             else {
               if (typeof cb2 === "function")
                 cb2.apply(this, arguments);
@@ -61376,22 +61376,22 @@ var require_lazystream = __commonJS({
 var require_normalize_path = __commonJS({
   "../../node_modules/.pnpm/normalize-path@3.0.0/node_modules/normalize-path/index.js"(exports2, module2) {
     "use strict";
-    module2.exports = function(path4, stripTrailing) {
-      if (typeof path4 !== "string") {
+    module2.exports = function(path6, stripTrailing) {
+      if (typeof path6 !== "string") {
         throw new TypeError("expected path to be a string");
       }
-      if (path4 === "\\" || path4 === "/") return "/";
-      var len = path4.length;
-      if (len <= 1) return path4;
+      if (path6 === "\\" || path6 === "/") return "/";
+      var len = path6.length;
+      if (len <= 1) return path6;
       var prefix = "";
-      if (len > 4 && path4[3] === "\\") {
-        var ch = path4[2];
-        if ((ch === "?" || ch === ".") && path4.slice(0, 2) === "\\\\") {
-          path4 = path4.slice(2);
+      if (len > 4 && path6[3] === "\\") {
+        var ch = path6[2];
+        if ((ch === "?" || ch === ".") && path6.slice(0, 2) === "\\\\") {
+          path6 = path6.slice(2);
           prefix = "//";
         }
       }
-      var segs = path4.split(/[/\\]+/);
+      var segs = path6.split(/[/\\]+/);
       if (stripTrailing !== false && segs[segs.length - 1] === "") {
         segs.pop();
       }
@@ -62599,15 +62599,15 @@ var require_old = __commonJS({
         if (cache && Object.prototype.hasOwnProperty.call(cache, base)) {
           resolvedLink = cache[base];
         } else {
-          var stat3 = fs.lstatSync(base);
-          if (!stat3.isSymbolicLink()) {
+          var stat4 = fs.lstatSync(base);
+          if (!stat4.isSymbolicLink()) {
             knownHard[base] = true;
             if (cache) cache[base] = base;
             continue;
           }
           var linkTarget = null;
           if (!isWindows) {
-            var id = stat3.dev.toString(32) + ":" + stat3.ino.toString(32);
+            var id = stat4.dev.toString(32) + ":" + stat4.ino.toString(32);
             if (seenLinks.hasOwnProperty(id)) {
               linkTarget = seenLinks[id];
             }
@@ -62676,15 +62676,15 @@ var require_old = __commonJS({
         }
         return fs.lstat(base, gotStat);
       }
-      function gotStat(err, stat3) {
+      function gotStat(err, stat4) {
         if (err) return cb(err);
-        if (!stat3.isSymbolicLink()) {
+        if (!stat4.isSymbolicLink()) {
           knownHard[base] = true;
           if (cache) cache[base] = base;
           return process.nextTick(LOOP);
         }
         if (!isWindows) {
-          var id = stat3.dev.toString(32) + ":" + stat3.ino.toString(32);
+          var id = stat4.dev.toString(32) + ":" + stat4.ino.toString(32);
           if (seenLinks.hasOwnProperty(id)) {
             return gotTarget(null, seenLinks[id], base);
           }
@@ -62775,12 +62775,12 @@ var require_fs5 = __commonJS({
 var require_path_is_absolute = __commonJS({
   "../../node_modules/.pnpm/path-is-absolute@1.0.1/node_modules/path-is-absolute/index.js"(exports2, module2) {
     "use strict";
-    function posix(path4) {
-      return path4.charAt(0) === "/";
+    function posix(path6) {
+      return path6.charAt(0) === "/";
     }
-    function win32(path4) {
+    function win32(path6) {
       var splitDeviceRe = /^([a-zA-Z]:|[\\\/]{2}[^\\\/]+[\\\/]+[^\\\/]+)?([\\\/])?([\s\S]*?)$/;
-      var result = splitDeviceRe.exec(path4);
+      var result = splitDeviceRe.exec(path6);
       var device = result[1] || "";
       var isUnc = Boolean(device && device.charAt(1) !== ":");
       return Boolean(result[2] || isUnc);
@@ -62806,7 +62806,7 @@ var require_common4 = __commonJS({
       return Object.prototype.hasOwnProperty.call(obj2, field);
     }
     var fs = __require("fs");
-    var path4 = __require("path");
+    var path6 = __require("path");
     var minimatch = require_minimatch();
     var isAbsolute4 = require_path_is_absolute();
     var Minimatch = minimatch.Minimatch;
@@ -62871,11 +62871,11 @@ var require_common4 = __commonJS({
       if (!ownProp(options, "cwd"))
         self2.cwd = cwd;
       else {
-        self2.cwd = path4.resolve(options.cwd);
+        self2.cwd = path6.resolve(options.cwd);
         self2.changedCwd = self2.cwd !== cwd;
       }
-      self2.root = options.root || path4.resolve(self2.cwd, "/");
-      self2.root = path4.resolve(self2.root);
+      self2.root = options.root || path6.resolve(self2.cwd, "/");
+      self2.root = path6.resolve(self2.root);
       if (process.platform === "win32")
         self2.root = self2.root.replace(/\\/g, "/");
       self2.cwdAbs = isAbsolute4(self2.cwd) ? self2.cwd : makeAbs(self2, self2.cwd);
@@ -62956,30 +62956,30 @@ var require_common4 = __commonJS({
     function makeAbs(self2, f) {
       var abs = f;
       if (f.charAt(0) === "/") {
-        abs = path4.join(self2.root, f);
+        abs = path6.join(self2.root, f);
       } else if (isAbsolute4(f) || f === "") {
         abs = f;
       } else if (self2.changedCwd) {
-        abs = path4.resolve(self2.cwd, f);
+        abs = path6.resolve(self2.cwd, f);
       } else {
-        abs = path4.resolve(f);
+        abs = path6.resolve(f);
       }
       if (process.platform === "win32")
         abs = abs.replace(/\\/g, "/");
       return abs;
     }
-    function isIgnored(self2, path5) {
+    function isIgnored(self2, path7) {
       if (!self2.ignore.length)
         return false;
       return self2.ignore.some(function(item) {
-        return item.matcher.match(path5) || !!(item.gmatcher && item.gmatcher.match(path5));
+        return item.matcher.match(path7) || !!(item.gmatcher && item.gmatcher.match(path7));
       });
     }
-    function childrenIgnored(self2, path5) {
+    function childrenIgnored(self2, path7) {
       if (!self2.ignore.length)
         return false;
       return self2.ignore.some(function(item) {
-        return !!(item.gmatcher && item.gmatcher.match(path5));
+        return !!(item.gmatcher && item.gmatcher.match(path7));
       });
     }
   }
@@ -62996,7 +62996,7 @@ var require_sync7 = __commonJS({
     var Minimatch = minimatch.Minimatch;
     var Glob = require_glob().Glob;
     var util = __require("util");
-    var path4 = __require("path");
+    var path6 = __require("path");
     var assert2 = __require("assert");
     var isAbsolute4 = require_path_is_absolute();
     var common = require_common4();
@@ -63123,7 +63123,7 @@ var require_sync7 = __commonJS({
               e = prefix + e;
           }
           if (e.charAt(0) === "/" && !this.nomount) {
-            e = path4.join(this.root, e);
+            e = path6.join(this.root, e);
           }
           this._emitMatch(index2, e);
         }
@@ -63165,7 +63165,7 @@ var require_sync7 = __commonJS({
         return this._readdir(abs, false);
       var entries;
       var lstat3;
-      var stat3;
+      var stat4;
       try {
         lstat3 = this.fs.lstatSync(abs);
       } catch (er) {
@@ -63274,9 +63274,9 @@ var require_sync7 = __commonJS({
       if (prefix && isAbsolute4(prefix) && !this.nomount) {
         var trail = /[\/\\]$/.test(prefix);
         if (prefix.charAt(0) === "/") {
-          prefix = path4.join(this.root, prefix);
+          prefix = path6.join(this.root, prefix);
         } else {
-          prefix = path4.resolve(this.root, prefix);
+          prefix = path6.resolve(this.root, prefix);
           if (trail)
             prefix += "/";
         }
@@ -63300,8 +63300,8 @@ var require_sync7 = __commonJS({
           return false;
       }
       var exists2;
-      var stat3 = this.statCache[abs];
-      if (!stat3) {
+      var stat4 = this.statCache[abs];
+      if (!stat4) {
         var lstat3;
         try {
           lstat3 = this.fs.lstatSync(abs);
@@ -63313,18 +63313,18 @@ var require_sync7 = __commonJS({
         }
         if (lstat3 && lstat3.isSymbolicLink()) {
           try {
-            stat3 = this.fs.statSync(abs);
+            stat4 = this.fs.statSync(abs);
           } catch (er) {
-            stat3 = lstat3;
+            stat4 = lstat3;
           }
         } else {
-          stat3 = lstat3;
+          stat4 = lstat3;
         }
       }
-      this.statCache[abs] = stat3;
+      this.statCache[abs] = stat4;
       var c = true;
-      if (stat3)
-        c = stat3.isDirectory() ? "DIR" : "FILE";
+      if (stat4)
+        c = stat4.isDirectory() ? "DIR" : "FILE";
       this.cache[abs] = this.cache[abs] || c;
       if (needDir && c === "FILE")
         return false;
@@ -63472,7 +63472,7 @@ var require_glob = __commonJS({
     var Minimatch = minimatch.Minimatch;
     var inherits2 = require_inherits();
     var EE = __require("events").EventEmitter;
-    var path4 = __require("path");
+    var path6 = __require("path");
     var assert2 = __require("assert");
     var isAbsolute4 = require_path_is_absolute();
     var globSync = require_sync7();
@@ -63752,7 +63752,7 @@ var require_glob = __commonJS({
               e = prefix + e;
           }
           if (e.charAt(0) === "/" && !this.nomount) {
-            e = path4.join(this.root, e);
+            e = path6.join(this.root, e);
           }
           this._emitMatch(index2, e);
         }
@@ -63941,9 +63941,9 @@ var require_glob = __commonJS({
       if (prefix && isAbsolute4(prefix) && !this.nomount) {
         var trail = /[\/\\]$/.test(prefix);
         if (prefix.charAt(0) === "/") {
-          prefix = path4.join(this.root, prefix);
+          prefix = path6.join(this.root, prefix);
         } else {
-          prefix = path4.resolve(this.root, prefix);
+          prefix = path6.resolve(this.root, prefix);
           if (trail)
             prefix += "/";
         }
@@ -63968,16 +63968,16 @@ var require_glob = __commonJS({
           return cb();
       }
       var exists2;
-      var stat3 = this.statCache[abs];
-      if (stat3 !== void 0) {
-        if (stat3 === false)
-          return cb(null, stat3);
+      var stat4 = this.statCache[abs];
+      if (stat4 !== void 0) {
+        if (stat4 === false)
+          return cb(null, stat4);
         else {
-          var type = stat3.isDirectory() ? "DIR" : "FILE";
+          var type = stat4.isDirectory() ? "DIR" : "FILE";
           if (needDir && type === "FILE")
             return cb();
           else
-            return cb(null, type, stat3);
+            return cb(null, type, stat4);
         }
       }
       var self2 = this;
@@ -63986,33 +63986,33 @@ var require_glob = __commonJS({
         self2.fs.lstat(abs, statcb);
       function lstatcb_(er, lstat3) {
         if (lstat3 && lstat3.isSymbolicLink()) {
-          return self2.fs.stat(abs, function(er2, stat4) {
+          return self2.fs.stat(abs, function(er2, stat5) {
             if (er2)
               self2._stat2(f, abs, null, lstat3, cb);
             else
-              self2._stat2(f, abs, er2, stat4, cb);
+              self2._stat2(f, abs, er2, stat5, cb);
           });
         } else {
           self2._stat2(f, abs, er, lstat3, cb);
         }
       }
     };
-    Glob.prototype._stat2 = function(f, abs, er, stat3, cb) {
+    Glob.prototype._stat2 = function(f, abs, er, stat4, cb) {
       if (er && (er.code === "ENOENT" || er.code === "ENOTDIR")) {
         this.statCache[abs] = false;
         return cb();
       }
       var needDir = f.slice(-1) === "/";
-      this.statCache[abs] = stat3;
-      if (abs.slice(-1) === "/" && stat3 && !stat3.isDirectory())
-        return cb(null, false, stat3);
+      this.statCache[abs] = stat4;
+      if (abs.slice(-1) === "/" && stat4 && !stat4.isDirectory())
+        return cb(null, false, stat4);
       var c = true;
-      if (stat3)
-        c = stat3.isDirectory() ? "DIR" : "FILE";
+      if (stat4)
+        c = stat4.isDirectory() ? "DIR" : "FILE";
       this.cache[abs] = this.cache[abs] || c;
       if (needDir && c === "FILE")
         return cb();
-      return cb(null, c, stat3);
+      return cb(null, c, stat4);
     };
   }
 });
@@ -64022,7 +64022,7 @@ var require_file = __commonJS({
   "../../node_modules/.pnpm/archiver-utils@2.1.0/node_modules/archiver-utils/file.js"(exports2, module2) {
     "use strict";
     var fs = require_graceful_fs();
-    var path4 = __require("path");
+    var path6 = __require("path");
     var flatten = require_lodash10();
     var difference = require_lodash11();
     var union2 = require_lodash12();
@@ -64047,7 +64047,7 @@ var require_file = __commonJS({
       return result;
     };
     file2.exists = function() {
-      var filepath = path4.join.apply(path4, arguments);
+      var filepath = path6.join.apply(path6, arguments);
       return fs.existsSync(filepath);
     };
     file2.expand = function(...args) {
@@ -64061,7 +64061,7 @@ var require_file = __commonJS({
       });
       if (options.filter) {
         matches = matches.filter(function(filepath) {
-          filepath = path4.join(options.cwd || "", filepath);
+          filepath = path6.join(options.cwd || "", filepath);
           try {
             if (typeof options.filter === "function") {
               return options.filter(filepath);
@@ -64078,7 +64078,7 @@ var require_file = __commonJS({
     file2.expandMapping = function(patterns, destBase, options) {
       options = Object.assign({
         rename: function(destBase2, destPath) {
-          return path4.join(destBase2 || "", destPath);
+          return path6.join(destBase2 || "", destPath);
         }
       }, options);
       var files = [];
@@ -64086,14 +64086,14 @@ var require_file = __commonJS({
       file2.expand(options, patterns).forEach(function(src) {
         var destPath = src;
         if (options.flatten) {
-          destPath = path4.basename(destPath);
+          destPath = path6.basename(destPath);
         }
         if (options.ext) {
           destPath = destPath.replace(/(\.[^\/]*)?$/, options.ext);
         }
         var dest = options.rename(destBase, destPath, options);
         if (options.cwd) {
-          src = path4.join(options.cwd, src);
+          src = path6.join(options.cwd, src);
         }
         dest = dest.replace(pathSeparatorRe, "/");
         src = src.replace(pathSeparatorRe, "/");
@@ -64176,7 +64176,7 @@ var require_archiver_utils = __commonJS({
   "../../node_modules/.pnpm/archiver-utils@2.1.0/node_modules/archiver-utils/index.js"(exports2, module2) {
     "use strict";
     var fs = require_graceful_fs();
-    var path4 = __require("path");
+    var path6 = __require("path");
     var nutil = __require("util");
     var lazystream = require_lazystream();
     var normalizePath = require_normalize_path();
@@ -64266,11 +64266,11 @@ var require_archiver_utils = __commonJS({
           if (!file2) {
             return callback(null, results);
           }
-          filepath = path4.join(dirpath, file2);
+          filepath = path6.join(dirpath, file2);
           fs.stat(filepath, function(err2, stats) {
             results.push({
               path: filepath,
-              relative: path4.relative(base, filepath).replace(/\\/g, "/"),
+              relative: path6.relative(base, filepath).replace(/\\/g, "/"),
               stats
             });
             if (stats && stats.isDirectory()) {
@@ -64331,7 +64331,7 @@ var require_core = __commonJS({
     var fs = __require("fs");
     var glob = require_readdir_glob();
     var async = (init_async(), __toCommonJS(async_exports));
-    var path4 = __require("path");
+    var path6 = __require("path");
     var util = require_archiver_utils();
     var inherits2 = __require("util").inherits;
     var ArchiverError = require_error3();
@@ -64607,9 +64607,9 @@ var require_core = __commonJS({
         task.source = Buffer.concat([]);
       } else if (stats.isSymbolicLink() && this._moduleSupports("symlink")) {
         var linkPath = fs.readlinkSync(task.filepath);
-        var dirName = path4.dirname(task.filepath);
+        var dirName = path6.dirname(task.filepath);
         task.data.type = "symlink";
-        task.data.linkname = path4.relative(dirName, path4.resolve(dirName, linkPath));
+        task.data.linkname = path6.relative(dirName, path6.resolve(dirName, linkPath));
         task.data.sourceType = "buffer";
         task.source = Buffer.concat([]);
       } else {
@@ -71041,9 +71041,9 @@ var require_workbook_writer = __commonJS({
       get definedNames() {
         return this._definedNames;
       }
-      _openStream(path4) {
+      _openStream(path6) {
         const stream = new StreamBuf({ bufSize: 65536, batch: true });
-        this.zip.append(stream, { name: path4 });
+        this.zip.append(stream, { name: path6 });
         stream.on("finish", () => {
           stream.emit("zipped");
         });
@@ -71529,7 +71529,7 @@ var require_traverse = __commonJS({
       })(this.value);
     };
     function walk2(root, cb, immutable) {
-      var path4 = [];
+      var path6 = [];
       var parents = [];
       var alive = true;
       return (function walker(node_) {
@@ -71538,11 +71538,11 @@ var require_traverse = __commonJS({
         var state = {
           node,
           node_,
-          path: [].concat(path4),
+          path: [].concat(path6),
           parent: parents.slice(-1)[0],
-          key: path4.slice(-1)[0],
-          isRoot: path4.length === 0,
-          level: path4.length,
+          key: path6.slice(-1)[0],
+          isRoot: path6.length === 0,
+          level: path6.length,
           circular: null,
           update: function(x) {
             if (!state.isRoot) {
@@ -71597,7 +71597,7 @@ var require_traverse = __commonJS({
           parents.push(state);
           var keys = Object.keys(state.node);
           keys.forEach(function(key, i2) {
-            path4.push(key);
+            path6.push(key);
             if (modifiers.pre) modifiers.pre.call(state, state.node[key], key);
             var child = walker(state.node[key]);
             if (immutable && Object.hasOwnProperty.call(state.node, key)) {
@@ -71606,7 +71606,7 @@ var require_traverse = __commonJS({
             child.isLast = i2 == keys.length - 1;
             child.isFirst = i2 == 0;
             if (modifiers.post) modifiers.post.call(state, child);
-            path4.pop();
+            path6.pop();
           });
           parents.pop();
         }
@@ -78118,7 +78118,7 @@ var require_dir_reader = __commonJS({
     module2.exports = DirReader;
     var fs = require_graceful_fs();
     var inherits2 = require_inherits();
-    var path4 = __require("path");
+    var path6 = __require("path");
     var Reader = require_reader3();
     var assert2 = __require("assert").ok;
     inherits2(DirReader, Reader);
@@ -78173,21 +78173,21 @@ var require_dir_reader = __commonJS({
         }
         return;
       }
-      var p = path4.resolve(self2._path, self2.entries[self2._index]);
+      var p = path6.resolve(self2._path, self2.entries[self2._index]);
       assert2(p !== self2._path);
       assert2(self2.entries[self2._index]);
       self2._currentEntry = p;
-      fs[self2.props.follow ? "stat" : "lstat"](p, function(er, stat3) {
+      fs[self2.props.follow ? "stat" : "lstat"](p, function(er, stat4) {
         if (er) return self2.error(er);
         var who = self2._proxy || self2;
-        stat3.path = p;
-        stat3.basename = path4.basename(p);
-        stat3.dirname = path4.dirname(p);
-        var childProps = self2.getChildProps.call(who, stat3);
+        stat4.path = p;
+        stat4.basename = path6.basename(p);
+        stat4.dirname = path6.dirname(p);
+        var childProps = self2.getChildProps.call(who, stat4);
         childProps.path = p;
-        childProps.basename = path4.basename(p);
-        childProps.dirname = path4.dirname(p);
-        var entry = Reader(childProps, stat3);
+        childProps.basename = path6.basename(p);
+        childProps.dirname = path6.dirname(p);
+        var entry = Reader(childProps, stat4);
         self2._currentEntry = entry;
         entry.on("pause", function(who2) {
           if (!self2._paused && !entry._disowned) {
@@ -78463,8 +78463,8 @@ var require_proxy_reader = __commonJS({
     ProxyReader.prototype._stat = function() {
       var self2 = this;
       var props = self2.props;
-      var stat3 = props.follow ? "stat" : "lstat";
-      fs[stat3](props.path, function(er, current) {
+      var stat4 = props.follow ? "stat" : "lstat";
+      fs[stat4](props.path, function(er, current) {
         var type;
         if (er || !current) {
           type = "File";
@@ -78527,7 +78527,7 @@ var require_reader3 = __commonJS({
     var fs = require_graceful_fs();
     var Stream = __require("stream").Stream;
     var inherits2 = require_inherits();
-    var path4 = __require("path");
+    var path6 = __require("path");
     var getType = require_get_type();
     var hardLinks = Reader.hardLinks = {};
     var Abstract = require_abstract();
@@ -78592,7 +78592,7 @@ var require_reader3 = __commonJS({
       self2.depth = props.depth = props.depth || 0;
       self2.parent = props.parent || null;
       self2.root = props.root || props.parent && props.parent.root || self2;
-      self2._path = self2.path = path4.resolve(props.path);
+      self2._path = self2.path = path6.resolve(props.path);
       if (process.platform === "win32") {
         self2.path = self2._path = self2.path.replace(/\?/g, "_");
         if (self2._path.length >= 260) {
@@ -78600,8 +78600,8 @@ var require_reader3 = __commonJS({
           self2._path = "\\\\?\\" + self2.path.replace(/\//g, "\\");
         }
       }
-      self2.basename = props.basename = path4.basename(self2.path);
-      self2.dirname = props.dirname = path4.dirname(self2.path);
+      self2.basename = props.basename = path6.basename(self2.path);
+      self2.dirname = props.dirname = path6.dirname(self2.path);
       props.parent = props.root = null;
       self2.size = props.size;
       self2.filter = typeof props.filter === "function" ? props.filter : null;
@@ -78614,9 +78614,9 @@ var require_reader3 = __commonJS({
     Reader.prototype._stat = function(currentStat) {
       var self2 = this;
       var props = self2.props;
-      var stat3 = props.follow ? "stat" : "lstat";
+      var stat4 = props.follow ? "stat" : "lstat";
       if (currentStat) process.nextTick(statCb.bind(null, null, currentStat));
-      else fs[stat3](self2._path, statCb);
+      else fs[stat4](self2._path, statCb);
       function statCb(er, props_) {
         if (er) return self2.error(er);
         Object.keys(props_).forEach(function(k2) {
@@ -78721,8 +78721,8 @@ var require_graceful_fs2 = __commonJS({
     var originalOpenSync = fs.openSync;
     var originalClose = fs.close;
     var originalCloseSync = fs.closeSync;
-    function OpenReq(path4, flags, mode, cb) {
-      this.path = path4;
+    function OpenReq(path6, flags, mode, cb) {
+      this.path = path6;
       this.flags = flags;
       this.mode = mode;
       this.cb = cb;
@@ -78730,33 +78730,33 @@ var require_graceful_fs2 = __commonJS({
     function noop() {
     }
     fs.open = gracefulOpen;
-    function gracefulOpen(path4, flags, mode, cb) {
+    function gracefulOpen(path6, flags, mode, cb) {
       if (typeof mode === "function") cb = mode, mode = null;
       if (typeof cb !== "function") cb = noop;
       if (fs._curOpen >= fs.MAX_OPEN) {
-        queue2.push(new OpenReq(path4, flags, mode, cb));
+        queue2.push(new OpenReq(path6, flags, mode, cb));
         setTimeout(flush);
         return;
       }
-      open2(path4, flags, mode, function(er, fd) {
+      open2(path6, flags, mode, function(er, fd) {
         if (er && er.code === "EMFILE" && fs._curOpen > fs.MIN_MAX_OPEN) {
           fs.MAX_OPEN = fs._curOpen - 1;
-          return fs.open(path4, flags, mode, cb);
+          return fs.open(path6, flags, mode, cb);
         }
         cb(er, fd);
       });
     }
-    function open2(path4, flags, mode, cb) {
+    function open2(path6, flags, mode, cb) {
       cb = cb || noop;
       fs._curOpen++;
-      originalOpen.call(fs, path4, flags, mode, function(er, fd) {
+      originalOpen.call(fs, path6, flags, mode, function(er, fd) {
         if (er) onclose();
         cb(er, fd);
       });
     }
-    fs.openSync = function(path4, flags, mode) {
+    fs.openSync = function(path6, flags, mode) {
       var ret2;
-      ret2 = originalOpenSync.call(fs, path4, flags, mode);
+      ret2 = originalOpenSync.call(fs, path6, flags, mode);
       fs._curOpen++;
       return ret2;
     };
@@ -78784,10 +78784,10 @@ var require_graceful_fs2 = __commonJS({
     };
     var constants = __require("constants");
     if (constants.hasOwnProperty("O_SYMLINK") && process.version.match(/^v0\.6\.[0-2]|^v0\.5\./)) {
-      fs.lchmod = function(path4, mode, callback) {
+      fs.lchmod = function(path6, mode, callback) {
         callback = callback || noop;
         fs.open(
-          path4,
+          path6,
           constants.O_WRONLY | constants.O_SYMLINK,
           mode,
           function(err, fd) {
@@ -78803,8 +78803,8 @@ var require_graceful_fs2 = __commonJS({
           }
         );
       };
-      fs.lchmodSync = function(path4, mode) {
-        var fd = fs.openSync(path4, constants.O_WRONLY | constants.O_SYMLINK, mode);
+      fs.lchmodSync = function(path6, mode) {
+        var fd = fs.openSync(path6, constants.O_WRONLY | constants.O_SYMLINK, mode);
         var err, err2;
         try {
           var ret2 = fs.fchmodSync(fd, mode);
@@ -78822,8 +78822,8 @@ var require_graceful_fs2 = __commonJS({
     }
     if (!fs.lutimes) {
       if (constants.hasOwnProperty("O_SYMLINK")) {
-        fs.lutimes = function(path4, at, mt, cb) {
-          fs.open(path4, constants.O_SYMLINK, function(er, fd) {
+        fs.lutimes = function(path6, at, mt, cb) {
+          fs.open(path6, constants.O_SYMLINK, function(er, fd) {
             cb = cb || noop;
             if (er) return cb(er);
             fs.futimes(fd, at, mt, function(er2) {
@@ -78833,8 +78833,8 @@ var require_graceful_fs2 = __commonJS({
             });
           });
         };
-        fs.lutimesSync = function(path4, at, mt) {
-          var fd = fs.openSync(path4, constants.O_SYMLINK), err, err2, ret2;
+        fs.lutimesSync = function(path6, at, mt) {
+          var fd = fs.openSync(path6, constants.O_SYMLINK), err, err2, ret2;
           try {
             var ret2 = fs.futimesSync(fd, at, mt);
           } catch (er) {
@@ -78849,11 +78849,11 @@ var require_graceful_fs2 = __commonJS({
           return ret2;
         };
       } else if (fs.utimensat && constants.hasOwnProperty("AT_SYMLINK_NOFOLLOW")) {
-        fs.lutimes = function(path4, at, mt, cb) {
-          fs.utimensat(path4, at, mt, constants.AT_SYMLINK_NOFOLLOW, cb);
+        fs.lutimes = function(path6, at, mt, cb) {
+          fs.utimensat(path6, at, mt, constants.AT_SYMLINK_NOFOLLOW, cb);
         };
-        fs.lutimesSync = function(path4, at, mt) {
-          return fs.utimensatSync(path4, at, mt, constants.AT_SYMLINK_NOFOLLOW);
+        fs.lutimesSync = function(path6, at, mt) {
+          return fs.utimensatSync(path6, at, mt, constants.AT_SYMLINK_NOFOLLOW);
         };
       } else {
         fs.lutimes = function(_a3, _b, _c, cb) {
@@ -78892,14 +78892,14 @@ var require_graceful_fs2 = __commonJS({
       if (!er || (!process.getuid || process.getuid() !== 0) && (er.code === "EINVAL" || er.code === "EPERM")) return true;
     }
     if (!fs.lchmod) {
-      fs.lchmod = function(path4, mode, cb) {
+      fs.lchmod = function(path6, mode, cb) {
         process.nextTick(cb);
       };
       fs.lchmodSync = function() {
       };
     }
     if (!fs.lchown) {
-      fs.lchown = function(path4, uid, gid, cb) {
+      fs.lchown = function(path6, uid, gid, cb) {
         process.nextTick(cb);
       };
       fs.lchownSync = function() {
@@ -78957,7 +78957,7 @@ var require_rimraf = __commonJS({
     "use strict";
     module2.exports = rimraf;
     rimraf.sync = rimrafSync;
-    var path4 = __require("path");
+    var path6 = __require("path");
     var fs;
     try {
       fs = require_graceful_fs2();
@@ -79032,7 +79032,7 @@ var require_rimraf = __commonJS({
       fs.readdir(p, function(er, files) {
         if (er) return cb(er);
         asyncForEach(files.map(function(f) {
-          return path4.join(p, f);
+          return path6.join(p, f);
         }), function(file2, cb2) {
           rimraf(file2, cb2);
         }, function(er2) {
@@ -79064,7 +79064,7 @@ var require_rimraf = __commonJS({
       }
       if (!s.isDirectory()) return fs.unlinkSync(p);
       fs.readdirSync(p).forEach(function(f) {
-        rimrafSync(path4.join(p, f));
+        rimrafSync(path6.join(p, f));
       });
       fs.rmdirSync(p);
     }
@@ -79075,7 +79075,7 @@ var require_rimraf = __commonJS({
 var require_mkdirp = __commonJS({
   "../../node_modules/.pnpm/mkdirp@0.5.6/node_modules/mkdirp/index.js"(exports2, module2) {
     "use strict";
-    var path4 = __require("path");
+    var path6 = __require("path");
     var fs = __require("fs");
     var _0777 = parseInt("0777", 8);
     module2.exports = mkdirP.mkdirp = mkdirP.mkdirP = mkdirP;
@@ -79095,7 +79095,7 @@ var require_mkdirp = __commonJS({
       var cb = f || /* istanbul ignore next */
       function() {
       };
-      p = path4.resolve(p);
+      p = path6.resolve(p);
       xfs.mkdir(p, mode, function(er) {
         if (!er) {
           made = made || p;
@@ -79103,8 +79103,8 @@ var require_mkdirp = __commonJS({
         }
         switch (er.code) {
           case "ENOENT":
-            if (path4.dirname(p) === p) return cb(er);
-            mkdirP(path4.dirname(p), opts, function(er2, made2) {
+            if (path6.dirname(p) === p) return cb(er);
+            mkdirP(path6.dirname(p), opts, function(er2, made2) {
               if (er2) cb(er2, made2);
               else mkdirP(p, opts, cb, made2);
             });
@@ -79113,8 +79113,8 @@ var require_mkdirp = __commonJS({
           // there already.  If so, then hooray!  If not, then something
           // is borked.
           default:
-            xfs.stat(p, function(er2, stat3) {
-              if (er2 || !stat3.isDirectory()) cb(er, made);
+            xfs.stat(p, function(er2, stat4) {
+              if (er2 || !stat4.isDirectory()) cb(er, made);
               else cb(null, made);
             });
             break;
@@ -79131,27 +79131,27 @@ var require_mkdirp = __commonJS({
         mode = _0777;
       }
       if (!made) made = null;
-      p = path4.resolve(p);
+      p = path6.resolve(p);
       try {
         xfs.mkdirSync(p, mode);
         made = made || p;
       } catch (err0) {
         switch (err0.code) {
           case "ENOENT":
-            made = sync(path4.dirname(p), opts, made);
+            made = sync(path6.dirname(p), opts, made);
             sync(p, opts, made);
             break;
           // In the case of any other error, just see if there's a dir
           // there already.  If so, then hooray!  If not, then something
           // is borked.
           default:
-            var stat3;
+            var stat4;
             try {
-              stat3 = xfs.statSync(p);
+              stat4 = xfs.statSync(p);
             } catch (err1) {
               throw err0;
             }
-            if (!stat3.isDirectory()) throw err0;
+            if (!stat4.isDirectory()) throw err0;
             break;
         }
       }
@@ -79225,7 +79225,7 @@ var require_dir_writer = __commonJS({
     var Writer = require_writer();
     var inherits2 = require_inherits();
     var mkdir9 = require_mkdirp();
-    var path4 = __require("path");
+    var path6 = __require("path");
     var collect = require_collect();
     inherits2(DirWriter, Writer);
     function DirWriter(props) {
@@ -79300,7 +79300,7 @@ var require_dir_writer = __commonJS({
       if (entry.parent) {
         pp = pp.substr(entry.parent._path.length + 1);
       }
-      props.path = path4.join(self2.path, path4.join("/", pp));
+      props.path = path6.join(self2.path, path6.join("/", pp));
       props.filter = self2.filter;
       Object.keys(entry.props).forEach(function(k) {
         if (!props.hasOwnProperty(k)) {
@@ -79342,7 +79342,7 @@ var require_link_writer = __commonJS({
     var fs = require_graceful_fs();
     var Writer = require_writer();
     var inherits2 = require_inherits();
-    var path4 = __require("path");
+    var path6 = __require("path");
     var rimraf = require_rimraf();
     inherits2(LinkWriter, Writer);
     function LinkWriter(props) {
@@ -79363,7 +79363,7 @@ var require_link_writer = __commonJS({
       var self2 = this;
       var hard = self2.type === "Link" || process.platform === "win32";
       var link = hard ? "link" : "symlink";
-      var lp = hard ? path4.resolve(self2.dirname, self2.linkpath) : self2.linkpath;
+      var lp = hard ? path6.resolve(self2.dirname, self2.linkpath) : self2.linkpath;
       if (hard) return clobber(self2, lp, link);
       fs.readlink(self2._path, function(er, p) {
         if (p && p === lp) return finish(self2);
@@ -79516,8 +79516,8 @@ var require_proxy_writer = __commonJS({
     ProxyWriter.prototype._stat = function() {
       var self2 = this;
       var props = self2.props;
-      var stat3 = props.follow ? "stat" : "lstat";
-      fs[stat3](props.path, function(er, current) {
+      var stat4 = props.follow ? "stat" : "lstat";
+      fs[stat4](props.path, function(er, current) {
         var type;
         if (er || !current) {
           type = "File";
@@ -79590,7 +79590,7 @@ var require_writer = __commonJS({
     var inherits2 = require_inherits();
     var rimraf = require_rimraf();
     var mkdir9 = require_mkdirp();
-    var path4 = __require("path");
+    var path6 = __require("path");
     var umask = process.platform === "win32" ? 0 : process.umask();
     var getType = require_get_type();
     var Abstract = require_abstract();
@@ -79633,7 +79633,7 @@ var require_writer = __commonJS({
       self2.clobber = props.clobber === false ? props.clobber : true;
       self2.parent = props.parent || null;
       self2.root = props.root || props.parent && props.parent.root || self2;
-      self2._path = self2.path = path4.resolve(props.path);
+      self2._path = self2.path = path6.resolve(props.path);
       if (process.platform === "win32") {
         self2.path = self2._path = self2.path.replace(/\?/g, "_");
         if (self2._path.length >= 260) {
@@ -79641,8 +79641,8 @@ var require_writer = __commonJS({
           self2._path = "\\\\?\\" + self2.path.replace(/\//g, "\\");
         }
       }
-      self2.basename = path4.basename(props.path);
-      self2.dirname = path4.dirname(props.path);
+      self2.basename = path6.basename(props.path);
+      self2.dirname = path6.dirname(props.path);
       self2.linkpath = props.linkpath || null;
       props.parent = props.root = null;
       self2.size = props.size;
@@ -79668,10 +79668,10 @@ var require_writer = __commonJS({
     Writer.prototype._stat = function(current) {
       var self2 = this;
       var props = self2.props;
-      var stat3 = props.follow ? "stat" : "lstat";
+      var stat4 = props.follow ? "stat" : "lstat";
       var who = self2._proxy || self2;
       if (current) statCb(null, current);
-      else fs[stat3](self2._path, statCb);
+      else fs[stat4](self2._path, statCb);
       function statCb(er, current2) {
         if (self2.filter && !self2.filter.call(who, who, current2)) {
           self2._aborted = true;
@@ -79695,13 +79695,13 @@ var require_writer = __commonJS({
       }
     };
     function create(self2) {
-      mkdir9(path4.dirname(self2._path), Writer.dirmode, function(er, made) {
+      mkdir9(path6.dirname(self2._path), Writer.dirmode, function(er, made) {
         if (er) return self2.error(er);
         self2._madeDir = made;
         return self2._create();
       });
     }
-    function endChmod(self2, want, current, path5, cb) {
+    function endChmod(self2, want, current, path7, cb) {
       var wantMode = want.mode;
       var chmod = want.follow || self2.type !== "SymbolicLink" ? "chmod" : "lchmod";
       if (!fs[chmod]) return cb();
@@ -79709,9 +79709,9 @@ var require_writer = __commonJS({
       var curMode = current.mode & parseInt("0777", 8);
       wantMode = wantMode & parseInt("0777", 8);
       if (wantMode === curMode) return cb();
-      fs[chmod](path5, wantMode, cb);
+      fs[chmod](path7, wantMode, cb);
     }
-    function endChown(self2, want, current, path5, cb) {
+    function endChown(self2, want, current, path7, cb) {
       if (process.platform === "win32") return cb();
       if (!process.getuid || process.getuid() !== 0) return cb();
       if (typeof want.uid !== "number" && typeof want.gid !== "number") return cb();
@@ -79720,9 +79720,9 @@ var require_writer = __commonJS({
       if (!fs[chown]) return cb();
       if (typeof want.uid !== "number") want.uid = current.uid;
       if (typeof want.gid !== "number") want.gid = current.gid;
-      fs[chown](path5, want.uid, want.gid, cb);
+      fs[chown](path7, want.uid, want.gid, cb);
     }
-    function endUtimes(self2, want, current, path5, cb) {
+    function endUtimes(self2, want, current, path7, cb) {
       if (!fs.utimes || process.platform === "win32") return cb();
       var utimes = want.follow || self2.type !== "SymbolicLink" ? "utimes" : "lutimes";
       if (utimes === "lutimes" && !fs[utimes]) {
@@ -79738,7 +79738,7 @@ var require_writer = __commonJS({
       if (!isDate(meA)) meA = new Date(meA);
       if (!isDate(meM)) meA = new Date(meM);
       if (meA.getTime() === curA.getTime() && meM.getTime() === curM.getTime()) return cb();
-      fs[utimes](path5, meA, meM, cb);
+      fs[utimes](path7, meA, meM, cb);
     }
     Writer.prototype._finish = function() {
       var self2 = this;
@@ -79752,8 +79752,8 @@ var require_writer = __commonJS({
         self2._old.mtime = /* @__PURE__ */ new Date(0);
         setProps(self2._old);
       } else {
-        var stat3 = self2.props.follow ? "stat" : "lstat";
-        fs[stat3](self2._path, function(er, current) {
+        var stat4 = self2.props.follow ? "stat" : "lstat";
+        fs[stat4](self2._path, function(er, current) {
           if (er) {
             if (er.code === "ENOENT" && (self2.type === "Link" || self2.type === "SymbolicLink") && process.platform === "win32") {
               self2.ready = true;
@@ -79800,7 +79800,7 @@ var require_writer = __commonJS({
     };
     function endMadeDir(self2, p, cb) {
       var made = self2._madeDir;
-      var d = path4.dirname(p);
+      var d = path6.dirname(p);
       endMadeDir_(self2, d, function(er) {
         if (er) return cb(er);
         if (d === made) {
@@ -79891,17 +79891,17 @@ var require_extract2 = __commonJS({
     module2.exports = Extract;
     var Parse = require_parse3();
     var Writer = require_fstream().Writer;
-    var path4 = __require("path");
+    var path6 = __require("path");
     var stream = __require("stream");
     var duplexer2 = require_duplexer2();
     var Promise2 = require_bluebird();
     function Extract(opts) {
-      opts.path = path4.resolve(path4.normalize(opts.path));
+      opts.path = path6.resolve(path6.normalize(opts.path));
       var parser = new Parse(opts);
       var outStream = new stream.Writable({ objectMode: true });
       outStream._write = function(entry, encoding, cb) {
         if (entry.type == "Directory") return cb();
-        var extractPath = path4.join(opts.path, entry.path);
+        var extractPath = path6.join(opts.path, entry.path);
         if (extractPath.indexOf(opts.path) != 0) {
           return cb();
         }
@@ -81340,7 +81340,7 @@ var require_directory = __commonJS({
     var BufferStream = require_BufferStream();
     var parseExtraField = require_parseExtraField();
     var Buffer14 = require_Buffer();
-    var path4 = __require("path");
+    var path6 = __require("path");
     var Writer = require_fstream().Writer;
     var parseDateTime = require_parseDateTime();
     var signature3 = Buffer14.alloc(4);
@@ -81416,7 +81416,7 @@ var require_directory = __commonJS({
           return vars.files.then(function(files) {
             return Promise2.map(files, function(entry) {
               if (entry.type == "Directory") return;
-              var extractPath = path4.join(opts.path, entry.path);
+              var extractPath = path6.join(opts.path, entry.path);
               if (extractPath.indexOf(opts.path) != 0) {
                 return;
               }
@@ -81575,7 +81575,7 @@ var require_tmp = __commonJS({
     "use strict";
     var fs = __require("fs");
     var os = __require("os");
-    var path4 = __require("path");
+    var path6 = __require("path");
     var crypto4 = __require("crypto");
     var _c = { fs: fs.constants, os: os.constants };
     var RANDOM_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -81782,12 +81782,12 @@ var require_tmp = __commonJS({
       return [actualOptions, callback];
     }
     function _resolvePath(name, tmpDir, cb) {
-      const pathToResolve = path4.isAbsolute(name) ? name : path4.join(tmpDir, name);
+      const pathToResolve = path6.isAbsolute(name) ? name : path6.join(tmpDir, name);
       fs.stat(pathToResolve, function(err) {
         if (err) {
-          fs.realpath(path4.dirname(pathToResolve), function(err2, parentDir) {
+          fs.realpath(path6.dirname(pathToResolve), function(err2, parentDir) {
             if (err2) return cb(err2);
-            cb(null, path4.join(parentDir, path4.basename(pathToResolve)));
+            cb(null, path6.join(parentDir, path6.basename(pathToResolve)));
           });
         } else {
           fs.realpath(pathToResolve, cb);
@@ -81795,22 +81795,22 @@ var require_tmp = __commonJS({
       });
     }
     function _resolvePathSync(name, tmpDir) {
-      const pathToResolve = path4.isAbsolute(name) ? name : path4.join(tmpDir, name);
+      const pathToResolve = path6.isAbsolute(name) ? name : path6.join(tmpDir, name);
       try {
         fs.statSync(pathToResolve);
         return fs.realpathSync(pathToResolve);
       } catch (_err) {
-        const parentDir = fs.realpathSync(path4.dirname(pathToResolve));
-        return path4.join(parentDir, path4.basename(pathToResolve));
+        const parentDir = fs.realpathSync(path6.dirname(pathToResolve));
+        return path6.join(parentDir, path6.basename(pathToResolve));
       }
     }
     function _generateTmpName(opts) {
       const tmpDir = opts.tmpdir;
       if (!_isUndefined(opts.name)) {
-        return path4.join(tmpDir, opts.dir, opts.name);
+        return path6.join(tmpDir, opts.dir, opts.name);
       }
       if (!_isUndefined(opts.template)) {
-        return path4.join(tmpDir, opts.dir, opts.template).replace(TEMPLATE_PATTERN, _randomChars(6));
+        return path6.join(tmpDir, opts.dir, opts.template).replace(TEMPLATE_PATTERN, _randomChars(6));
       }
       const name = [
         opts.prefix ? opts.prefix : "tmp",
@@ -81820,7 +81820,7 @@ var require_tmp = __commonJS({
         _randomChars(12),
         opts.postfix ? "-" + opts.postfix : ""
       ].join("");
-      return path4.join(tmpDir, opts.dir, name);
+      return path6.join(tmpDir, opts.dir, name);
     }
     function _assertPath(option, value) {
       if (typeof value !== "string") {
@@ -81834,8 +81834,8 @@ var require_tmp = __commonJS({
     function _assertOptionsBase(options) {
       if (!_isUndefined(options.name)) {
         const name = options.name;
-        if (path4.isAbsolute(name)) throw new Error(`name option must not contain an absolute path, found "${name}".`);
-        const basename = path4.basename(name);
+        if (path6.isAbsolute(name)) throw new Error(`name option must not contain an absolute path, found "${name}".`);
+        const basename = path6.basename(name);
         if (basename === ".." || basename === "." || basename !== name) {
           throw new Error(`name option must not contain a path, found "${name}".`);
         }
@@ -81864,8 +81864,8 @@ var require_tmp = __commonJS({
       if (_isUndefined(name)) return cb(null);
       _resolvePath(name, tmpDir, function(err, resolvedPath) {
         if (err) return cb(err);
-        const relativePath = path4.relative(tmpDir, resolvedPath);
-        if (relativePath.startsWith("..") || path4.isAbsolute(relativePath)) {
+        const relativePath = path6.relative(tmpDir, resolvedPath);
+        if (relativePath.startsWith("..") || path6.isAbsolute(relativePath)) {
           return cb(new Error(`${option} option must be relative to "${tmpDir}", found "${relativePath}".`));
         }
         cb(null, relativePath);
@@ -81874,8 +81874,8 @@ var require_tmp = __commonJS({
     function _getRelativePathSync(option, name, tmpDir) {
       if (_isUndefined(name)) return;
       const resolvedPath = _resolvePathSync(name, tmpDir);
-      const relativePath = path4.relative(tmpDir, resolvedPath);
-      if (relativePath.startsWith("..") || path4.isAbsolute(relativePath)) {
+      const relativePath = path6.relative(tmpDir, resolvedPath);
+      if (relativePath.startsWith("..") || path6.isAbsolute(relativePath)) {
         throw new Error(`${option} option must be relative to "${tmpDir}", found "${relativePath}".`);
       }
       return relativePath;
@@ -82511,12 +82511,12 @@ var require_workbook_reader = __commonJS({
                   yield* this._parseWorksheet(iterateStream(entry), sheetNo);
                 } else {
                   await new Promise((resolve14, reject2) => {
-                    tmp.file((err, path4, fd, tempFileCleanupCallback) => {
+                    tmp.file((err, path6, fd, tempFileCleanupCallback) => {
                       if (err) {
                         return reject2(err);
                       }
-                      waitingWorkSheets.push({ sheetNo, path: path4, tempFileCleanupCallback });
-                      const tempStream = fs.createWriteStream(path4);
+                      waitingWorkSheets.push({ sheetNo, path: path6, tempFileCleanupCallback });
+                      const tempStream = fs.createWriteStream(path6);
                       tempStream.on("error", reject2);
                       entry.pipe(tempStream);
                       return tempStream.on("finish", () => {
@@ -82534,8 +82534,8 @@ var require_workbook_reader = __commonJS({
           }
           entry.autodrain();
         }
-        for (const { sheetNo, path: path4, tempFileCleanupCallback } of waitingWorkSheets) {
-          let fileStream = fs.createReadStream(path4);
+        for (const { sheetNo, path: path6, tempFileCleanupCallback } of waitingWorkSheets) {
+          let fileStream = fs.createReadStream(path6);
           if (!fileStream[Symbol.asyncIterator]) {
             fileStream = fileStream.pipe(new PassThrough());
           }
@@ -82752,7 +82752,7 @@ var require_excel = __commonJS({
 // src/bin.ts
 import { existsSync as existsSync4 } from "fs";
 import { access as access2, mkdir as mkdir8, readFile as readFile10, rm as rm5, writeFile as writeFile6 } from "fs/promises";
-import { dirname as dirname7, join as join10, resolve as resolve13 } from "path";
+import { dirname as dirname7, join as join9, resolve as resolve13 } from "path";
 import { fileURLToPath as fileURLToPath2 } from "url";
 
 // ../../node_modules/.pnpm/commander@14.0.3/node_modules/commander/esm.mjs
@@ -83542,10 +83542,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj2, path4) {
-  if (!path4)
+function getElementAtPath(obj2, path6) {
+  if (!path6)
     return obj2;
-  return path4.reduce((acc, key) => acc?.[key], obj2);
+  return path6.reduce((acc, key) => acc?.[key], obj2);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -83954,11 +83954,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path4, issues) {
+function prefixIssues(path6, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path4);
+    iss.path.unshift(path6);
     return iss;
   });
 }
@@ -84105,16 +84105,16 @@ function flattenError(error51, mapper = (issue2) => issue2.message) {
 }
 function formatError(error51, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error52, path4 = []) => {
+  const processError = (error52, path6 = []) => {
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path4, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path6, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path4, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path6, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path4, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path6, ...issue2.path]);
       } else {
-        const fullpath = [...path4, ...issue2.path];
+        const fullpath = [...path6, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -84141,17 +84141,17 @@ function formatError(error51, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error51, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error52, path4 = []) => {
+  const processError = (error52, path6 = []) => {
     var _a3, _b;
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path4, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path6, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path4, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path6, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path4, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path6, ...issue2.path]);
       } else {
-        const fullpath = [...path4, ...issue2.path];
+        const fullpath = [...path6, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -84183,8 +84183,8 @@ function treeifyError(error51, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path4 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path4) {
+  const path6 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path6) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -96876,13 +96876,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path4 = ref.slice(1).split("/").filter(Boolean);
-  if (path4.length === 0) {
+  const path6 = ref.slice(1).split("/").filter(Boolean);
+  if (path6.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path4[0] === defsKey) {
-    const key = path4[1];
+  if (path6[0] === defsKey) {
+    const key = path6[1];
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -97292,6 +97292,20 @@ config(en_default());
 
 // ../core/dist/index.js
 var LocaleCodeSchema = external_exports.enum(["zh-cn", "en-us"]);
+var preference = {
+  name: external_exports.string().regex(/^[\w.:-]{1,128}$/).refine((name) => !/auth|token|secret|password|session|credential|api[-_]?key|^sid$/i.test(name)),
+  value: external_exports.string().regex(/^[\p{L}\p{N}_-]{1,32}$/u)
+};
+var LocaleSettingsSchema = external_exports.object({
+  localeCookie: external_exports.object(preference).strict().optional(),
+  localeStorage: external_exports.array(external_exports.object({
+    ...preference,
+    area: external_exports.enum(["localStorage", "sessionStorage"])
+  }).strict()).max(20).optional()
+}).strict().refine((settings) => {
+  const storage = settings.localeStorage ?? [];
+  return Boolean(settings.localeCookie || storage.length) && new Set(storage.map((item) => item.area + ":" + item.name)).size === storage.length;
+});
 var ProjectConfigSchema = external_exports.object({
   version: external_exports.literal(1).default(1),
   projectRoot: external_exports.string().min(1),
@@ -97646,9 +97660,10 @@ var import_fast_glob2 = __toESM(require_out4(), 1);
 var import_parser = __toESM(require_lib(), 1);
 var import_fast_glob3 = __toESM(require_out4(), 1);
 import { readFile as readFile2 } from "fs/promises";
+import path3 from "path";
 import path2 from "path";
 import { readFile as readFile3 } from "fs/promises";
-import { join } from "path";
+import path4 from "path";
 var ignoredDirectories = [
   "**/node_modules/**",
   "**/dist/**",
@@ -97859,6 +97874,21 @@ async function buildLocaleCatalog(options) {
     diagnostics
   };
 }
+var extensions = ["ts", "mts", "js", "mjs", "cjs", "cts", "jsx", "tsx", "vue"];
+function resolveFile(root, files, from, specifier) {
+  let target;
+  if (specifier.startsWith(".")) target = path2.resolve(path2.dirname(from), specifier);
+  else if (specifier.startsWith("@/") || specifier.startsWith("~/")) target = path2.resolve(root, "src", specifier.slice(2));
+  else if (specifier.startsWith("/src/")) target = path2.resolve(root, specifier.slice(1));
+  else return;
+  if (files.has(target)) return target;
+  for (const ext of extensions) {
+    const candidate = target + "." + ext;
+    if (files.has(candidate)) return candidate;
+    const index2 = path2.join(target, "index." + ext);
+    if (files.has(index2)) return index2;
+  }
+}
 function walk(node, visit, parent2) {
   visit(node, parent2);
   for (const child of Object.values(node)) {
@@ -97919,19 +97949,13 @@ function componentScriptInfo(file2, source, keys) {
   });
   return { literals, imports };
 }
-function parseModule(file2, source) {
-  const tree = parseScript(file2, source);
-  if (!tree) return;
+function moduleBindings(program3) {
   const mod = {
-    file: file2,
     imports: /* @__PURE__ */ new Map(),
     bindings: /* @__PURE__ */ new Map(),
-    exports: /* @__PURE__ */ new Map(),
-    roots: [],
-    fallback: []
+    exports: /* @__PURE__ */ new Map()
   };
-  const routerFile = isRouterFile(file2) && !/(?:^|[/\\])api[/\\]/i.test(file2);
-  for (const statement of tree.program.body) {
+  for (const statement of program3.body) {
     if (statement.type === "ImportDeclaration" && statement.importKind !== "type") {
       for (const spec of statement.specifiers) {
         if (spec.type === "ImportNamespaceSpecifier") continue;
@@ -97941,7 +97965,6 @@ function parseModule(file2, source) {
     }
     if (statement.type === "ExportDefaultDeclaration") {
       mod.exports.set("default", statement.declaration);
-      if (routerFile) mod.fallback.push(statement.declaration);
     }
     const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement;
     if (declaration?.type === "VariableDeclaration") {
@@ -97949,9 +97972,6 @@ function parseModule(file2, source) {
         if (item.id.type !== "Identifier" || !item.init) continue;
         mod.bindings.set(item.id.name, item.init);
         if (statement.type === "ExportNamedDeclaration") mod.exports.set(item.id.name, item.init);
-        if (/routes$/i.test(item.id.name) && (routerFile || /\b(?:vue-router|createRouter|component|redirect)\b/.test(source))) {
-          mod.fallback.push(item.init);
-        }
       }
     }
     if (statement.type === "ExportNamedDeclaration" && !statement.source) {
@@ -97959,6 +97979,22 @@ function parseModule(file2, source) {
         if (spec.type === "ExportSpecifier") mod.exports.set(nameOf(spec.exported), spec.local);
       }
     }
+  }
+  return mod;
+}
+function parseModule(file2, source) {
+  const tree = parseScript(file2, source);
+  if (!tree) return;
+  const mod = {
+    file: file2,
+    ...moduleBindings(tree.program),
+    roots: [],
+    fallback: []
+  };
+  const routerFile = isRouterFile(file2) && !/(?:^|[/\\])api[/\\]/i.test(file2);
+  if (routerFile && mod.exports.has("default")) mod.fallback.push(mod.exports.get("default"));
+  if (routerFile || /\b(?:vue-router|createRouter|component|redirect)\b/.test(source)) {
+    for (const [name, node] of mod.bindings) if (/routes$/i.test(name)) mod.fallback.push(node);
   }
   walk(tree.program, (node) => {
     if (node.type !== "CallExpression" && node.type !== "NewExpression") return;
@@ -98067,31 +98103,16 @@ var ignoredDirectories2 = [
   "**/*.{spec,test,stories,d}.*",
   "**/{en-us,en-US,en_US,zh-cn,zh-CN,zh_CN}/**"
 ];
-var extensions = ["ts", "mts", "js", "mjs", "cjs", "cts", "jsx", "tsx", "vue"];
 function patternsFor(projectRoot, roots) {
   const ext = ".{" + extensions.join(",") + "}";
   const patterns = /* @__PURE__ */ new Set(["*" + ext, "{src,app,router,routes,views,pages}/**/*" + ext]);
   for (const root of roots ?? []) {
-    const relative4 = path2.relative(projectRoot, path2.resolve(projectRoot, root)).split(path2.sep).join("/");
-    if (relative4.startsWith("..") || path2.isAbsolute(relative4)) continue;
+    const relative4 = path3.relative(projectRoot, path3.resolve(projectRoot, root)).split(path3.sep).join("/");
+    if (relative4.startsWith("..") || path3.isAbsolute(relative4)) continue;
     const sourceRoot = relative4.match(/^(.*?\bsrc)(?:\/|$)/)?.[1] ?? relative4;
     patterns.add((sourceRoot ? import_fast_glob2.default.escapePath(sourceRoot) + "/" : "") + "**/*" + ext);
   }
   return [...patterns];
-}
-function resolveFile(root, files, from, specifier) {
-  let target;
-  if (specifier.startsWith(".")) target = path2.resolve(path2.dirname(from), specifier);
-  else if (specifier.startsWith("@/") || specifier.startsWith("~/")) target = path2.resolve(root, "src", specifier.slice(2));
-  else if (specifier.startsWith("/src/")) target = path2.resolve(root, specifier.slice(1));
-  else return;
-  if (files.has(target)) return target;
-  for (const ext of extensions) {
-    const candidate = target + "." + ext;
-    if (files.has(candidate)) return candidate;
-    const index2 = path2.join(target, "index." + ext);
-    if (files.has(index2)) return index2;
-  }
 }
 function linkedPaths(template, links) {
   let hash2 = false;
@@ -98144,14 +98165,14 @@ async function componentHints(pages, keys, resolve14) {
   return hints;
 }
 async function discoverRouterInfo(options) {
-  const root = path2.resolve(options.projectRoot);
+  const root = path3.resolve(options.projectRoot);
   const files = new Set((await (0, import_fast_glob2.default)(patternsFor(root, options.roots), {
     absolute: true,
     cwd: root,
     onlyFiles: true,
     followSymbolicLinks: false,
     ignore: ignoredDirectories2
-  })).map((file2) => path2.resolve(file2)).sort());
+  })).map((file2) => path3.resolve(file2)).sort());
   const resolve14 = (from, specifier) => resolveFile(root, files, from, specifier);
   const modules = /* @__PURE__ */ new Map();
   const links = /* @__PURE__ */ new Set();
@@ -98174,13 +98195,6 @@ async function discoverRouterInfo(options) {
   return result;
 }
 var chinese = /^zh(?:[-_]?(?:cn|hans(?:[-_]?cn)?))?$/i;
-var englishToChinese = {
-  en: "zh",
-  "en-US": "zh-CN",
-  "en-us": "zh-cn",
-  en_US: "zh_CN",
-  en_us: "zh_cn"
-};
 function isLocaleKey(key) {
   if (!/^[\w.:-]{1,200}$/.test(key) || /token|secret|pass(word)?|auth|credential/i.test(key)) return false;
   return /(?:^|[_.:-])(?:locale|lang(?:uage)?)(?:[_.:-]?(?:key|code|cookie))?$/i.test(key.replace(/([a-z0-9])([A-Z])/g, "$1-$2"));
@@ -98191,17 +98205,68 @@ function memberName(node) {
   const object2 = memberName(node.object);
   if (object2) return object2 + "." + node.property.name;
 }
-function inspectSettings(file2, script, settings) {
-  const tree = parseScript(file2, script);
-  if (!tree) return;
+function constantResolver(root, scripts) {
+  const files = new Set(scripts.keys());
+  const cache = /* @__PURE__ */ new Map();
+  function bindings(file2, program3) {
+    if (!cache.has(file2)) {
+      const parsed = program3 ?? parseScript(file2, scripts.get(file2))?.program;
+      if (parsed) cache.set(file2, moduleBindings(parsed));
+    }
+    return cache.get(file2);
+  }
+  return function forFile(file2, program3) {
+    bindings(file2, program3);
+    function resolve14(node, depth = 0, from = file2) {
+      if (!node || depth > 10) return;
+      if (node.type === "TSAsExpression" || node.type === "TSSatisfiesExpression") return resolve14(node.expression, depth + 1, from);
+      if (node.type !== "Identifier") return literal2(node);
+      const mod = bindings(from);
+      const local = mod?.bindings.get(node.name);
+      if (local) return resolve14(local, depth + 1, from);
+      const imported = mod?.imports.get(node.name);
+      if (!imported) return;
+      const target = resolveFile(root, files, from, imported.path);
+      if (target) return resolve14(bindings(target)?.exports.get(imported.name), depth + 1, target);
+    }
+    return resolve14;
+  };
+}
+function chooseCookie(uses, settings) {
+  const candidates = /* @__PURE__ */ new Map();
+  for (const use of uses) {
+    if (!candidates.has(use.key)) candidates.set(use.key, []);
+    candidates.get(use.key).push(use);
+  }
+  const readers = [...candidates.values()].filter((group2) => group2.some((use) => !use.write));
+  const groups = readers.length ? readers : [...candidates.values()];
+  if (groups.length !== 1) return;
+  const group = groups[0];
+  const values = new Set(group.map((use) => use.value).filter((value) => Boolean(value)));
+  if (values.size !== 1) return;
+  settings.localeCookie = { name: group[0].key, value: [...values][0] };
+  settings.localeCookieSources = {
+    read: group.find((use) => !use.write)?.file,
+    write: group.find((use) => use.write)?.file
+  };
+}
+function inspectSettings(file2, program3, settings, uses, resolve14) {
   const constants = /* @__PURE__ */ new Map();
+  const comparisons = /* @__PURE__ */ new Map();
   const locales = /* @__PURE__ */ new Set();
   const structured = /* @__PURE__ */ new Set();
   const parsedNames = /* @__PURE__ */ new Set();
-  walk(tree.program, (node) => {
+  walk(program3, (node) => {
     if (node.type === "VariableDeclarator" && node.id.type === "Identifier" && node.init) {
-      const value2 = literal2(node.init);
-      if (value2) constants.set(node.id.name, value2);
+      constants.set(node.id.name, node.init);
+    }
+    if (node.type === "BinaryExpression" && ["===", "==", "!==", "!="].includes(node.operator)) {
+      const id = node.left.type === "Identifier" ? node.left : node.right;
+      const value2 = resolve14(id === node.left ? node.right : node.left);
+      if (id.type === "Identifier" && value2 && chinese.test(value2)) {
+        if (!comparisons.has(id.name)) comparisons.set(id.name, /* @__PURE__ */ new Set());
+        comparisons.get(id.name).add(value2);
+      }
     }
     const value = node.type === "ObjectProperty" && !node.computed && node.key.type === "Identifier" ? node.key.name : literal2(node);
     if (value && chinese.test(value)) locales.add(value);
@@ -98212,35 +98277,57 @@ function inspectSettings(file2, script, settings) {
       });
     }
   });
-  const resolve14 = (node) => node?.type === "Identifier" ? constants.get(node.name) : literal2(node);
-  function add(area, key, hint, write = false) {
-    if (!key || !isLocaleKey(key)) return;
-    const paired = hint && Object.hasOwn(englishToChinese, hint) ? englishToChinese[hint] : void 0;
-    const value = (hint && chinese.test(hint) ? hint : void 0) ?? (paired && locales.has(paired) ? paired : void 0) ?? (area === "cookie" && locales.has("zh_CN") ? "zh_CN" : void 0) ?? locales.values().next().value ?? paired;
-    if (!value) return;
-    if (area === "cookie") {
-      if (!settings.localeCookie || write && settings.localeCookie.name === key) {
-        settings.localeCookie = { name: key, value };
-      }
-    } else if (settings.localeStorage.length < 20 && !settings.localeStorage.some((s) => s.area === area && s.name === key)) {
-      settings.localeStorage.push({ area, name: key, value });
+  function chineseValue(node, depth = 0) {
+    if (!node || depth > 6) return;
+    const value = resolve14(node);
+    if (value && chinese.test(value)) return value;
+    if (node.type === "Identifier") return chineseValue(constants.get(node.name), depth + 1);
+    if (node.type === "ConditionalExpression") {
+      const left = chineseValue(node.consequent, depth + 1);
+      const right = chineseValue(node.alternate, depth + 1);
+      return left && right && left !== right ? void 0 : left ?? right;
     }
   }
-  walk(tree.program, (node, parent2) => {
+  function record2(key, value, write = false) {
+    if (key && isLocaleKey(key)) uses.push({ key, file: file2, write, value: value && chinese.test(value) ? value : void 0 });
+  }
+  walk(program3, (node, parent2) => {
     if (node.type === "AssignmentExpression" && memberName(node.left) === "document.cookie") {
-      const prefix = node.right.type === "TemplateLiteral" ? node.right.quasis[0]?.value.cooked : resolve14(node.right);
-      const match = prefix?.match(/^([\w.:-]+)=([^;]*)/);
-      if (match) add("cookie", match[1], match[2], true);
+      if (node.right.type === "TemplateLiteral") {
+        const tpl = node.right;
+        let pair = tpl.quasis[0].value.cooked ?? "";
+        for (let i = 0; !pair.includes(";") && i < tpl.expressions.length; i++) {
+          const part = resolve14(tpl.expressions[i]) ?? chineseValue(tpl.expressions[i]);
+          if (part === void 0) return;
+          pair += part + (tpl.quasis[i + 1].value.cooked ?? "");
+        }
+        const match = pair.match(/^([\w.:-]+)=([^;]*)/);
+        if (match) record2(match[1], match[2], true);
+      } else {
+        const pair = resolve14(node.right)?.match(/^([\w.:-]+)=([^;]*)/);
+        if (pair) record2(pair[1], pair[2], true);
+      }
     }
     if (node.type !== "CallExpression" || structured.has(node)) return;
-    const fn = memberName(node.callee)?.replace(/^(?:window|globalThis)\./, "");
+    const fn = memberName(node.callee)?.replace(/^(?:window|globalThis|this)\./, "");
     const key = resolve14(node.arguments[0]);
-    const hint = parent2?.type === "BinaryExpression" || parent2?.type === "LogicalExpression" ? resolve14(parent2.left === node ? parent2.right : parent2.left) : void 0;
+    const hint = parent2?.type === "BinaryExpression" && ["===", "==", "!==", "!="].includes(parent2.operator) || parent2?.type === "LogicalExpression" && parent2.left === node && ["||", "??"].includes(parent2.operator) ? resolve14(parent2.left === node ? parent2.right : parent2.left) : void 0;
     if (fn === "localStorage.getItem" || fn === "sessionStorage.getItem") {
+      if (!key || !isLocaleKey(key)) return;
       if (parent2?.type === "VariableDeclarator" && parent2.id.type === "Identifier" && parsedNames.has(parent2.id.name)) return;
-      add(fn === "localStorage.getItem" ? "localStorage" : "sessionStorage", key, hint);
-    } else if (fn && /^(?:(?:read|get|set)Cookie|\$?cookies?\.(?:get|set))$/i.test(fn)) {
-      add("cookie", key, resolve14(node.arguments[1]) ?? hint, /set/i.test(fn));
+      const value = hint && chinese.test(hint) ? hint : locales.size === 1 ? locales.values().next().value : void 0;
+      const area = fn === "localStorage.getItem" ? "localStorage" : "sessionStorage";
+      if (value && settings.localeStorage.length < 20 && !settings.localeStorage.some((s) => s.area === area && s.name === key)) {
+        settings.localeStorage.push({ area, name: key, value });
+      }
+    } else if (fn && /^(?:setCookie|\$?cookies?\.set)$/i.test(fn)) {
+      record2(key, chineseValue(node.arguments[1]), true);
+    } else if (fn && /^(?:(?:read|get|use)Cookie|\$?cookies?\.get)$/i.test(fn)) {
+      const binding = parent2?.type === "VariableDeclarator" ? parent2.id : parent2?.type === "AssignmentPattern" ? parent2.left : void 0;
+      const comparison = binding?.type === "Identifier" ? comparisons.get(binding.name) : void 0;
+      if (comparison) {
+        for (const value of comparison) record2(key, value);
+      } else record2(key, hint);
     }
   });
 }
@@ -98255,14 +98342,29 @@ async function discoverLocaleSettings(projectRoot) {
   });
   const priority = (file2) => /i18n|locale|lang/i.test(file2) ? 0 : /(?:^|\/)(?:main|app)\./i.test(file2) ? 1 : 2;
   files.sort((a, b) => priority(a.path) - priority(b.path) || a.path.localeCompare(b.path));
+  const scripts = /* @__PURE__ */ new Map();
   let budget = 2e6;
-  for (const { path: path32, stats } of files.slice(0, 512)) {
+  for (const { path: relative4, stats } of files.slice(0, 512)) {
     if (!stats || stats.size > budget || stats.size > 256e3) continue;
     budget -= stats.size;
-    const source = await readFile3(join(projectRoot, path32), "utf8").catch(() => "");
-    if (!/(?:localStorage|sessionStorage|cookie)/i.test(source) || !/(?:lang|locale)/i.test(source)) continue;
-    inspectSettings(path32, splitSource(path32, source).script, settings);
+    const file2 = path4.resolve(projectRoot, relative4);
+    const source = await readFile3(file2, "utf8").catch(() => "");
+    if (source) scripts.set(file2, splitSource(file2, source).script);
   }
+  const uses = [];
+  const resolver = constantResolver(projectRoot, scripts);
+  for (const [file2, script] of scripts) {
+    if (!/(?:localStorage|sessionStorage|cookie)/i.test(script)) continue;
+    const program3 = parseScript(file2, script)?.program;
+    if (program3) inspectSettings(
+      path4.relative(projectRoot, file2).split(path4.sep).join("/"),
+      program3,
+      settings,
+      uses,
+      resolver(file2, program3)
+    );
+  }
+  chooseCookie(uses, settings);
   return settings;
 }
 async function analyzeProject(options) {
@@ -98275,7 +98377,7 @@ async function analyzeProject(options) {
   return {
     catalog,
     source: {
-      routeHints: routerInfo.routes.map((path32) => linked.has(path32) ? { path: path32, source: "navigation_call", confidence: 0.7 } : { path: path32, source: "router_config", confidence: 0.9 }),
+      routeHints: routerInfo.routes.map((path52) => linked.has(path52) ? { path: path52, source: "navigation_call", confidence: 0.7 } : { path: path52, source: "router_config", confidence: 0.9 }),
       actionHints: [],
       diagnostics: [],
       scannedFiles: [],
@@ -99139,20 +99241,20 @@ function getOwn(target, key) {
 function createContainer(nextSegment) {
   return arrayIndex(nextSegment) === void 0 ? /* @__PURE__ */ Object.create(null) : [];
 }
-function setNested(target, path4, value) {
-  if (path4.length === 0) throw new Error("JSON property path cannot be empty");
+function setNested(target, path6, value) {
+  if (path6.length === 0) throw new Error("JSON property path cannot be empty");
   let cursor = target;
-  for (let index2 = 0; index2 < path4.length - 1; index2 += 1) {
-    const segment = path4[index2];
+  for (let index2 = 0; index2 < path6.length - 1; index2 += 1) {
+    const segment = path6[index2];
     const current = getOwn(cursor, segment);
     if (current === void 0) {
-      setOwn(cursor, segment, createContainer(path4[index2 + 1]));
+      setOwn(cursor, segment, createContainer(path6[index2 + 1]));
     } else if (current === null || typeof current !== "object") {
-      throw new Error(`Target locale JSON has a structural conflict at: ${path4.slice(0, index2 + 1).join(".")}`);
+      throw new Error(`Target locale JSON has a structural conflict at: ${path6.slice(0, index2 + 1).join(".")}`);
     }
     cursor = getOwn(cursor, segment);
   }
-  setOwn(cursor, path4.at(-1), value);
+  setOwn(cursor, path6.at(-1), value);
 }
 async function nearestExistingPath(input) {
   let current = resolve2(input);
@@ -99293,8 +99395,8 @@ function catalogMap(entries, issues) {
   }
   return result;
 }
-async function readTranslationCells(path4) {
-  const zip = await import_jszip2.default.loadAsync(await readFile22(path4));
+async function readTranslationCells(path6) {
+  const zip = await import_jszip2.default.loadAsync(await readFile22(path6));
   const parts = zip.file(/^\/?xl\/(?:media\/|drawings\/|worksheets\/_rels\/|comments|tables\/)/i);
   for (const part of parts) zip.remove(part.name);
   const data = await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
@@ -99503,10 +99605,10 @@ function chineseRoute(url2) {
   }
   return target.href;
 }
-function resolveProjectUrl(path4, options) {
+function resolveProjectUrl(path6, options) {
   const base = new URL(options.baseUrl);
-  const absolute = /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(path4) || path4.startsWith("//");
-  const target = absolute ? new URL(path4) : buildProjectUrl(base.origin, path4, options.viteBase ?? "/", options.hashRouter === true);
+  const absolute = /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(path6) || path6.startsWith("//");
+  const target = absolute ? new URL(path6) : buildProjectUrl(base.origin, path6, options.viteBase ?? "/", options.hashRouter === true);
   if (target.origin !== base.origin) {
     throw new CollectorError(
       "navigation_out_of_origin",
@@ -99535,9 +99637,9 @@ function basePathFromViteBase(viteBase) {
   const normalizedBase = viteBase.startsWith("/") ? viteBase : `/${viteBase}`;
   return normalizedBase === "/" ? "" : normalizedBase.replace(/\/+$/, "");
 }
-function buildProjectUrl(origin, path4, viteBase, hashRouter) {
+function buildProjectUrl(origin, path6, viteBase, hashRouter) {
   const basePath = basePathFromViteBase(viteBase);
-  const route = hashRouter ? path4.replace(/^\/?#(?=\/|$)/, "") : path4;
+  const route = hashRouter ? path6.replace(/^\/?#(?=\/|$)/, "") : path6;
   const routePath = route.startsWith("/") ? route : `/${route}`;
   const url2 = hashRouter ? `${origin}${basePath}/#${routePath}` : `${origin}${basePath}${routePath}`;
   return new URL(url2);
@@ -99988,8 +100090,8 @@ var BrowserCollector = class {
     }
     await match.first().click({ timeout: timeoutMs });
   }
-  sameOriginUrl(path4) {
-    return resolveProjectUrl(path4, this.options);
+  sameOriginUrl(path6) {
+    return resolveProjectUrl(path6, this.options);
   }
   assertSameOrigin(page = this.activePage) {
     const current = page.url();
@@ -100150,7 +100252,7 @@ var BrowserCollector = class {
     }
     throw new CollectorError("login_timeout", `Login form still visible after the retry budget`, { url: this.activePage.url() });
   }
-  async open(path4 = "/", page = this.activePage) {
+  async open(path6 = "/", page = this.activePage) {
     await this.applyLocaleCookie();
     const diagnostic = {};
     const onPageError = (error51) => {
@@ -100168,7 +100270,7 @@ var BrowserCollector = class {
     page.on("pageerror", onPageError);
     page.on("console", onConsole);
     try {
-      await this.navigateAndWait(path4, page, diagnostic);
+      await this.navigateAndWait(path6, page, diagnostic);
       if (this.options.sourceTexts) {
         const probe2 = await this.probeLocale(page, true);
         if (localeIssue(this.options.sourceTexts, probe2)) {
@@ -100216,9 +100318,9 @@ var BrowserCollector = class {
       throw new CollectorError("target_changed", `\u622A\u56FE\u65F6\u754C\u9762\u6587\u6848\u53D1\u751F\u53D8\u5316\uFF0C\u5DF2\u8DF3\u8FC7 ${target.key}`, { key: target.key });
     }
   }
-  async navigateAndWait(path4, page, diagnostic) {
+  async navigateAndWait(path6, page, diagnostic) {
     const navigationTimeout = Math.max(9e4, (this.options.defaultTimeoutMs ?? 15e3) * 6);
-    await page.goto(this.sameOriginUrl(path4), {
+    await page.goto(this.sameOriginUrl(path6), {
       // `domcontentloaded` is allowed to remain pending when a transformed
       // module stalls. Commit first, then perform our own bounded readiness
       // probe so failures are actionable and cannot wedge the service.
@@ -100956,13 +101058,13 @@ var BrowserCollector = class {
 };
 
 // src/config.ts
-import { access, mkdir as mkdir4, readFile as readFile6, writeFile as writeFile4 } from "fs/promises";
+import { access, mkdir as mkdir4, readFile as readFile6, stat as stat2, writeFile as writeFile4 } from "fs/promises";
 import { createServer } from "net";
-import { dirname as dirname3, isAbsolute as isAbsolute2, join as join2, relative as relative2, resolve as resolve4, sep as sep2 } from "path";
+import { dirname as dirname3, isAbsolute as isAbsolute2, join, relative as relative2, resolve as resolve4, sep as sep2 } from "path";
 var CONFIG_DIRECTORY = ".collect-i18n";
 var CONFIG_FILE = "config.json";
 function configPath(projectRoot) {
-  return join2(resolve4(projectRoot), CONFIG_DIRECTORY, CONFIG_FILE);
+  return join(resolve4(projectRoot), CONFIG_DIRECTORY, CONFIG_FILE);
 }
 async function exists(file2) {
   try {
@@ -101034,7 +101136,7 @@ async function loadConfig(projectRoot) {
       if (isAbsolute2(savedRoot) && isAbsolute2(config2.i18n.module)) {
         const modulePath = relative2(savedRoot, config2.i18n.module);
         if (modulePath && !isAbsolute2(modulePath) && modulePath !== ".." && !modulePath.startsWith(`..${sep2}`)) {
-          config2.i18n.module = join2(config2.projectRoot, modulePath);
+          config2.i18n.module = join(config2.projectRoot, modulePath);
         }
       }
     }
@@ -101045,10 +101147,25 @@ async function loadConfig(projectRoot) {
 ${message}`);
   }
 }
-async function resolveBrowserSettings(config2) {
+async function readLocaleSettings(file2) {
+  if (file2 === void 0) return;
+  const info = await stat2(file2);
+  if (!info.isFile() || info.size > 16384) throw new Error("--locale-file \u9700\u8981\u4E0D\u8D85\u8FC7 16 KiB \u7684 JSON \u6587\u4EF6");
+  try {
+    return LocaleSettingsSchema.parse(JSON.parse(await readFile6(file2, "utf8")));
+  } catch {
+    throw new Error("--locale-file \u683C\u5F0F\u65E0\u6548\u3002\u4EC5\u652F\u6301 localeCookie \u6216 localeStorage\uFF0C\u8BF7\u4F7F\u7528\u975E\u654F\u611F\u7684\u8BED\u8A00\u952E\u548C\u7B80\u77ED\u8BED\u8A00\u503C");
+  }
+}
+function applyLocaleSettings(browser, settings) {
+  const cookies = browser.cookies.filter((item) => item.name !== settings.localeCookie?.name && !(item.name === browser.localeCookie?.name && item.value === browser.localeCookie.value));
+  return { ...browser, cookies, localeCookie: settings.localeCookie, localeStorage: settings.localeStorage };
+}
+async function resolveBrowserSettings(config2, settings, discovered) {
+  if (settings) return applyLocaleSettings(config2.browser, settings);
   const browser = { ...config2.browser };
   if (config2.locales.source === "zh-cn" && (browser.localeCookie === void 0 || browser.localeStorage === void 0)) {
-    const { localeCookie, localeStorage } = await discoverLocaleSettings(config2.projectRoot);
+    const { localeCookie, localeStorage } = discovered ?? await discoverLocaleSettings(config2.projectRoot);
     if (localeCookie && !browser.cookies.some((cookie) => cookie.name === localeCookie.name)) {
       browser.localeCookie ??= localeCookie;
     }
@@ -101056,11 +101173,14 @@ async function resolveBrowserSettings(config2) {
   }
   return browser;
 }
-async function localePreflight(projectRoot) {
-  const settings = await exists(configPath(projectRoot)) ? await resolveBrowserSettings(await loadConfig(projectRoot)) : { locale: "zh-CN", ...await discoverLocaleSettings(projectRoot) };
+async function localePreflight(projectRoot, override) {
+  const config2 = await exists(configPath(projectRoot)) ? await loadConfig(projectRoot) : ProjectConfigSchema.parse({ projectRoot });
+  const detected = await discoverLocaleSettings(projectRoot);
+  const settings = await resolveBrowserSettings(config2, override, detected);
   return {
     browserLocale: settings.locale,
     localeCookie: settings.localeCookie?.name,
+    localeCookieSources: settings.localeCookie?.name === detected.localeCookie?.name ? detected.localeCookieSources : void 0,
     localeStorage: (settings.localeStorage ?? []).map(({ area, name }) => ({ area, name }))
   };
 }
@@ -101071,23 +101191,23 @@ async function doctorProject(projectRootInput) {
     ["package", "package.json", true],
     ["vite", "vite.config", true],
     ["source", "src", true],
-    ["config", join2(CONFIG_DIRECTORY, CONFIG_FILE), false]
+    ["config", join(CONFIG_DIRECTORY, CONFIG_FILE), false]
   ];
   for (const [id, relativeFile, required2] of fileChecks) {
     let ok = false;
     let found = relativeFile;
     if (id === "vite") {
       const candidates = ["vite.config.ts", "vite.config.js", "vite.config.mts", "vite.config.mjs"];
-      const match = await Promise.all(candidates.map(async (candidate) => [candidate, await exists(join2(projectRoot, candidate))]));
+      const match = await Promise.all(candidates.map(async (candidate) => [candidate, await exists(join(projectRoot, candidate))]));
       found = match.find(([, present]) => present)?.[0] ?? candidates.join(" / ");
       ok = match.some(([, present]) => present);
     } else {
-      ok = await exists(join2(projectRoot, relativeFile));
+      ok = await exists(join(projectRoot, relativeFile));
     }
     checks.push({ id, label: relativeFile, ok, required: required2, detail: ok ? found : `\u672A\u627E\u5230 ${found}` });
   }
   try {
-    const manifest = JSON.parse(await readFile6(join2(projectRoot, "package.json"), "utf8"));
+    const manifest = JSON.parse(await readFile6(join(projectRoot, "package.json"), "utf8"));
     const dependencies = { ...manifest.dependencies, ...manifest.devDependencies };
     for (const name of ["vue", "vite", "vue-i18n", "element-plus"]) {
       checks.push({ id: `dependency:${name}`, label: name, ok: Boolean(dependencies[name]), required: name === "vue" || name === "vite", detail: dependencies[name] ?? "\u672A\u5728\u9879\u76EE\u4F9D\u8D56\u4E2D\u58F0\u660E" });
@@ -101101,23 +101221,23 @@ async function doctorProject(projectRootInput) {
 
 // src/service-client.ts
 import { readFile as readFile7 } from "fs/promises";
-import { join as join4, resolve as resolve6 } from "path";
+import { join as join3, resolve as resolve6 } from "path";
 
 // src/state-root.ts
 import { createHash as createHash4 } from "crypto";
 import { homedir } from "os";
-import { join as join3, resolve as resolve5 } from "path";
+import { join as join2, resolve as resolve5 } from "path";
 function resolveStateRoot(projectRoot) {
-  const base = process.env.COLLECT_I18N_STATE_DIR ? resolve5(process.env.COLLECT_I18N_STATE_DIR) : join3(homedir(), ".collect-i18n");
+  const base = process.env.COLLECT_I18N_STATE_DIR ? resolve5(process.env.COLLECT_I18N_STATE_DIR) : join2(homedir(), ".collect-i18n");
   const hash2 = createHash4("sha256").update(resolve5(projectRoot)).digest("hex").slice(0, 16);
-  return join3(base, "projects", hash2);
+  return join2(base, "projects", hash2);
 }
 function legacyStateRoot(projectRoot) {
-  return join3(resolve5(projectRoot), ".collect-i18n");
+  return join2(resolve5(projectRoot), ".collect-i18n");
 }
 
 // src/service-client.ts
-var serviceDescriptorPath = (projectRoot) => join4(resolveStateRoot(resolve6(projectRoot)), "service.json");
+var serviceDescriptorPath = (projectRoot) => join3(resolveStateRoot(resolve6(projectRoot)), "service.json");
 async function readServiceDescriptor(projectRoot) {
   try {
     const expectedRoot = resolve6(projectRoot);
@@ -101132,12 +101252,12 @@ async function readServiceDescriptor(projectRoot) {
     throw new Error(`Collect I18n \u540E\u53F0\u670D\u52A1\u5C1A\u672A\u542F\u52A8\uFF1A${resolve6(projectRoot)}`);
   }
 }
-async function callService(projectRoot, path4, init) {
+async function callService(projectRoot, path6, init) {
   const service = await readServiceDescriptor(projectRoot);
   const headers = new Headers(init?.headers);
   headers.set("authorization", `Bearer ${service.capability}`);
   if (init?.body !== void 0 && !headers.has("content-type")) headers.set("content-type", "application/json");
-  const response = await fetch(new URL(path4, service.serviceUrl), {
+  const response = await fetch(new URL(path6, service.serviceUrl), {
     ...init,
     headers
   });
@@ -101149,15 +101269,15 @@ async function callService(projectRoot, path4, init) {
 // src/service.ts
 import { createHash as createHash6, randomBytes as randomBytes2, randomUUID as randomUUID6, timingSafeEqual as timingSafeEqual2 } from "crypto";
 import { createReadStream } from "fs";
-import { mkdir as mkdir6, readFile as readFile8, realpath as realpath2, stat as stat2, writeFile as writeFile5 } from "fs/promises";
+import { mkdir as mkdir6, readFile as readFile8, realpath as realpath2, stat as stat3, writeFile as writeFile5 } from "fs/promises";
 import { createServer as createHttpServer } from "http";
-import { dirname as dirname6, isAbsolute as isAbsolute3, join as join8, normalize, relative as relative3, resolve as resolve11 } from "path";
+import { dirname as dirname6, isAbsolute as isAbsolute3, join as join7, normalize, relative as relative3, resolve as resolve11 } from "path";
 import { createRequire } from "module";
 import { fileURLToPath, pathToFileURL } from "url";
 
 // ../vite-vue/dist/key-plugin.js
 import { existsSync, readFileSync } from "fs";
-import path3 from "path";
+import path5 from "path";
 
 // ../vite-vue/dist/reuse.js
 import { createHmac, randomBytes, timingSafeEqual } from "crypto";
@@ -101227,8 +101347,8 @@ var setupDiagnostics = [
   "}"
 ].join("\n");
 function collectI18nKeyPlugin(options) {
-  const projectRoot = path3.resolve(options.projectRoot);
-  const i18nModule = path3.resolve(projectRoot, options.i18nModule);
+  const projectRoot = path5.resolve(options.projectRoot);
+  const i18nModule = path5.resolve(projectRoot, options.i18nModule);
   const i18nSpecifier = `/@fs/${i18nModule.replaceAll("\\", "/")}`;
   const exportName = options.i18nExport ?? "i18n";
   const runtimeFile = options.runtimeImport.startsWith("/@fs/") ? options.runtimeImport.slice("/@fs/".length) : void 0;
@@ -101239,7 +101359,7 @@ function collectI18nKeyPlugin(options) {
       registerServerProbe(server, projectRoot);
     },
     configResolved(config2) {
-      for (const directory of automatic ? [projectRoot] : [projectRoot, path3.dirname(i18nModule)]) {
+      for (const directory of automatic ? [projectRoot] : [projectRoot, path5.dirname(i18nModule)]) {
         if (!config2.server.fs.allow.includes(directory))
           config2.server.fs.allow.push(directory);
       }
@@ -101326,20 +101446,20 @@ function collectI18nKeyPlugin(options) {
 import { createHash as createHash5, randomUUID as randomUUID4 } from "crypto";
 import { cpSync, existsSync as existsSync2 } from "fs";
 import { mkdir as mkdir5 } from "fs/promises";
-import { join as join5, resolve as resolve8 } from "path";
+import { join as join4, resolve as resolve8 } from "path";
 import { DatabaseSync } from "node:sqlite";
 var MAX_AGENT_ATTEMPTS = 2;
 var MAX_AGENT_ANCHORS_PER_ROUTE = 5;
 function migrateLegacyState(projectRoot, stateDirectory, databasePath) {
   if (existsSync2(databasePath)) return;
   const legacy = legacyStateRoot(projectRoot);
-  const legacyDatabase = join5(legacy, "state.sqlite");
+  const legacyDatabase = join4(legacy, "state.sqlite");
   if (!existsSync2(legacyDatabase)) return;
   for (const entry of ["state.sqlite", "state.sqlite-wal", "state.sqlite-shm", "evidence", "browser-profile"]) {
-    const source = join5(legacy, entry);
+    const source = join4(legacy, entry);
     if (!existsSync2(source)) continue;
     try {
-      cpSync(source, join5(stateDirectory, entry), { recursive: true, force: true });
+      cpSync(source, join4(stateDirectory, entry), { recursive: true, force: true });
     } catch {
     }
   }
@@ -101461,7 +101581,7 @@ var StateStore = class _StateStore {
     const resolvedRoot = resolve8(projectRoot);
     const stateDirectory = options?.stateRoot ?? resolveStateRoot(resolvedRoot);
     await mkdir5(stateDirectory, { recursive: true });
-    const databasePath = join5(stateDirectory, "state.sqlite");
+    const databasePath = join4(stateDirectory, "state.sqlite");
     await migrateLegacyState(resolvedRoot, stateDirectory, databasePath);
     return new _StateStore(databasePath);
   }
@@ -101513,6 +101633,10 @@ var StateStore = class _StateStore {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS session_locale_settings (
+        session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+        settings_json TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS session_locale_keys (
         session_id TEXT NOT NULL,
@@ -101682,7 +101806,15 @@ var StateStore = class _StateStore {
       throw new Error(`\u5F53\u524D\u4F1A\u8BDD ${sessionId} \u7684\u8BCD\u6761\u8303\u56F4\u4E0E\u8BF7\u6C42\u4E0D\u4E00\u81F4\uFF0C\u8BF7\u4F7F\u7528 export --key \u5BFC\u51FA\u5DF2\u6709\u8BCD\u6761\u6216\u505C\u6B62\u8BE5\u4F1A\u8BDD\u540E\u91CD\u65B0\u91C7\u96C6`);
     }
   }
-  createSession(projectId, baseUrl, serviceUrl, requested) {
+  // Keep values outside sessions.* so status, exports and events do not disclose them.
+  sessionLocaleSettings(sessionId) {
+    const row = this.db.prepare("SELECT settings_json FROM session_locale_settings WHERE session_id=?").get(sessionId);
+    return row ? LocaleSettingsSchema.parse(JSON.parse(String(row.settings_json))) : void 0;
+  }
+  saveLocaleSettings(sessionId, settings) {
+    this.db.prepare("INSERT OR REPLACE INTO session_locale_settings(session_id, settings_json) VALUES (?,?)").run(sessionId, JSON.stringify(LocaleSettingsSchema.parse(settings)));
+  }
+  createSession(projectId, baseUrl, serviceUrl, requested, settings) {
     const id = `session_${randomUUID4()}`;
     const now = (/* @__PURE__ */ new Date()).toISOString();
     this.transaction(() => {
@@ -101705,6 +101837,7 @@ var StateStore = class _StateStore {
       for (const key of keys) {
         insertTask.run(stableId("task", `${id}:${key.key_path}`), id, key.key_path, "pending", "deterministic", key.route_hints_json, now);
       }
+      if (settings) this.saveLocaleSettings(id, settings);
       this.addEvent(id, "session.created", { projectId, keyCount: keys.length, origin: "system" });
     });
     return id;
@@ -101728,12 +101861,15 @@ var StateStore = class _StateStore {
       this.addEvent(sessionId, `session.${status}`, { origin: "system" });
     });
   }
-  resumeSession(sessionId) {
+  resumeSession(sessionId, settings) {
     this.transaction(() => {
       const session = this.session(sessionId);
       if (!session) throw new Error(`\u4F1A\u8BDD\u4E0D\u5B58\u5728\uFF1A${sessionId}`);
       if (session.status === "failed") throw new Error(`\u5931\u8D25\u4F1A\u8BDD\u4E0D\u80FD\u6062\u590D\uFF1A${sessionId}`);
-      if (session.status === "running") return;
+      if (session.status === "running") {
+        if (settings) throw new Error("\u91C7\u96C6\u670D\u52A1\u8FD0\u884C\u4E2D\uFF0C\u4E0D\u80FD\u66FF\u6362\u4F1A\u8BDD\u8BED\u8A00\u8BBE\u7F6E");
+        return;
+      }
       const active = this.db.prepare(
         "SELECT id FROM sessions WHERE project_id=? AND status='running' AND id<>? LIMIT 1"
       ).get(String(session.project_id), sessionId);
@@ -101759,6 +101895,13 @@ var StateStore = class _StateStore {
       this.db.prepare(
         "UPDATE sessions SET status='running',service_url=NULL,updated_at=? WHERE id=?"
       ).run(now, sessionId);
+      if (settings) {
+        this.saveLocaleSettings(sessionId, settings);
+        this.db.prepare(`
+          UPDATE tasks SET status='pending',stage='deterministic',last_error=NULL,updated_at=?
+          WHERE session_id=? AND status IN ('needs_agent','needs_manual') AND instr(last_error,'[locale_mismatch]')>0
+        `).run(now, sessionId);
+      }
       this.addEvent(sessionId, "session.resumed", { previousStatus: session.status, origin: "system" });
     });
   }
@@ -101815,7 +101958,12 @@ var StateStore = class _StateStore {
   status(sessionId) {
     const session = this.session(sessionId);
     if (!session) throw new Error(`\u4F1A\u8BDD\u4E0D\u5B58\u5728\uFF1A${sessionId}`);
-    const rows = this.db.prepare("SELECT status,COUNT(*) AS count FROM tasks WHERE session_id=? GROUP BY status").all(sessionId);
+    const rows = this.db.prepare(`
+      SELECT status, COUNT(*) AS count,
+        COUNT(CASE WHEN status IN ('needs_agent','needs_manual','failed')
+          AND instr(last_error,'[locale_mismatch]')>0 THEN 1 END) AS mismatches
+      FROM tasks WHERE session_id=? GROUP BY status
+    `).all(sessionId);
     const counts = { total: 0, pending: 0, running: 0, captured: 0, needs_agent: 0, needs_manual: 0, failed: 0, skipped: 0 };
     for (const row of rows) {
       counts[row.status] = Number(row.count);
@@ -101844,6 +101992,7 @@ var StateStore = class _StateStore {
         keyCount: counts.total,
         keys: session.scope_kind === "selected" ? this.db.prepare("SELECT key_path FROM session_locale_keys WHERE session_id=? ORDER BY key_path").all(sessionId).map((row) => row.key_path) : void 0
       },
+      localeMismatchCount: rows.reduce((sum, row) => sum + Number(row.mismatches), 0),
       lastFailure: this.db.prepare(`
         SELECT key_path AS keyPath,stage,last_error AS message FROM tasks
         WHERE session_id=? AND last_error IS NOT NULL AND status IN ('failed','needs_agent','needs_manual')
@@ -102189,7 +102338,7 @@ var StateStore = class _StateStore {
     const resolveSingleTargetName = () => {
       if (singleTargetFileName) return singleTargetFileName;
       for (const candidate of ["en-us.json", "en-US.json", "en_US.json", "en_us.json"]) {
-        if (existsSync2(join5(resolvedEnglishRoot, candidate))) {
+        if (existsSync2(join4(resolvedEnglishRoot, candidate))) {
           singleTargetFileName = candidate;
           return candidate;
         }
@@ -102207,7 +102356,7 @@ var StateStore = class _StateStore {
         english: row.english,
         manualReason: row.task_status === "needs_manual" ? String(row.skip_reason ?? "no_visible_key_marker") : void 0,
         relativeFile,
-        targetFile: join5(resolvedEnglishRoot, targetRelativeFile),
+        targetFile: join4(resolvedEnglishRoot, targetRelativeFile),
         jsonPath: parseJson(row.json_path, row.key_path.split(".")),
         screenshotPath: row.screenshot_path,
         screenshotSha256: evidence.screenshotSha256
@@ -102334,10 +102483,10 @@ var StateStore = class _StateStore {
 // src/service-lock.ts
 import { randomUUID as randomUUID5 } from "crypto";
 import { mkdirSync, openSync, readFileSync as readFileSync2, rmSync, writeSync, closeSync } from "fs";
-import { dirname as dirname4, join as join6, resolve as resolve9 } from "path";
+import { dirname as dirname4, join as join5, resolve as resolve9 } from "path";
 var SERVICE_LOCK_FILE = "service.lock";
 function serviceLockPath(projectRoot) {
-  return join6(resolveStateRoot(resolve9(projectRoot)), SERVICE_LOCK_FILE);
+  return join5(resolveStateRoot(resolve9(projectRoot)), SERVICE_LOCK_FILE);
 }
 function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -102348,9 +102497,9 @@ function isPidAlive(pid) {
     return error51.code === "EPERM";
   }
 }
-function readLock(path4) {
+function readLock(path6) {
   try {
-    const parsed = JSON.parse(readFileSync2(path4, "utf8"));
+    const parsed = JSON.parse(readFileSync2(path6, "utf8"));
     if (typeof parsed.pid !== "number" || typeof parsed.token !== "string") return void 0;
     return {
       pid: parsed.pid,
@@ -102363,12 +102512,12 @@ function readLock(path4) {
   }
 }
 function acquireServiceLock(projectRoot, sessionId) {
-  const path4 = serviceLockPath(projectRoot);
+  const path6 = serviceLockPath(projectRoot);
   const claim = () => {
     const token = randomUUID5();
     const lock = { pid: process.pid, sessionId, startedAt: (/* @__PURE__ */ new Date()).toISOString(), token };
-    mkdirSync(dirname4(path4), { recursive: true });
-    const handle = openSync(path4, "wx");
+    mkdirSync(dirname4(path6), { recursive: true });
+    const handle = openSync(path6, "wx");
     try {
       writeSync(handle, `${JSON.stringify(lock, null, 2)}
 `);
@@ -102379,8 +102528,8 @@ function acquireServiceLock(projectRoot, sessionId) {
       token,
       release() {
         try {
-          const current = readLock(path4);
-          if (current?.token === token) rmSync(path4, { force: true });
+          const current = readLock(path6);
+          if (current?.token === token) rmSync(path6, { force: true });
         } catch {
         }
       }
@@ -102391,18 +102540,18 @@ function acquireServiceLock(projectRoot, sessionId) {
   } catch (error51) {
     if (error51.code !== "EEXIST") throw error51;
   }
-  const existing = readLock(path4);
+  const existing = readLock(path6);
   if (existing && isPidAlive(existing.pid)) {
     throw new Error(
-      `\u53E6\u4E00\u4E2A\u91C7\u96C6\u670D\u52A1\u6B63\u5728\u8FD0\u884C\u6216\u542F\u52A8\u4E2D\uFF08PID ${existing.pid}\uFF0C\u4F1A\u8BDD ${existing.sessionId || "\u672A\u77E5"}\uFF09\u3002\u8BF7\u5148\u8FD0\u884C collect-i18n stop\uFF0C\u6216\u786E\u8BA4\u8BE5\u8FDB\u7A0B\u5DF2\u7ED3\u675F\u540E\u5220\u9664 ${path4}`
+      `\u53E6\u4E00\u4E2A\u91C7\u96C6\u670D\u52A1\u6B63\u5728\u8FD0\u884C\u6216\u542F\u52A8\u4E2D\uFF08PID ${existing.pid}\uFF0C\u4F1A\u8BDD ${existing.sessionId || "\u672A\u77E5"}\uFF09\u3002\u8BF7\u5148\u8FD0\u884C collect-i18n stop\uFF0C\u6216\u786E\u8BA4\u8BE5\u8FDB\u7A0B\u5DF2\u7ED3\u675F\u540E\u5220\u9664 ${path6}`
     );
   }
-  rmSync(path4, { force: true });
+  rmSync(path6, { force: true });
   try {
     return claim();
   } catch (error51) {
     if (error51.code !== "EEXIST") throw error51;
-    throw new Error(`\u91C7\u96C6\u670D\u52A1\u9501\u7ADE\u4E89\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\uFF1A${path4}`);
+    throw new Error(`\u91C7\u96C6\u670D\u52A1\u9501\u7ADE\u4E89\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\uFF1A${path6}`);
   }
 }
 function hasLiveServiceLock(projectRoot) {
@@ -102410,21 +102559,21 @@ function hasLiveServiceLock(projectRoot) {
   return Boolean(lock && isPidAlive(lock.pid));
 }
 function releaseExitedServiceLock(projectRoot, sessionId, pid) {
-  const path4 = serviceLockPath(projectRoot);
-  const lock = readLock(path4);
+  const path6 = serviceLockPath(projectRoot);
+  const lock = readLock(path6);
   if (lock?.pid === pid && lock.sessionId === sessionId && !isPidAlive(pid)) {
-    rmSync(path4, { force: true });
+    rmSync(path6, { force: true });
   }
 }
 
 // src/vite-cache.ts
 import { lstat as lstat2 } from "fs/promises";
-import { dirname as dirname5, join as join7, resolve as resolve10 } from "path";
+import { dirname as dirname5, join as join6, resolve as resolve10 } from "path";
 function isConfigTempWriteDenied(error51, modules) {
-  const { code, path: path4 } = error51 ?? {};
-  if (!path4 || code !== "EACCES" && code !== "EROFS" && code !== "EPERM") return false;
-  const temp = join7(modules, ".vite-temp");
-  return resolve10(path4) === temp || dirname5(resolve10(path4)) === temp;
+  const { code, path: path6 } = error51 ?? {};
+  if (!path6 || code !== "EACCES" && code !== "EROFS" && code !== "EPERM") return false;
+  const temp = join6(modules, ".vite-temp");
+  return resolve10(path6) === temp || dirname5(resolve10(path6)) === temp;
 }
 async function createCollectorViteServer(vite, stateRoot, config2) {
   const modules = resolve10(config2.root, "node_modules");
@@ -102433,7 +102582,7 @@ async function createCollectorViteServer(vite, stateRoot, config2) {
     throw error51;
   });
   if (!linked) return vite.createServer(config2);
-  const isolated = { ...config2, cacheDir: join7(stateRoot, "vite-cache") };
+  const isolated = { ...config2, cacheDir: join6(stateRoot, "vite-cache") };
   try {
     return await vite.createServer(isolated);
   } catch (error51) {
@@ -102455,7 +102604,7 @@ function resolveRuntimeAssetPath() {
     return createRequire(import.meta.url).resolve("@collect-i18n/runtime");
   } catch {
   }
-  return join8(dirname6(fileURLToPath(import.meta.url)), "runtime", "index.js");
+  return join7(dirname6(fileURLToPath(import.meta.url)), "runtime", "index.js");
 }
 var CAPABILITY_COOKIE_PREFIX = "collect_i18n_cap_";
 var MAX_PAGE_SIZE = 500;
@@ -102532,15 +102681,15 @@ function isPathInside(root, candidate) {
   const value = relative3(resolve11(root), resolve11(candidate));
   return value === "" || !isAbsolute3(value) && value !== ".." && !value.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`);
 }
-async function nearestExistingDirectory(path4) {
-  let current = path4;
+async function nearestExistingDirectory(path6) {
+  let current = path6;
   for (; ; ) {
     try {
-      const info = await stat2(current);
+      const info = await stat3(current);
       return info.isDirectory() ? current : dirname6(current);
     } catch {
       const parent2 = dirname6(current);
-      if (parent2 === current) throw new Error(`\u65E0\u6CD5\u89E3\u6790\u8DEF\u5F84\uFF1A${path4}`);
+      if (parent2 === current) throw new Error(`\u65E0\u6CD5\u89E3\u6790\u8DEF\u5F84\uFF1A${path6}`);
       current = parent2;
     }
   }
@@ -102807,20 +102956,22 @@ var LocalService = class {
     const { config: config2 } = this.options;
     const session = this.store?.session(sessionId);
     const routerMode = session ? this.store.projectRouterMode(String(session.project_id ?? "")) : void 0;
-    const browser = await resolveBrowserSettings(config2);
+    const languageSettings = this.store.sessionLocaleSettings(sessionId);
+    const browser = await resolveBrowserSettings(config2, languageSettings);
     const collector = new BrowserCollector({
       baseUrl: this.appUrl,
       viteBase: this.viteBase,
       hashRouter: routerMode === "hash",
       // Evidence screenshots are high-frequency writes: keep them in the
       // external state root so the project's own watcher never sees them.
-      artifactDir: join8(this.stateRoot, "evidence", sessionId),
+      artifactDir: join7(this.stateRoot, "evidence", sessionId),
       // Keep a versioned persistent profile so cookies survive sessions while
       // avoiding legacy/corrupted layouts created by pre-release collectors.
       // Login-gated apps instead get a fresh profile per session: a leftover
       // auth token would redirect the login route and hide the login form's
-      // own i18n keys from the deterministic pass.
-      userDataDir: browser.login ? join8(this.stateRoot, "browser-profile", "v1-login", sessionId) : join8(this.stateRoot, "browser-profile", "v1"),
+      // own i18n keys from the deterministic pass. Explicit language settings
+      // also need isolation so localStorage cannot leak into a later run.
+      userDataDir: browser.login || languageSettings ? join7(this.stateRoot, "browser-profile", browser.login ? "v1-login" : "v1-locale", sessionId) : join7(this.stateRoot, "browser-profile", "v1"),
       headless: browser.headless,
       defaultTimeoutMs: browser.timeoutMs,
       viewport: browser.viewport,
@@ -103434,7 +103585,7 @@ var LocalService = class {
     if (targetDirectories.length === 1) return { projectRoot, englishRoot: targetDirectories[0] };
     const chineseFile = files.find((file2) => file2.locale === "zh-cn");
     if (!chineseFile) throw new Error("\u672A\u627E\u5230 zh-cn \u8BED\u8A00\u5305\u76EE\u5F55");
-    const englishRoot = chineseFile.namespace === "" ? chineseFile.localeDirectory : join8(dirname6(chineseFile.localeDirectory), "en-us");
+    const englishRoot = chineseFile.namespace === "" ? chineseFile.localeDirectory : join7(dirname6(chineseFile.localeDirectory), "en-us");
     return { projectRoot, englishRoot };
   }
   async exportSession(sessionId, destination) {
@@ -103579,7 +103730,7 @@ var LocalService = class {
     if (url2.pathname === "/api/export" && request.method === "POST") {
       const body = await bodyJson(request);
       const sessionId = String(body.sessionId ?? this.options.sessionId);
-      const output2 = String(body.output ?? join8(".collect-i18n", "translations.xlsx"));
+      const output2 = String(body.output ?? join7(".collect-i18n", "translations.xlsx"));
       sendJson(response, 200, { ok: true, data: await this.exportSession(sessionId, output2) });
       return;
     }
@@ -103592,7 +103743,7 @@ var LocalService = class {
       }
       let pending = this.downloads.get(sessionId);
       if (!pending) {
-        pending = this.exportSession(sessionId, join8(".collect-i18n", "exports", `${sessionId}.xlsx`)).finally(() => this.downloads.delete(sessionId));
+        pending = this.exportSession(sessionId, join7(".collect-i18n", "exports", `${sessionId}.xlsx`)).finally(() => this.downloads.delete(sessionId));
         this.downloads.set(sessionId, pending);
       }
       const files = await pending;
@@ -103630,9 +103781,9 @@ var LocalService = class {
     if (url2.pathname === "/api/import-upload" && request.method === "POST") {
       const sessionId = url2.searchParams.get("session") ?? this.options.sessionId;
       const roots = await this.localeRoots(sessionId);
-      const uploadDirectory = join8(roots.projectRoot, ".collect-i18n", "imports");
+      const uploadDirectory = join7(roots.projectRoot, ".collect-i18n", "imports");
       await mkdir6(uploadDirectory, { recursive: true });
-      const file2 = join8(uploadDirectory, `${Date.now()}-${randomUUID6().slice(0, 8)}-translation-return.xlsx`);
+      const file2 = join7(uploadDirectory, `${Date.now()}-${randomUUID6().slice(0, 8)}-translation-return.xlsx`);
       await writeFile5(file2, await bodyBuffer(request));
       const catalog = store.localeCatalog(sessionId, roots.englishRoot);
       const result = await importTranslationWorkbook({ workbookPath: file2, catalog, englishRoot: roots.englishRoot, apply: url2.searchParams.get("apply") === "true", backup: true });
@@ -103665,9 +103816,9 @@ var LocalService = class {
     }
     let file2 = candidate;
     try {
-      if (!(await stat2(file2)).isFile()) file2 = join8(root, "index.html");
+      if (!(await stat3(file2)).isFile()) file2 = join7(root, "index.html");
     } catch {
-      file2 = join8(root, "index.html");
+      file2 = join7(root, "index.html");
     }
     response.writeHead(200, {
       "content-type": contentType(file2),
@@ -103682,7 +103833,7 @@ var LocalService = class {
 import { spawn } from "child_process";
 import { closeSync as closeSync2, existsSync as existsSync3, openSync as openSync2 } from "fs";
 import { mkdir as mkdir7, rm as rm4 } from "fs/promises";
-import { join as join9 } from "path";
+import { join as join8 } from "path";
 import { setTimeout as delay } from "timers/promises";
 var BackgroundStartError = class extends Error {
   constructor(reason, logPath, canRetryForeground) {
@@ -103722,7 +103873,7 @@ async function terminate(child) {
 async function launchBackground(projectRoot, sessionId, commandLine) {
   const timeout2 = startupTimeout();
   const stateRoot = resolveStateRoot(projectRoot);
-  const logPath = join9(stateRoot, "service.log");
+  const logPath = join8(stateRoot, "service.log");
   const failure = (reason, retry2) => new BackgroundStartError(
     reason,
     logPath,
@@ -103899,7 +104050,7 @@ async function findEnglishRoot(config2) {
   if (directories.length > 1) throw new Error(`\u68C0\u6D4B\u5230\u591A\u4E2A en-us \u8BED\u8A00\u5305\u76EE\u5F55\uFF0C\u8BF7\u5728\u9879\u76EE\u914D\u7F6E\u4E2D\u7F29\u5C0F locales.roots\uFF1A${directories.join(", ")}`);
   const chineseFile = files.find((file2) => file2.locale === "zh-cn");
   if (chineseFile) {
-    return chineseFile.namespace === "" ? chineseFile.localeDirectory : join10(dirname7(chineseFile.localeDirectory), "en-us");
+    return chineseFile.namespace === "" ? chineseFile.localeDirectory : join9(dirname7(chineseFile.localeDirectory), "en-us");
   }
   throw new Error("\u672A\u627E\u5230 zh-cn \u6216 en-us \u8BED\u8A00\u5305\u76EE\u5F55");
 }
@@ -104008,9 +104159,9 @@ async function ensureSessionService(projectRoot, sessionId) {
     throw error51;
   }
 }
-async function pathExists(path4) {
+async function pathExists(path6) {
   try {
-    await access2(path4);
+    await access2(path6);
     return true;
   } catch {
     return false;
@@ -104027,6 +104178,7 @@ async function checkScope(projectRoot, sessionId, keys) {
 async function prepareWorkflow(projectRoot, opts) {
   const existing = await descriptorAlive(projectRoot);
   if (existing) {
+    if (opts.localeSettings) throw new Error("\u91C7\u96C6\u670D\u52A1\u8FD0\u884C\u4E2D\uFF0C\u4E0D\u80FD\u66FF\u6362\u4F1A\u8BDD\u8BED\u8A00\u8BBE\u7F6E");
     await checkScope(projectRoot, existing.sessionId, opts.key);
     if (opts.planKeys.length) {
       const store2 = await StateStore.open(projectRoot);
@@ -104058,7 +104210,7 @@ async function prepareWorkflow(projectRoot, opts) {
   let sessionId;
   try {
     const projectId = store.syncProject(projectRoot, config2, analysis);
-    sessionId = store.createSession(projectId, config2.app.baseUrl, void 0, opts.key);
+    sessionId = store.createSession(projectId, config2.app.baseUrl, void 0, opts.key, opts.localeSettings);
     store.inheritPlans(sessionId, projectId);
   } finally {
     store.close();
@@ -104133,10 +104285,10 @@ async function waitForDeterministicQueue(projectRoot, sessionId, timeoutMs, onPr
 }
 var program2 = new Command();
 program2.name("collect-i18n").description("Vue \u56FD\u9645\u5316\u8BCD\u6761\u8FD0\u884C\u65F6\u8BC1\u636E\u91C7\u96C6\u3001\u622A\u56FE\u4E0E\u56DB\u5217 Excel \u5F80\u8FD4\u5DE5\u5177").version("0.13.0").option("--project <path>", "Vue \u9879\u76EE\u6839\u76EE\u5F55", process.cwd()).option("--json", "\u8F93\u51FA\u7A33\u5B9A\u7684 JSON \u534F\u8BAE").option("--non-interactive", "\u7981\u7528\u4EA4\u4E92\u63D0\u793A");
-program2.command("doctor").description("\u68C0\u67E5\u9879\u76EE\u4E0E\u8FD0\u884C\u73AF\u5883\uFF0C\u4E0D\u5199\u5165\u6587\u4EF6").action(async (_options, command) => {
+program2.command("doctor").description("\u68C0\u67E5\u9879\u76EE\u4E0E\u8FD0\u884C\u73AF\u5883\uFF0C\u4E0D\u5199\u5165\u6587\u4EF6").option("--locale-file <file>", "\u6821\u9A8C\u5F53\u524D\u9879\u76EE\u7684\u8BED\u8A00\u8BBE\u7F6E JSON\uFF0C\u4E0D\u542F\u52A8\u6D4F\u89C8\u5668").action(async (options, command) => {
   const root = projectOf(command);
   const report = await doctorProject(root);
-  output(command, "doctor", { ...report, localePreflight: await localePreflight(root) });
+  output(command, "doctor", { ...report, localePreflight: await localePreflight(root, await readLocaleSettings(options.localeFile)) });
 });
 program2.command("init").description("\u521D\u59CB\u5316\u914D\u7F6E\u3001\u626B\u63CF\u8BED\u8A00\u5305\u548C\u6E90\u7801").action(async (_options, command) => {
   const projectRoot = projectOf(command);
@@ -104180,11 +104332,13 @@ program2.command("scan").description("\u91CD\u65B0\u626B\u63CF\u5E76\u5237\u65B0
     diagnostics: [...analysis.catalog.diagnostics, ...analysis.source.diagnostics]
   });
 });
-program2.command("start").description("\u542F\u52A8\u540E\u53F0\u91C7\u96C6\u670D\u52A1\u3001\u9879\u76EE Vite \u670D\u52A1\u548C\u672C\u5730\u5DE5\u4F5C\u53F0").option("--background", "\u540E\u53F0\u8FD0\u884C", true).option("--foreground", "\u524D\u53F0\u8FD0\u884C").option("--session <id>", "\u6062\u590D\u6307\u5B9A\u7684\u5DF2\u505C\u6B62\u6216\u4E2D\u65AD\u4F1A\u8BDD").option("--key <keyPath...>", "\u53EA\u91C7\u96C6\u6307\u5B9A\u7684\u5B8C\u6574 Key Path\uFF0C\u53EF\u91CD\u590D").action(async (options, command) => {
+program2.command("start").description("\u542F\u52A8\u540E\u53F0\u91C7\u96C6\u670D\u52A1\u3001\u9879\u76EE Vite \u670D\u52A1\u548C\u672C\u5730\u5DE5\u4F5C\u53F0").option("--background", "\u540E\u53F0\u8FD0\u884C", true).option("--foreground", "\u524D\u53F0\u8FD0\u884C").option("--session <id>", "\u6062\u590D\u6307\u5B9A\u7684\u5DF2\u505C\u6B62\u6216\u4E2D\u65AD\u4F1A\u8BDD").option("--locale-file <file>", "\u4F7F\u7528\u6309\u76EE\u6807\u9879\u76EE\u6784\u9020\u7684\u8BED\u8A00\u8BBE\u7F6E JSON\uFF0C\u4EC5\u4F5C\u7528\u4E8E\u672C\u4F1A\u8BDD").option("--key <keyPath...>", "\u53EA\u91C7\u96C6\u6307\u5B9A\u7684\u5B8C\u6574 Key Path\uFF0C\u53EF\u91CD\u590D").action(async (options, command) => {
+  const localeSettings = await readLocaleSettings(options.localeFile);
   if (options.session && options.key) throw new Error("\u6062\u590D\u4F1A\u8BDD\u65F6\u4E0D\u80FD\u901A\u8FC7 --key \u66F4\u6539\u8BCD\u6761\u8303\u56F4");
   const projectRoot = projectOf(command);
   const existing = await descriptorAlive(projectRoot);
   if (existing) {
+    if (localeSettings) throw new Error("\u91C7\u96C6\u670D\u52A1\u8FD0\u884C\u4E2D\uFF0C\u4E0D\u80FD\u66FF\u6362\u4F1A\u8BDD\u8BED\u8A00\u8BBE\u7F6E");
     if (options.session && existing.sessionId !== options.session) {
       throw new Error(`\u5F53\u524D\u670D\u52A1\u6B63\u5728\u7BA1\u7406\u53E6\u4E00\u91C7\u96C6\u4F1A\u8BDD\uFF1A${existing.sessionId}`);
     }
@@ -104195,6 +104349,7 @@ program2.command("start").description("\u542F\u52A8\u540E\u53F0\u91C7\u96C6\u670
   await new Promise((done) => setTimeout(done, 250));
   const recovered = await descriptorAlive(projectRoot);
   if (recovered) {
+    if (localeSettings) throw new Error("\u91C7\u96C6\u670D\u52A1\u8FD0\u884C\u4E2D\uFF0C\u4E0D\u80FD\u66FF\u6362\u4F1A\u8BDD\u8BED\u8A00\u8BBE\u7F6E");
     if (options.session && recovered.sessionId !== options.session) {
       throw new Error(`\u5F53\u524D\u670D\u52A1\u6B63\u5728\u7BA1\u7406\u53E6\u4E00\u91C7\u96C6\u4F1A\u8BDD\uFF1A${recovered.sessionId}`);
     }
@@ -104214,12 +104369,12 @@ program2.command("start").description("\u542F\u52A8\u540E\u53F0\u91C7\u96C6\u670
       if (resolve13(String(session.project_root)).toLowerCase() !== resolve13(projectRoot).toLowerCase()) {
         throw new Error(`\u4F1A\u8BDD\u4E0D\u5C5E\u4E8E\u5F53\u524D\u9879\u76EE\uFF1A${options.session}`);
       }
-      store.resumeSession(options.session);
+      store.resumeSession(options.session, localeSettings);
       sessionId = options.session;
     } else {
       const analysis = await analyze(config2);
       const projectId = store.syncProject(projectRoot, config2, analysis);
-      sessionId = store.createSession(projectId, config2.app.baseUrl, void 0, options.key);
+      sessionId = store.createSession(projectId, config2.app.baseUrl, void 0, options.key, localeSettings);
     }
   } finally {
     store.close();
@@ -104277,8 +104432,9 @@ program2.command("start").description("\u542F\u52A8\u540E\u53F0\u91C7\u96C6\u670
     throw error51;
   }
 });
-withInteractions(program2.command("run")).description("\u91C7\u96C6\u8BCD\u6761\u5E76\u751F\u6210 Excel \u548C\u79BB\u7EBF HTML").option("--output <file>", "Excel \u8F93\u51FA\u8DEF\u5F84\uFF0C\u540C\u76EE\u5F55\u540C\u65F6\u751F\u6210\u540C\u540D HTML").option("--key <keyPath...>", "\u53EA\u91C7\u96C6\u6307\u5B9A\u7684\u5B8C\u6574 Key Path\uFF0C\u53EF\u91CD\u590D").option("--deadline-minutes <minutes>", "\u5B8C\u6574\u5DE5\u4F5C\u6D41\u622A\u6B62\u65F6\u95F4", "120").option("--deterministic-timeout-minutes <minutes>", "\u7B49\u5F85\u9759\u6001\u961F\u5217\u7684\u6700\u957F\u65F6\u95F4(\u9ED8\u8BA4 max(15, ceil(\u8BCD\u6761\u6570/60)) \u81EA\u9002\u5E94)").option("--foreground", "\u5728\u5F53\u524D\u8FDB\u7A0B\u4E2D\u8FD0\u884C\u91C7\u96C6\u670D\u52A1(\u8C03\u8BD5/\u53D7\u9650\u73AF\u5883\u7528\uFF0C\u66FF\u4EE3\u540E\u53F0\u5B88\u62A4\u8FDB\u7A0B)").action(async (options, command) => {
+withInteractions(program2.command("run")).description("\u91C7\u96C6\u8BCD\u6761\u5E76\u751F\u6210 Excel \u548C\u79BB\u7EBF HTML").option("--output <file>", "Excel \u8F93\u51FA\u8DEF\u5F84\uFF0C\u540C\u76EE\u5F55\u540C\u65F6\u751F\u6210\u540C\u540D HTML").option("--locale-file <file>", "\u4F7F\u7528\u6309\u76EE\u6807\u9879\u76EE\u6784\u9020\u7684\u8BED\u8A00\u8BBE\u7F6E JSON\uFF0C\u4EC5\u4F5C\u7528\u4E8E\u672C\u4F1A\u8BDD").option("--key <keyPath...>", "\u53EA\u91C7\u96C6\u6307\u5B9A\u7684\u5B8C\u6574 Key Path\uFF0C\u53EF\u91CD\u590D").option("--deadline-minutes <minutes>", "\u5B8C\u6574\u5DE5\u4F5C\u6D41\u622A\u6B62\u65F6\u95F4", "120").option("--deterministic-timeout-minutes <minutes>", "\u7B49\u5F85\u9759\u6001\u961F\u5217\u7684\u6700\u957F\u65F6\u95F4(\u9ED8\u8BA4 max(15, ceil(\u8BCD\u6761\u6570/60)) \u81EA\u9002\u5E94)").option("--foreground", "\u5728\u5F53\u524D\u8FDB\u7A0B\u4E2D\u8FD0\u884C\u91C7\u96C6\u670D\u52A1(\u8C03\u8BD5/\u53D7\u9650\u73AF\u5883\u7528\uFF0C\u66FF\u4EE3\u540E\u53F0\u5B88\u62A4\u8FDB\u7A0B)").action(async (options, command) => {
   const workflowStartedAt = Date.now();
+  const localeSettings = await readLocaleSettings(options.localeFile);
   const plans = await interactionPlans(options, options.planFile ? void 0 : options.key?.[0], true);
   const planKeys = plans.map((plan) => plan.targetKey);
   for (const key of planKeys) {
@@ -104291,7 +104447,7 @@ withInteractions(program2.command("run")).description("\u91C7\u96C6\u8BCD\u6761\
   const deadlineAt = new Date(workflowStartedAt + deadlineMinutes * 6e4).toISOString();
   const jsonMode = Boolean(command.optsWithGlobals().json);
   if (!jsonMode) process.stderr.write("[collect-i18n] \u6B63\u5728\u68C0\u67E5\u9879\u76EE\u5E76\u542F\u52A8\u91C7\u96C6\u670D\u52A1\u2026\n");
-  const workflow = await prepareWorkflow(projectRoot, { foreground: options.foreground, key: options.key, planKeys });
+  const workflow = await prepareWorkflow(projectRoot, { foreground: options.foreground, key: options.key, planKeys, localeSettings });
   let foregroundService;
   if (workflow.foreground) {
     const service = new LocalService({
@@ -104369,7 +104525,7 @@ withInteractions(program2.command("run")).description("\u91C7\u96C6\u8BCD\u6761\
       store.close();
     }
     if (!jsonMode) process.stderr.write("[collect-i18n] \u81EA\u52A8\u5904\u7406\u5DF2\u7ED3\u675F\uFF0C\u6B63\u5728\u751F\u6210 Excel \u548C\u79BB\u7EBF HTML\u2026\n");
-    const exported = await exportTranslationWorkbook(rows, outputPath ?? join10(projectRoot, ".collect-i18n", "collect-i18n-translations.xlsx"));
+    const exported = await exportTranslationWorkbook(rows, outputPath ?? join9(projectRoot, ".collect-i18n", "collect-i18n-translations.xlsx"));
     const counts = status.counts;
     const unresolved = counts.pending + counts.running + counts.needs_agent + counts.needs_manual + counts.failed;
     const nextAction = counts.failed > 0 || String(status.status) === "failed" ? "failed" : String(status.status) !== "running" && unresolved > 0 ? "restart" : counts.pending > 0 || counts.running > 0 ? "deterministic_continue" : counts.needs_agent > 0 ? "agent" : counts.needs_manual > 0 ? "manual" : "complete";

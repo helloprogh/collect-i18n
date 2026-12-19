@@ -439,7 +439,8 @@ export class LocalService {
     const routerMode = session
       ? this.store!.projectRouterMode(String(session.project_id ?? ""))
       : undefined;
-    const browser = await resolveBrowserSettings(config);
+    const languageSettings = this.store!.sessionLocaleSettings(sessionId);
+    const browser = await resolveBrowserSettings(config, languageSettings);
     const collector = new BrowserCollector({
       baseUrl: this.appUrl,
       viteBase: this.viteBase,
@@ -451,9 +452,10 @@ export class LocalService {
       // avoiding legacy/corrupted layouts created by pre-release collectors.
       // Login-gated apps instead get a fresh profile per session: a leftover
       // auth token would redirect the login route and hide the login form's
-      // own i18n keys from the deterministic pass.
-      userDataDir: browser.login
-        ? join(this.stateRoot, "browser-profile", "v1-login", sessionId)
+      // own i18n keys from the deterministic pass. Explicit language settings
+      // also need isolation so localStorage cannot leak into a later run.
+      userDataDir: browser.login || languageSettings
+        ? join(this.stateRoot, "browser-profile", browser.login ? "v1-login" : "v1-locale", sessionId)
         : join(this.stateRoot, "browser-profile", "v1"),
       headless: browser.headless,
       defaultTimeoutMs: browser.timeoutMs,

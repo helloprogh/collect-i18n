@@ -1,8 +1,8 @@
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { discoverLocaleSettings } from "@collect-i18n/analyzer";
-import { ProjectConfigSchema, type ProjectConfig } from "@collect-i18n/core";
+import { LocaleSettingsSchema, ProjectConfigSchema, type LocaleSettings, type ProjectConfig } from "@collect-i18n/core";
 
 export const CONFIG_DIRECTORY = ".collect-i18n";
 export const CONFIG_FILE = "config.json";
@@ -102,12 +102,33 @@ export async function loadConfig(projectRoot: string): Promise<ProjectConfig> {
   }
 }
 
-/** Only probe source files for a browser launch or an explicit doctor check.
- * Export, import and already-running sessions can just read the config. */
-export async function resolveBrowserSettings(config: ProjectConfig): Promise<ProjectConfig["browser"]> {
+export async function readLocaleSettings(file?: string): Promise<LocaleSettings | undefined> {
+  if (file === undefined) return;
+  const info = await stat(file);
+  if (!info.isFile() || info.size > 16_384) throw new Error("--locale-file 需要不超过 16 KiB 的 JSON 文件");
+  try {
+    return LocaleSettingsSchema.parse(JSON.parse(await readFile(file, "utf8")));
+  } catch {
+    // Parser messages may include literal values. Never echo them.
+    throw new Error("--locale-file 格式无效。仅支持 localeCookie 或 localeStorage，请使用非敏感的语言键和简短语言值");
+  }
+}
+
+/** A session override describes the entire language preference, without
+ * editing project files or importing generic cookies from a browser. */
+function applyLocaleSettings(browser: ProjectConfig["browser"], settings: LocaleSettings) {
+  const cookies = browser.cookies.filter(item =>
+    item.name !== settings.localeCookie?.name &&
+    !(item.name === browser.localeCookie?.name && item.value === browser.localeCookie.value));
+  return { ...browser, cookies, localeCookie: settings.localeCookie, localeStorage: settings.localeStorage };
+}
+
+export async function resolveBrowserSettings(config: ProjectConfig, settings?: LocaleSettings,
+  discovered?: Awaited<ReturnType<typeof discoverLocaleSettings>>): Promise<ProjectConfig["browser"]> {
+  if (settings) return applyLocaleSettings(config.browser, settings);
   const browser = { ...config.browser };
   if (config.locales.source === "zh-cn" && (browser.localeCookie === undefined || browser.localeStorage === undefined)) {
-    const { localeCookie, localeStorage } = await discoverLocaleSettings(config.projectRoot);
+    const { localeCookie, localeStorage } = discovered ?? await discoverLocaleSettings(config.projectRoot);
     if (localeCookie && !browser.cookies.some(cookie => cookie.name === localeCookie.name)) {
       browser.localeCookie ??= localeCookie;
     }
@@ -116,14 +137,16 @@ export async function resolveBrowserSettings(config: ProjectConfig): Promise<Pro
   return browser;
 }
 
-/** Report the effective settings without exposing cookie or storage values. */
-export async function localePreflight(projectRoot: string) {
-  const settings = await exists(configPath(projectRoot))
-    ? await resolveBrowserSettings(await loadConfig(projectRoot))
-    : { locale: "zh-CN", ...await discoverLocaleSettings(projectRoot) };
+/** Include the project-relative read/write sites, never the stored values. */
+export async function localePreflight(projectRoot: string, override?: LocaleSettings) {
+  const config = await exists(configPath(projectRoot))
+    ? await loadConfig(projectRoot) : ProjectConfigSchema.parse({ projectRoot });
+  const detected = await discoverLocaleSettings(projectRoot);
+  const settings = await resolveBrowserSettings(config, override, detected);
   return {
     browserLocale: settings.locale,
     localeCookie: settings.localeCookie?.name,
+    localeCookieSources: settings.localeCookie?.name === detected.localeCookie?.name ? detected.localeCookieSources : undefined,
     localeStorage: (settings.localeStorage ?? []).map(({ area, name }) => ({ area, name })),
   };
 }

@@ -35,6 +35,13 @@ const pluginRoot = fileURLToPath(new URL("..", import.meta.url));
 
 /** Every CLI invocation must carry these flags (CLI truth-layer protocol). */
 const MANDATORY_FLAGS = ["--json", "--non-interactive"];
+const LANGUAGE_GUIDANCE = [
+  "Before a new session, use collect_i18n_cli to run doctor. Read data.localePreflight (localeCookie name, project-relative localeCookieSources.read/write paths, localeStorage names and areas). browserLocale alone cannot confirm the UI language.",
+  "Trace createI18n and the language switcher's actual cookie or storage writes. Resolve imported constants and serialization, then verify how startup and login read them and which preference wins. Preserve the stored string for Simplified Chinese, even when it differs from the catalog code.",
+  "If settings match, omit localeFile. For a verified override, write a temporary strict JSON file outside the project with top-level localeCookie {name,value}, localeStorage [{area,name,value}] (localStorage or sessionStorage), or both. Include all required language keys and only short non-sensitive values. Never guess, copy full cookies, include tokens, inject scripts or edit the app.",
+  "Validate the file with doctor --locale-file <absolute-json>, check the names and areas, then pass the same path as collect_i18n_run.localeFile or to start --locale-file. Resume via collect_i18n_cli start --session <id> with saved settings. To correct your stopped session, add --locale-file with the validated replacement. Never replace live settings, start a duplicate or stop another service.",
+  "The collector checks locale and text before and after capture. Inspect real screenshots for fallback text. Check status.localeMismatchCount even when status.lastFailure is unrelated. Inspect interactions for locale_mismatch. Use a verified UI switcher TriggerPlan if needed or report a source-backed correction for the next session.",
+].join(" ");
 
 /**
  * Spawn the bundled CLI synchronously and capture stdout/stderr in full.
@@ -136,12 +143,17 @@ function registerCollectI18nTools(ctx, config) {
 
   ctx.tools.register(defineTool({
     name: "collect_i18n_run",
-    description: "End-to-end collection run for a Vue project: environment check, init/refresh index as needed, start or reuse the local collection service, wait for the deterministic evidence queue to finish, and export a four-column Excel workbook (中文/英文/截图/Key Path) with a matching offline HTML file. Safe to call repeatedly (reuses an existing session). Long runs: the CLI waits up to deadlineMinutes for deterministic capture; the tool's own subprocess timeout is deadlineMinutes * 60s + 60s buffer (default 120m deadline -> about 121m tool timeout), so the call covers the full workflow deadline; pass a smaller deadlineMinutes to bound both. Results include workbook.outputPath for Excel and workbook.htmlPath for offline viewing and copying. After the run, iterate with collect_i18n_status + collect_i18n_cli (agent next/submit/execute) for deferred evidence, then finalize and collect_i18n_export.",
+    description: "Collect Vue translation screenshots and export Excel and offline HTML. " + LANGUAGE_GUIDANCE +
+      " This initializes or refreshes the project index, starts or reuses the collector, then waits for deterministic capture. The tool timeout is deadlineMinutes plus one minute (default 121 minutes). Read workbook.outputPath and workbook.htmlPath. Use collect_i18n_status and collect_i18n_cli (agent next/submit/execute) for unresolved keys, then finalize and collect_i18n_export.",
     parameters: {
       project: {
         type: "string",
         required: true,
         description: "Absolute path of the target Vue project root.",
+      },
+      localeFile: {
+        type: "string",
+        description: "Absolute path to the temporary language preferences JSON validated with doctor --locale-file. Omit for matching defaults or when resuming.",
       },
       output: {
         type: "string",
@@ -166,7 +178,7 @@ function registerCollectI18nTools(ctx, config) {
     async execute(args, exec) {
       const deadlineMinutes = Math.max(1, Number(args.deadlineMinutes) || 120);
       const explicit = args.deadlineMinutes != null;
-      const flags = ["run", "--project", args.project, ...(args.output ? ["--output", args.output] : []), ...(explicit ? ["--deadline-minutes", String(deadlineMinutes)] : []), ...(args.session ? ["--session", args.session] : [])];
+      const flags = ["run", "--project", args.project, ...(args.localeFile ? ["--locale-file", args.localeFile] : []), ...(args.output ? ["--output", args.output] : []), ...(explicit ? ["--deadline-minutes", String(deadlineMinutes)] : []), ...(args.session ? ["--session", args.session] : [])];
       const cwd = exec?.agent?.session?.header?.cwd || process.cwd();
       const timeoutMs = deadlineMinutes * 60 * 1000 + 60 * 1000;
       return run([...MANDATORY_FLAGS, ...flags], cwd, timeoutMs);
@@ -175,7 +187,7 @@ function registerCollectI18nTools(ctx, config) {
 
   ctx.tools.register(defineTool({
     name: "collect_i18n_status",
-    description: "Authoritative session status for a project: task counts (total/pending/running/captured/needs_agent/needs_manual/failed/skipped), capturedKeyCount, evidenceCount, coveragePercent, manualPercent, exportReady and the automatic phase feed. Prefer this over guessing from logs. Omit session to read the latest session.",
+    description: "Authoritative session status for a project: task counts (total/pending/running/captured/needs_agent/needs_manual/failed/skipped), capturedKeyCount, evidenceCount, localeMismatchCount, coveragePercent, manualPercent, exportReady and the automatic phase feed. Prefer this over guessing from logs. Omit session to read the latest session.",
     parameters: {
       project: {
         type: "string",
@@ -272,6 +284,7 @@ function usageSectionText() {
   return [
     "collect-i18n: use the collect_i18n_* tools to collect Chinese-to-English translation evidence (runtime screenshots) from Vue projects and produce four-column workbooks and matching offline HTML tables (中文/英文/截图/Key Path).",
     "The bundled CLI is the truth layer: every tool prints one JSON envelope (ok/data or ok/error) and returns the process exit code; trust only that, never console text.",
+    LANGUAGE_GUIDANCE,
     "Rules: (1) always pass --project <absolute-project-root>; the plugin does it for the dedicated tools. (2) Never edit the target project. (3) A Key is complete only after a valid Key Marker is found in visible DOM and its screenshot is saved; no source occurrences, evidence grades or canary probes are used. Unresolved Keys stay in the agent/manual queue; execute bounded TriggerPlan v1 plans (40 steps max, plan file under .collect-i18n/plans/). (4) Do not operate the project browser while the CLI is running a session; single session per project. (5) studioUrl/appUrl returned by run/start are session secrets - do not share or leak them. (6) finalize is only valid after pending and running counts reach zero; then export and let the user review.",
   ].join("\n");
 }

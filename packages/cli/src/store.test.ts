@@ -95,6 +95,36 @@ function evidence(source: CollectedEvidence["source"] = "deterministic"): Collec
 }
 
 describe("StateStore transactions", () => {
+  it("persists preferences for resume and retries only language mismatches after a correction", async () => {
+    const project = root();
+    const store = await StateStore.open(project);
+    try {
+      const projectId = store.syncProject(project, {}, analysisForKeys(["form.save", "form.edit"]));
+      const settings = { localeCookie: { name: "uiRegion", value: "CN_1" } };
+      const replacement = { localeCookie: { name: "uiRegion", value: "CN_2" } };
+      const session = store.createSession(projectId, "http://localhost", undefined, undefined, settings);
+      expect(() => store.resumeSession(session, replacement)).toThrow(/运行中/);
+      expect(JSON.stringify(store.status(session))).not.toContain("CN_1");
+      const [first, second] = store.listAllTasks(session);
+      store.markTask(first!.id, "needs_agent", "[locale_mismatch] wrong language");
+      store.markTask(second!.id, "needs_manual", "missing target");
+      expect(store.status(session).localeMismatchCount).toBe(1);
+      store.closeSession(session);
+      store.resumeSession(session);
+      expect(store.sessionLocaleSettings(session)).toEqual(settings);
+      store.closeSession(session);
+      store.resumeSession(session, replacement);
+      expect(store.sessionLocaleSettings(session)).toEqual(replacement);
+      expect(store.status(session).localeMismatchCount).toBe(0);
+      expect(store.listAllTasks(session)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: first!.id, status: "pending", stage: "deterministic" }),
+        expect.objectContaining({ id: second!.id, status: "needs_manual" }),
+      ]));
+      store.closeSession(session);
+      expect(store.sessionLocaleSettings(store.createSession(projectId, "http://localhost"))).toBeUndefined();
+    } finally { store.close(); }
+  });
+
   it("isolates selected keys across tasks, session reuse and workbook exports", async () => {
     const project = root();
     const store = await StateStore.open(project);

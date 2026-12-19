@@ -1,5 +1,5 @@
 import { parse } from '@babel/parser'
-import type { Node } from '@babel/types'
+import type { Node, Program } from '@babel/types'
 
 type Mode = 'hash' | 'history'
 type ResolveImport = (from: string, specifier: string) => string | undefined
@@ -82,14 +82,12 @@ export function componentScriptInfo(file: string, source: string, keys: Set<stri
   return { literals, imports }
 }
 
-function parseModule(file: string, source: string): Module | undefined {
-  const tree = parseScript(file, source)
-  if (!tree) return
-  const mod: Module = {
-    file, imports: new Map(), bindings: new Map(), exports: new Map(), roots: [], fallback: [],
+/** Static imports and bindings shared by route and locale discovery. */
+export function moduleBindings(program: Program) {
+  const mod: Pick<Module, 'imports' | 'bindings' | 'exports'> = {
+    imports: new Map(), bindings: new Map(), exports: new Map(),
   }
-  const routerFile = isRouterFile(file) && !/(?:^|[/\\])api[/\\]/i.test(file)
-  for (const statement of tree.program.body) {
+  for (const statement of program.body) {
     if (statement.type === 'ImportDeclaration' && statement.importKind !== 'type') {
       for (const spec of statement.specifiers) {
         if (spec.type === 'ImportNamespaceSpecifier') continue
@@ -99,7 +97,6 @@ function parseModule(file: string, source: string): Module | undefined {
     }
     if (statement.type === 'ExportDefaultDeclaration') {
       mod.exports.set('default', statement.declaration)
-      if (routerFile) mod.fallback.push(statement.declaration)
     }
     const declaration = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement
     if (declaration?.type === 'VariableDeclaration') {
@@ -107,9 +104,6 @@ function parseModule(file: string, source: string): Module | undefined {
         if (item.id.type !== 'Identifier' || !item.init) continue
         mod.bindings.set(item.id.name, item.init)
         if (statement.type === 'ExportNamedDeclaration') mod.exports.set(item.id.name, item.init)
-        if (/routes$/i.test(item.id.name) && (routerFile || /\b(?:vue-router|createRouter|component|redirect)\b/.test(source))) {
-          mod.fallback.push(item.init)
-        }
       }
     }
     if (statement.type === 'ExportNamedDeclaration' && !statement.source) {
@@ -117,6 +111,21 @@ function parseModule(file: string, source: string): Module | undefined {
         if (spec.type === 'ExportSpecifier') mod.exports.set(nameOf(spec.exported)!, spec.local)
       }
     }
+  }
+
+  return mod
+}
+
+function parseModule(file: string, source: string): Module | undefined {
+  const tree = parseScript(file, source)
+  if (!tree) return
+  const mod: Module = {
+    file, ...moduleBindings(tree.program), roots: [], fallback: [],
+  }
+  const routerFile = isRouterFile(file) && !/(?:^|[/\\])api[/\\]/i.test(file)
+  if (routerFile && mod.exports.has('default')) mod.fallback.push(mod.exports.get('default')!)
+  if (routerFile || /\b(?:vue-router|createRouter|component|redirect)\b/.test(source)) {
+    for (const [name, node] of mod.bindings) if (/routes$/i.test(name)) mod.fallback.push(node)
   }
 
   walk(tree.program, node => {
