@@ -8,7 +8,7 @@ import { analyzeProject, discoverLocaleFiles } from "@collect-i18n/analyzer";
 import { commandFailure, commandSuccess, type ProjectConfig } from "@collect-i18n/core";
 import { exportTranslationWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
 import { parseTriggerPlan } from "@collect-i18n/runner";
-import { configPath, createDefaultConfig, doctorProject, loadConfig, saveConfig } from "./config.js";
+import { configPath, createDefaultConfig, doctorProject, loadConfig, localePreflight, saveConfig } from "./config.js";
 import { callService, readServiceDescriptor, serviceDescriptorPath, type ServiceDescriptor } from "./service-client.js";
 import { LocalService } from "./service.js";
 import { hasLiveServiceLock } from "./service-lock.js";
@@ -309,7 +309,11 @@ program
 
 program.command("doctor")
   .description("检查项目与运行环境，不写入文件")
-  .action(async (_options, command) => output(command, "doctor", await doctorProject(projectOf(command))));
+  .action(async (_options, command) => {
+    const root = projectOf(command);
+    const report = await doctorProject(root);
+    output(command, "doctor", { ...report, localePreflight: await localePreflight(root) });
+  });
 
 program.command("init")
   .description("初始化配置、扫描语言包和源码")

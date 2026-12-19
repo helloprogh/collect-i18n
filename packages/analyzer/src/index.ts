@@ -3,6 +3,7 @@ import { discoverRouterInfo } from './router.js'
 import type { ProjectAnalysis } from './types.js'
 
 export * from './locale.js'
+export * from './locale-settings.js'
 export * from './router.js'
 export * from './types.js'
 

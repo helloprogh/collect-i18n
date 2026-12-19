@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { BrowserContext, ConsoleMessage, Locator, Page, Route } from "playwright-core";
+import { chineseRoute, localeIssue, type LocaleProbe } from "./locale.js";
 import { parseTriggerPlan, mockRuleSchema, type MockRule, type ParsedTriggerPlan, type PlanLocator, type TriggerPlan } from "./plan.js";
 
 export interface BrowserCollectorOptions {
@@ -17,12 +18,14 @@ export interface BrowserCollectorOptions {
   defaultTimeoutMs?: number;
   viewport?: { width: number; height: number };
   locale?: string;
+  /** Present when the application should render the zh-cn source catalog. */
+  sourceTexts?: ReadonlyMap<string, string>;
+  localeStorage?: Array<{ area: "localStorage" | "sessionStorage"; name: string; value: string }>;
   cookies?: Array<{ name: string; value: string }>;
   /**
    * Locale cookie injected on every page open (for example
    * x-gde-locale=zh_CN). Some apps select their rendered language from this
-   * cookie; injecting it guarantees the source locale renders regardless of
-   * the persisted browser profile.
+   * cookie. Actual rendered text is checked independently at capture time.
    */
   localeCookie?: { name: string; value: string };
   planTimeoutMs?: number;
@@ -150,6 +153,7 @@ function buildProjectUrl(
 export interface RuntimeInspection {
   url: string;
   collectorInstalled: boolean;
+  locales?: LocaleProbe["locales"];
   markedElements: number;
   pendingDescriptors: number;
   snapshots: Array<{
@@ -187,6 +191,11 @@ interface RuntimeMarkerTarget {
 }
 
 type RuntimeWindow = Window & {
+  __COLLECT_I18N_ZH_CN__?: boolean;
+  __COLLECT_I18N_KEYS__?: {
+    locales?: (selectChinese?: boolean) => LocaleProbe["locales"];
+    registry?: { sampleViewport?: () => LocaleProbe["samples"] };
+  };
   __COLLECT_I18N_SETUP__?: "factory-loaded" | "factory-failed" | "missing-export" | "attach-failed";
   __COLLECT_I18N_SETUP_ERROR__?: string;
   __COLLECT_I18N__?: {
@@ -444,6 +453,7 @@ export function cropClipForTarget(
 export type CollectorErrorCode =
   | "navigation_out_of_origin"
   | "collector_not_ready"
+  | "locale_mismatch"
   | "key_not_found"
   | "target_out_of_viewport"
   | "loading_overlay_timeout"
@@ -720,29 +730,23 @@ export class BrowserCollector {
         locale: this.options.locale,
       });
       context.setDefaultTimeout(this.options.defaultTimeoutMs ?? 15_000);
-      // Locale guard: run before any application script on every navigation.
-      // Many Vue I18n apps seed their locale from localStorage; seeding the
-      // well-known keys with the source locale guarantees the UI renders
-      // Chinese regardless of a stale profile or an English navigator
-      // language, so screenshots always show the source text.
-      context.addInitScript((sourceLocale) => {
-        try {
-          const variants = Array.from(new Set([
-            sourceLocale,
-            sourceLocale.replace("-", "_"),
-            sourceLocale.split("-")[0] ?? sourceLocale,
-          ]));
-          const primary = variants[0] ?? sourceLocale;
-          const keys = [
-            "locale", "lang", "language", "LOCALE", "LANG", "LANGUAGE",
-            "appLang", "appLocale", "i18nLocale", "i18n_locale",
-            "vue-i18n-locale", "VUE_I18N_LOCALE", "useLocale", "LOCALES_KEY",
-          ];
-          for (const key of keys) {
-            try { window.localStorage.setItem(key, primary); } catch { /* ignore */ }
-          }
-        } catch { /* Storage unavailable: the app default then applies. */ }
-      }, this.options.locale ?? "zh-CN");
+      // Register before the first app script. Never seed unrelated origins,
+      // embedded frames or guessed keys in the persistent browser profile.
+      await context.addInitScript(({ origin, chinese, storage }) => {
+        if (location.origin !== origin || window !== window.top) return;
+        if (chinese) (window as RuntimeWindow).__COLLECT_I18N_ZH_CN__ = true;
+        for (const { area, name, value } of storage) {
+          try {
+            const store = window[area];
+            if (/^\s*[\[{]/.test(store.getItem(name) ?? "")) continue;
+            store.setItem(name, value);
+          } catch { /* Storage may be disabled. */ }
+        }
+      }, {
+        origin: new URL(this.options.baseUrl).origin,
+        chinese: Boolean(this.options.sourceTexts),
+        storage: this.options.localeStorage ?? [],
+      });
       this.context = context;
       // A persistent profile may restore a tab whose previous Vite navigation
       // was interrupted by a crashed service. Reusing that tab can leave a new
@@ -1134,9 +1138,54 @@ export class BrowserCollector {
     page.on("console", onConsole);
     try {
       await this.navigateAndWait(path, page, diagnostic);
+      if (this.options.sourceTexts) {
+        const probe = await this.probeLocale(page, true);
+        if (localeIssue(this.options.sourceTexts, probe)) {
+          // Some apps only load messages for the URL-selected language.
+          // Retry once at navigation time, never reload a dialog mid-capture.
+          const retry = chineseRoute(page.url());
+          if (retry !== page.url()) {
+            await this.applyLocaleCookie();
+            await this.navigateAndWait(retry, page, diagnostic);
+            await this.probeLocale(page, true);
+          }
+        }
+      }
     } finally {
       page.off("pageerror", onPageError);
       page.off("console", onConsole);
+    }
+  }
+
+  private async probeLocale(page: Page, selectChinese: boolean): Promise<LocaleProbe> {
+    this.assertSameOrigin(page);
+    return bounded(page.evaluate(async (select) => {
+      const capture = (window as RuntimeWindow).__COLLECT_I18N_KEYS__;
+      const before = capture?.locales?.() ?? [];
+      const states = select ? capture?.locales?.(true) ?? before : before;
+      if (states.some((state, i) => state.active !== before[i]?.active)) {
+        // Let Composer updates and the post-translation scanner flush.
+        await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+      }
+      return {
+        locales: select ? capture?.locales?.() ?? states : states,
+        samples: capture?.registry?.sampleViewport?.() ?? [],
+      };
+    }, selectChinese), 3_000, "检查界面语言超时");
+  }
+
+  private async verifyCaptureFrame(expected: RuntimeTargetSnapshot): Promise<void> {
+    const target = await this.liveTarget(expected.key, expected);
+    const catalog = this.options.sourceTexts;
+    if (!catalog) return;
+    const issue = localeIssue(catalog, await this.probeLocale(this.activePage, false), target);
+    if (issue) {
+      throw new CollectorError("locale_mismatch",
+        `${issue}，已跳过截图。请在采集窗口切换到简体中文，或检查 browser.localeCookie、browser.localeStorage 后重试。`,
+        { key: target.key });
+    }
+    if (target.text !== expected.text) {
+      throw new CollectorError("target_changed", `截图时界面文案发生变化，已跳过 ${target.key}`, { key: target.key });
     }
   }
 
@@ -1479,6 +1528,7 @@ export class BrowserCollector {
       return {
         url: location.href,
         collectorInstalled: Boolean(collector),
+        locales: runtimeWindow.__COLLECT_I18N_KEYS__?.locales?.(),
         markedElements: 0,
         pendingDescriptors: 0,
         snapshots,
@@ -1692,7 +1742,8 @@ export class BrowserCollector {
       } catch (error) {
         results.push({
           key: latest.key,
-          rejected: error instanceof Error ? error.message : String(error),
+          rejected: error instanceof CollectorError ? `[${error.code}] ${error.message}`
+            : error instanceof Error ? error.message : String(error),
         });
       }
     }
@@ -1949,7 +2000,7 @@ export class BrowserCollector {
           );
         }
         await page.waitForTimeout(50);
-        await this.liveTarget(resolvedTarget.key, resolvedTarget);
+        await this.verifyCaptureFrame(resolvedTarget);
         // Always capture the viewport for context, including tiny icons in
         // dialogs. A loading indicator elsewhere must never trigger a crop.
         // Keep bytes in memory until validated. A late Playwright completion
@@ -1971,7 +2022,7 @@ export class BrowserCollector {
         await removeMarker(marker.id);
       }
 
-      await this.liveTarget(resolvedTarget.key, resolvedTarget);
+      await this.verifyCaptureFrame(resolvedTarget);
       const after = await this.sampleTargetAndFrame(rect);
       // Retry once if the target was covered or a new overlay appeared while
       // the screenshot was in flight. Stable unrelated loaders are allowed.

@@ -76,3 +76,43 @@ it('attaches once per instance and shares one scanner with legacy Vue I18n', () 
   expect(legacy.global.t('submit')).toBe('保存')
   expect(window).not.toHaveProperty('__COLLECT_I18N__')
 })
+
+it('switches loaded Chinese packs on request and reports later overrides for every Vue root', () => {
+  const modern = createI18n({ legacy: false, locale: 'en', messages: {
+    en: { save: 'Save' }, zh_CN: { save: '保存' },
+  } })
+  const legacy = createI18n({ legacy: true, locale: 'en', messages: {
+    en: { save: 'Save' }, 'zh-Hans': { save: '保存' },
+  } })
+  const first = attachI18nInstance(modern)
+  try {
+    expect(first.locales()).toEqual([{ active: 'en', chinese: false }])
+    attachI18nInstance(legacy)
+    expect(first.locales(true)).toEqual([
+      { active: 'zh_CN', chinese: true }, { active: 'zh-Hans', chinese: true },
+    ])
+    expect(decodeKeyMarkers(modern.global.t('save')).text).toBe('保存')
+    expect(decodeKeyMarkers(legacy.global.t('save')).text).toBe('保存')
+    legacy.global.locale = 'en'
+    expect(first.locales()[1]).toEqual({ active: 'en', chinese: false })
+  } finally {
+    first.destroy()
+  }
+})
+
+it('waits for a lazy Chinese pack instead of inventing one or selecting another region', () => {
+  const messages: Record<string, { save: string }> = {
+    en: { save: 'Save' }, 'zh-TW': { save: '儲存' },
+  }
+  const i18n = createI18n({ legacy: false, locale: 'en', messages })
+  const capture = attachI18nInstance(i18n)
+  try {
+    expect(capture.locales(true)).toEqual([{ active: 'en', chinese: false }])
+    // The app selected a tag before registering a differently named pack.
+    i18n.global.locale.value = 'zh-CN'
+    i18n.global.setLocaleMessage('zh', { save: '保存' })
+    expect(capture.locales(true)).toEqual([{ active: 'zh', chinese: true }])
+  } finally {
+    capture.destroy()
+  }
+})

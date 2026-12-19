@@ -7496,7 +7496,7 @@ var require_async2 = __commonJS({
         readdirWithFileTypes(directory, settings, callback);
         return;
       }
-      readdir2(directory, settings, callback);
+      readdir(directory, settings, callback);
     }
     exports2.read = read;
     function readdirWithFileTypes(directory, settings, callback) {
@@ -7545,7 +7545,7 @@ var require_async2 = __commonJS({
         });
       };
     }
-    function readdir2(directory, settings, callback) {
+    function readdir(directory, settings, callback) {
       settings.fs.readdir(directory, (readdirError, names) => {
         if (readdirError !== null) {
           callFailureCallback(callback, readdirError);
@@ -7580,7 +7580,7 @@ var require_async2 = __commonJS({
         });
       });
     }
-    exports2.readdir = readdir2;
+    exports2.readdir = readdir;
     function callFailureCallback(callback, error51) {
       callback(error51);
     }
@@ -7604,7 +7604,7 @@ var require_sync2 = __commonJS({
       if (!settings.stats && constants_1.IS_SUPPORT_READDIR_WITH_FILE_TYPES) {
         return readdirWithFileTypes(directory, settings);
       }
-      return readdir2(directory, settings);
+      return readdir(directory, settings);
     }
     exports2.read = read;
     function readdirWithFileTypes(directory, settings) {
@@ -7629,7 +7629,7 @@ var require_sync2 = __commonJS({
       });
     }
     exports2.readdirWithFileTypes = readdirWithFileTypes;
-    function readdir2(directory, settings) {
+    function readdir(directory, settings) {
       const names = settings.fs.readdirSync(directory);
       return names.map((name) => {
         const entryPath = common.joinPathSegments(directory, name, settings.pathSegmentSeparator);
@@ -7645,7 +7645,7 @@ var require_sync2 = __commonJS({
         return entry;
       });
     }
-    exports2.readdir = readdir2;
+    exports2.readdir = readdir;
   }
 });
 
@@ -10938,13 +10938,13 @@ var require_lib = __commonJS({
       DeclareClassFieldInitializer: "Initializers are not allowed in fields with the `declare` modifier.",
       DuplicateDeclareModuleExports: "Duplicate `declare module.exports` statement.",
       EnumBooleanMemberNotInitialized: ({
-        memberName,
+        memberName: memberName2,
         enumName
-      }) => `Boolean enum members need to be initialized. Use either \`${memberName} = true,\` or \`${memberName} = false,\` in enum \`${enumName}\`.`,
+      }) => `Boolean enum members need to be initialized. Use either \`${memberName2} = true,\` or \`${memberName2} = false,\` in enum \`${enumName}\`.`,
       EnumDuplicateMemberName: ({
-        memberName,
+        memberName: memberName2,
         enumName
-      }) => `Enum member names need to be unique, but the name \`${memberName}\` has already been used before in enum \`${enumName}\`.`,
+      }) => `Enum member names need to be unique, but the name \`${memberName2}\` has already been used before in enum \`${enumName}\`.`,
       EnumInconsistentMemberValues: ({
         enumName
       }) => `Enum \`${enumName}\` has inconsistent member initializers. Either use no initializers, or consistently use literals (either booleans, numbers, or strings) for all member initializers.`,
@@ -10957,26 +10957,26 @@ var require_lib = __commonJS({
       }) => `Supplied enum type is not valid. Use one of \`boolean\`, \`number\`, \`string\`, or \`symbol\` in enum \`${enumName}\`.`,
       EnumInvalidMemberInitializerPrimaryType: ({
         enumName,
-        memberName,
+        memberName: memberName2,
         explicitType
-      }) => `Enum \`${enumName}\` has type \`${explicitType}\`, so the initializer of \`${memberName}\` needs to be a ${explicitType} literal.`,
+      }) => `Enum \`${enumName}\` has type \`${explicitType}\`, so the initializer of \`${memberName2}\` needs to be a ${explicitType} literal.`,
       EnumInvalidMemberInitializerSymbolType: ({
         enumName,
-        memberName
-      }) => `Symbol enum members cannot be initialized. Use \`${memberName},\` in enum \`${enumName}\`.`,
+        memberName: memberName2
+      }) => `Symbol enum members cannot be initialized. Use \`${memberName2},\` in enum \`${enumName}\`.`,
       EnumInvalidMemberInitializerUnknownType: ({
         enumName,
-        memberName
-      }) => `The enum member initializer for \`${memberName}\` needs to be a literal (either a boolean, number, or string) in enum \`${enumName}\`.`,
+        memberName: memberName2
+      }) => `The enum member initializer for \`${memberName2}\` needs to be a literal (either a boolean, number, or string) in enum \`${enumName}\`.`,
       EnumInvalidMemberName: ({
         enumName,
-        memberName,
+        memberName: memberName2,
         suggestion
-      }) => `Enum member names cannot start with lowercase 'a' through 'z'. Instead of using \`${memberName}\`, consider using \`${suggestion}\`, in enum \`${enumName}\`.`,
+      }) => `Enum member names cannot start with lowercase 'a' through 'z'. Instead of using \`${memberName2}\`, consider using \`${suggestion}\`, in enum \`${enumName}\`.`,
       EnumNumberMemberNotInitialized: ({
         enumName,
-        memberName
-      }) => `Number enum members need to be initialized, e.g. \`${memberName} = 1\` in enum \`${enumName}\`.`,
+        memberName: memberName2
+      }) => `Number enum members need to be initialized, e.g. \`${memberName2} = 1\` in enum \`${enumName}\`.`,
       EnumStringMemberInconsistentlyInitialized: ({
         enumName
       }) => `String enum members need to consistently either all use initializers, or use no initializers, in enum \`${enumName}\`.`,
@@ -12971,10 +12971,10 @@ var require_lib = __commonJS({
       }
       flowEnumErrorBooleanMemberNotInitialized(loc, {
         enumName,
-        memberName
+        memberName: memberName2
       }) {
         this.raise(FlowErrors.EnumBooleanMemberNotInitialized, loc, {
-          memberName,
+          memberName: memberName2,
           enumName
         });
       }
@@ -13086,28 +13086,28 @@ var require_lib = __commonJS({
             id,
             init
           } = this.flowEnumMemberRaw();
-          const memberName = id.name;
-          if (memberName === "") {
+          const memberName2 = id.name;
+          if (memberName2 === "") {
             continue;
           }
-          if (/^[a-z]/.test(memberName)) {
+          if (/^[a-z]/.test(memberName2)) {
             this.raise(FlowErrors.EnumInvalidMemberName, id, {
-              memberName,
-              suggestion: memberName[0].toUpperCase() + memberName.slice(1),
+              memberName: memberName2,
+              suggestion: memberName2[0].toUpperCase() + memberName2.slice(1),
               enumName
             });
           }
-          if (seenNames.has(memberName)) {
+          if (seenNames.has(memberName2)) {
             this.raise(FlowErrors.EnumDuplicateMemberName, id, {
-              memberName,
+              memberName: memberName2,
               enumName
             });
           }
-          seenNames.add(memberName);
+          seenNames.add(memberName2);
           const context = {
             enumName,
             explicitType,
-            memberName
+            memberName: memberName2
           };
           memberNode.id = id;
           switch (init.type) {
@@ -28101,7 +28101,7 @@ var require_BufferList = __commonJS({
         this.head = this.tail = null;
         this.length = 0;
       };
-      BufferList.prototype.join = function join10(s) {
+      BufferList.prototype.join = function join11(s) {
         if (this.length === 0) return "";
         var p = this.head;
         var ret2 = "" + p.data;
@@ -37681,7 +37681,7 @@ var require_buffer_list = __commonJS({
         }
       }, {
         key: "join",
-        value: function join10(s) {
+        value: function join11(s) {
           if (this.length === 0) return "";
           var p = this.head;
           var ret2 = "" + p.data;
@@ -58493,7 +58493,7 @@ var require_readdir_glob = __commonJS({
     var { EventEmitter } = __require("events");
     var { Minimatch } = require_minimatch();
     var { resolve: resolve14 } = __require("path");
-    function readdir2(dir2, strict) {
+    function readdir(dir2, strict) {
       return new Promise((resolve15, reject2) => {
         fs.readdir(dir2, { withFileTypes: true }, (err, files) => {
           if (err) {
@@ -58550,7 +58550,7 @@ var require_readdir_glob = __commonJS({
       });
     }
     async function* exploreWalkAsync(dir2, path4, followSyslinks, useStat, strict) {
-      let files = await readdir2(path4 + dir2, strict);
+      let files = await readdir(path4 + dir2, strict);
       for (const file2 of files) {
         const filename = dir2 + "/" + file2.name;
         const relative4 = filename.slice(1);
@@ -61033,8 +61033,8 @@ var require_graceful_fs = __commonJS({
       fs2.createReadStream = createReadStream2;
       fs2.createWriteStream = createWriteStream2;
       var fs$readFile = fs2.readFile;
-      fs2.readFile = readFile10;
-      function readFile10(path4, options, cb) {
+      fs2.readFile = readFile11;
+      function readFile11(path4, options, cb) {
         if (typeof options === "function")
           cb = options, options = null;
         return go$readFile(path4, options, cb);
@@ -61105,9 +61105,9 @@ var require_graceful_fs = __commonJS({
         }
       }
       var fs$readdir = fs2.readdir;
-      fs2.readdir = readdir2;
+      fs2.readdir = readdir;
       var noReaddirOptionVersions = /^v[0-5]\./;
-      function readdir2(path4, options, cb) {
+      function readdir(path4, options, cb) {
         if (typeof options === "function")
           cb = options, options = null;
         var go$readdir = noReaddirOptionVersions.test(process.version) ? function go$readdir2(path5, options2, cb2, startTime) {
@@ -82751,8 +82751,8 @@ var require_excel = __commonJS({
 
 // src/bin.ts
 import { existsSync as existsSync4 } from "fs";
-import { access as access2, mkdir as mkdir8, readFile as readFile9, rm as rm5, writeFile as writeFile6 } from "fs/promises";
-import { dirname as dirname7, join as join9, resolve as resolve13 } from "path";
+import { access as access2, mkdir as mkdir8, readFile as readFile10, rm as rm5, writeFile as writeFile6 } from "fs/promises";
+import { dirname as dirname7, join as join10, resolve as resolve13 } from "path";
 import { fileURLToPath as fileURLToPath2 } from "url";
 
 // ../../node_modules/.pnpm/commander@14.0.3/node_modules/commander/esm.mjs
@@ -97334,6 +97334,13 @@ var ProjectConfigSchema = external_exports.object({
       name: external_exports.string().min(1).max(200),
       value: external_exports.string().max(4e3)
     }).strict().optional(),
+    localeStorage: external_exports.array(
+      external_exports.object({
+        area: external_exports.enum(["localStorage", "sessionStorage"]),
+        name: external_exports.string().min(1).max(200),
+        value: external_exports.string().min(1).max(4e3)
+      }).strict()
+    ).max(20).optional(),
     timeoutMs: external_exports.number().int().positive().default(15e3),
     loadingSelectors: external_exports.array(external_exports.string().min(1).max(200)).max(50).optional(),
     loadingCropMarginPx: external_exports.number().int().min(0).max(500).optional(),
@@ -97637,8 +97644,11 @@ function createStableId(prefix, value) {
 var import_fast_glob = __toESM(require_out4(), 1);
 var import_fast_glob2 = __toESM(require_out4(), 1);
 var import_parser = __toESM(require_lib(), 1);
+var import_fast_glob3 = __toESM(require_out4(), 1);
 import { readFile as readFile2 } from "fs/promises";
 import path2 from "path";
+import { readFile as readFile3 } from "fs/promises";
+import { join } from "path";
 var ignoredDirectories = [
   "**/node_modules/**",
   "**/dist/**",
@@ -97849,12 +97859,12 @@ async function buildLocaleCatalog(options) {
     diagnostics
   };
 }
-function walk(node, visit) {
-  visit(node);
+function walk(node, visit, parent2) {
+  visit(node, parent2);
   for (const child of Object.values(node)) {
     if (Array.isArray(child)) {
-      for (const item of child) if (item?.type) walk(item, visit);
-    } else if (child?.type) walk(child, visit);
+      for (const item of child) if (item?.type) walk(item, visit, node);
+    } else if (child?.type) walk(child, visit, node);
   }
 }
 function literal2(node) {
@@ -97872,6 +97882,15 @@ function property(node, key) {
 }
 function isRouterFile(file2) {
   return /(?:^|[/\\])(?:routers?|routes?)(?:[/\\.]|$)/i.test(file2);
+}
+function splitSource(file2, source) {
+  if (!file2.endsWith(".vue")) return { script: source, template: "" };
+  const scripts = [];
+  const template = source.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, (_2, type, body) => {
+    if (type.toLowerCase() === "script") scripts.push(body);
+    return "";
+  });
+  return { script: scripts.join("\n"), template };
 }
 function parseScript(file2, source) {
   try {
@@ -98074,15 +98093,6 @@ function resolveFile(root, files, from, specifier) {
     if (files.has(index2)) return index2;
   }
 }
-function splitSource(file2, source) {
-  if (!file2.endsWith(".vue")) return { script: source, template: "" };
-  const scripts = [];
-  const template = source.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, (_2, type, body) => {
-    if (type.toLowerCase() === "script") scripts.push(body);
-    return "";
-  });
-  return { script: scripts.join("\n"), template };
-}
 function linkedPaths(template, links) {
   let hash2 = false;
   for (const match of template.matchAll(/<(router-link|RouterLink|a)(?=\s)[^>]*?\s(to|href)\s*=\s*(['"])(.*?)\3/g)) {
@@ -98163,6 +98173,98 @@ async function discoverRouterInfo(options) {
   if (options.keys) result.keyRouteHints = await componentHints(pages, new Set(options.keys), resolve14);
   return result;
 }
+var chinese = /^zh(?:[-_]?(?:cn|hans(?:[-_]?cn)?))?$/i;
+var englishToChinese = {
+  en: "zh",
+  "en-US": "zh-CN",
+  "en-us": "zh-cn",
+  en_US: "zh_CN",
+  en_us: "zh_cn"
+};
+function isLocaleKey(key) {
+  if (!/^[\w.:-]{1,200}$/.test(key) || /token|secret|pass(word)?|auth|credential/i.test(key)) return false;
+  return /(?:^|[_.:-])(?:locale|lang(?:uage)?)(?:[_.:-]?(?:key|code|cookie))?$/i.test(key.replace(/([a-z0-9])([A-Z])/g, "$1-$2"));
+}
+function memberName(node) {
+  if (node.type === "Identifier") return node.name;
+  if (node.type !== "MemberExpression" || node.computed || node.property.type !== "Identifier") return;
+  const object2 = memberName(node.object);
+  if (object2) return object2 + "." + node.property.name;
+}
+function inspectSettings(file2, script, settings) {
+  const tree = parseScript(file2, script);
+  if (!tree) return;
+  const constants = /* @__PURE__ */ new Map();
+  const locales = /* @__PURE__ */ new Set();
+  const structured = /* @__PURE__ */ new Set();
+  const parsedNames = /* @__PURE__ */ new Set();
+  walk(tree.program, (node) => {
+    if (node.type === "VariableDeclarator" && node.id.type === "Identifier" && node.init) {
+      const value2 = literal2(node.init);
+      if (value2) constants.set(node.id.name, value2);
+    }
+    const value = node.type === "ObjectProperty" && !node.computed && node.key.type === "Identifier" ? node.key.name : literal2(node);
+    if (value && chinese.test(value)) locales.add(value);
+    if (node.type === "CallExpression" && memberName(node.callee) === "JSON.parse" && node.arguments[0]) {
+      walk(node.arguments[0], (child) => {
+        structured.add(child);
+        if (child.type === "Identifier") parsedNames.add(child.name);
+      });
+    }
+  });
+  const resolve14 = (node) => node?.type === "Identifier" ? constants.get(node.name) : literal2(node);
+  function add(area, key, hint, write = false) {
+    if (!key || !isLocaleKey(key)) return;
+    const paired = hint && Object.hasOwn(englishToChinese, hint) ? englishToChinese[hint] : void 0;
+    const value = (hint && chinese.test(hint) ? hint : void 0) ?? (paired && locales.has(paired) ? paired : void 0) ?? (area === "cookie" && locales.has("zh_CN") ? "zh_CN" : void 0) ?? locales.values().next().value ?? paired;
+    if (!value) return;
+    if (area === "cookie") {
+      if (!settings.localeCookie || write && settings.localeCookie.name === key) {
+        settings.localeCookie = { name: key, value };
+      }
+    } else if (settings.localeStorage.length < 20 && !settings.localeStorage.some((s) => s.area === area && s.name === key)) {
+      settings.localeStorage.push({ area, name: key, value });
+    }
+  }
+  walk(tree.program, (node, parent2) => {
+    if (node.type === "AssignmentExpression" && memberName(node.left) === "document.cookie") {
+      const prefix = node.right.type === "TemplateLiteral" ? node.right.quasis[0]?.value.cooked : resolve14(node.right);
+      const match = prefix?.match(/^([\w.:-]+)=([^;]*)/);
+      if (match) add("cookie", match[1], match[2], true);
+    }
+    if (node.type !== "CallExpression" || structured.has(node)) return;
+    const fn = memberName(node.callee)?.replace(/^(?:window|globalThis)\./, "");
+    const key = resolve14(node.arguments[0]);
+    const hint = parent2?.type === "BinaryExpression" || parent2?.type === "LogicalExpression" ? resolve14(parent2.left === node ? parent2.right : parent2.left) : void 0;
+    if (fn === "localStorage.getItem" || fn === "sessionStorage.getItem") {
+      if (parent2?.type === "VariableDeclarator" && parent2.id.type === "Identifier" && parsedNames.has(parent2.id.name)) return;
+      add(fn === "localStorage.getItem" ? "localStorage" : "sessionStorage", key, hint);
+    } else if (fn && /^(?:(?:read|get|set)Cookie|\$?cookies?\.(?:get|set))$/i.test(fn)) {
+      add("cookie", key, resolve14(node.arguments[1]) ?? hint, /set/i.test(fn));
+    }
+  });
+}
+async function discoverLocaleSettings(projectRoot) {
+  const settings = { localeStorage: [] };
+  const files = await (0, import_fast_glob3.default)("{src,app}/**/*.{vue,ts,tsx,js,jsx,mts,mjs,cts,cjs}", {
+    cwd: projectRoot,
+    followSymbolicLinks: false,
+    stats: true,
+    suppressErrors: true,
+    ignore: ["**/{node_modules,dist,coverage,__tests__,__mocks__,tests,test,e2e}/**", "**/*.{spec,test,stories,d}.*"]
+  });
+  const priority = (file2) => /i18n|locale|lang/i.test(file2) ? 0 : /(?:^|\/)(?:main|app)\./i.test(file2) ? 1 : 2;
+  files.sort((a, b) => priority(a.path) - priority(b.path) || a.path.localeCompare(b.path));
+  let budget = 2e6;
+  for (const { path: path32, stats } of files.slice(0, 512)) {
+    if (!stats || stats.size > budget || stats.size > 256e3) continue;
+    budget -= stats.size;
+    const source = await readFile3(join(projectRoot, path32), "utf8").catch(() => "");
+    if (!/(?:localStorage|sessionStorage|cookie)/i.test(source) || !/(?:lang|locale)/i.test(source)) continue;
+    inspectSettings(path32, splitSource(path32, source).script, settings);
+  }
+  return settings;
+}
 async function analyzeProject(options) {
   const catalog = await buildLocaleCatalog(options);
   const routerInfo = await discoverRouterInfo({
@@ -98193,7 +98295,7 @@ var import_jszip = __toESM(require_lib4(), 1);
 var import_exceljs2 = __toESM(require_excel(), 1);
 var import_jszip2 = __toESM(require_lib4(), 1);
 import { createHash as createHash2, randomUUID } from "crypto";
-import { mkdir, readFile as readFile3, rename, rm, writeFile } from "fs/promises";
+import { mkdir, readFile as readFile4, rename, rm, writeFile } from "fs/promises";
 import { extname, dirname, resolve } from "path";
 import { createHash } from "crypto";
 import { lstat, open } from "fs/promises";
@@ -98900,7 +99002,7 @@ async function exportTranslationWorkbook(rows, outputPath) {
       if (!extension) {
         throw new Error(`Unsupported screenshot format: ${source.screenshotPath}`);
       }
-      const buffer = await readFile3(resolve(source.screenshotPath)).catch((error51) => {
+      const buffer = await readFile4(resolve(source.screenshotPath)).catch((error51) => {
         if (error51?.code === "ENOENT") {
           console.warn(`[collect-i18n] screenshot missing on disk, exporting an empty cell: ${source.screenshotPath}`);
           return void 0;
@@ -99245,10 +99347,10 @@ async function importTranslationWorkbook(options) {
   let unchangedRows = 0;
   let totalRows = 0;
   for (let rowNumber = 2; rowNumber <= worksheet.rowCount; rowNumber += 1) {
-    const chinese = text(worksheet.getCell(rowNumber, 1).value);
+    const chinese2 = text(worksheet.getCell(rowNumber, 1).value);
     const english = text(worksheet.getCell(rowNumber, 2).value);
     const keyPath = text(worksheet.getCell(rowNumber, 4).value).trim();
-    if (!chinese && !english.trim() && !keyPath) continue;
+    if (!chinese2 && !english.trim() && !keyPath) continue;
     totalRows += 1;
     if (!keyPath) {
       issues.push({ code: "invalid_key", row: rowNumber, message: "Key Path \u4E0D\u80FD\u4E3A\u7A7A", fatal: true });
@@ -99264,17 +99366,17 @@ async function importTranslationWorkbook(options) {
       issues.push({ code: "unknown_key", keyPath, row: rowNumber, message: `\u9879\u76EE\u4E2D\u4E0D\u5B58\u5728 Key Path\uFF1A${keyPath}`, fatal: true });
       continue;
     }
-    if (chinese !== expected.chinese) {
+    if (chinese2 !== expected.chinese) {
       issues.push({ code: "chinese_changed", keyPath, row: rowNumber, message: `\u4E2D\u6587\u5217\u5DF2\u88AB\u4FEE\u6539\uFF1A${keyPath}`, fatal: true });
       continue;
     }
-    if (!english.trim() || english === chinese) {
+    if (!english.trim() || english === chinese2) {
       unchangedRows += 1;
       continue;
     }
     changes.push({
       keyPath,
-      chinese,
+      chinese: chinese2,
       english,
       targetFile: expected.targetFile,
       jsonPath: expected.jsonPath,
@@ -99333,12 +99435,73 @@ async function importTranslationWorkbook(options) {
 
 // ../runner/dist/index.js
 import { createHash as createHash3, randomUUID as randomUUID3 } from "crypto";
-import { mkdir as mkdir3, readFile as readFile4, rename as rename3, rm as rm3, writeFile as writeFile3 } from "fs/promises";
+import { mkdir as mkdir3, readFile as readFile5, rename as rename3, rm as rm3, writeFile as writeFile3 } from "fs/promises";
 import { resolve as resolve3 } from "path";
 var mockRuleSchema = MockRuleSchema;
 var triggerPlanSchema = TriggerPlanSchema;
 function parseTriggerPlan(value) {
   return triggerPlanSchema.parse(value);
+}
+var han = new RegExp("\\p{Script=Han}", "u");
+var compact = (text2) => text2.normalize("NFKC").replace(/\s+/gu, "");
+function resolveLinks(source, catalog) {
+  const link = /@(?:\.\w+)?:([\w.-]+)/g;
+  for (let depth = 0; depth < 5 && source.includes("@"); depth++) {
+    let budget = 16384;
+    const next = source.replace(link, (original, key) => {
+      const linked = catalog.get(key);
+      if (!linked || (budget -= linked.length) < 0) return original;
+      return linked;
+    });
+    if (source === next) break;
+    source = next;
+  }
+  return source;
+}
+function matchesSource(source, rendered) {
+  const text2 = compact(rendered);
+  if (!han.test(source)) return void 0;
+  let neutral = false;
+  for (const part of source.split("|")) {
+    const fragments = part.split(/\{[^{}]*\}|<[^>]*>|@(?:\.\w+)?:[\w.-]+|\$t\([^)]*\)/gu).map(compact).filter(Boolean);
+    const labels = fragments.filter((fragment) => han.test(fragment));
+    if (labels.length) {
+      if (labels.every((label) => text2.includes(label))) return true;
+    } else if (fragments.length ? fragments.every((fragment) => text2.includes(fragment)) : !new RegExp("\\p{Letter}", "u").test(text2)) {
+      neutral = true;
+    }
+  }
+  return neutral ? void 0 : false;
+}
+function localeIssue(sourceTexts, probe2, target) {
+  const foreign = probe2.locales.find((state) => !state.chinese);
+  if (foreign) {
+    const code = /^[\w-]{1,36}$/.test(foreign.active) ? foreign.active : "\u672A\u77E5";
+    return `Vue I18n \u5F53\u524D\u8BED\u8A00\u4E3A ${code}`;
+  }
+  let confirmed = probe2.locales.length > 0;
+  for (const sample of target ? [target, ...probe2.samples] : probe2.samples) {
+    const source = sourceTexts.get(sample.key);
+    if (!source) continue;
+    const match = matchesSource(resolveLinks(source, sourceTexts), sample.text);
+    if (match === false) return `\u754C\u9762\u8BCD\u6761 ${sample.key} \u4E0E\u4E2D\u6587\u6E90\u6587\u6848\u4E0D\u7B26`;
+    if (match) confirmed = true;
+  }
+  if (target && !confirmed) return "\u65E0\u6CD5\u4ECE Vue I18n \u6216\u53EF\u89C1\u8BCD\u6761\u786E\u8BA4\u4E2D\u6587\u754C\u9762";
+}
+function chineseRoute(url2) {
+  const target = new URL(url2);
+  const setLanguage = (params) => {
+    params.set("locale", "zh-CN");
+    params.set("lang", "zh-CN");
+  };
+  setLanguage(target.searchParams);
+  if (target.hash.startsWith("#/")) {
+    const route = new URL(target.hash.slice(1), target.origin);
+    setLanguage(route.searchParams);
+    target.hash = route.pathname + route.search + route.hash;
+  }
+  return target.href;
 }
 function resolveProjectUrl(path4, options) {
   const base = new URL(options.baseUrl);
@@ -99650,39 +99813,22 @@ var BrowserCollector = class {
         locale: this.options.locale
       });
       context.setDefaultTimeout(this.options.defaultTimeoutMs ?? 15e3);
-      context.addInitScript((sourceLocale) => {
-        try {
-          const variants = Array.from(/* @__PURE__ */ new Set([
-            sourceLocale,
-            sourceLocale.replace("-", "_"),
-            sourceLocale.split("-")[0] ?? sourceLocale
-          ]));
-          const primary = variants[0] ?? sourceLocale;
-          const keys = [
-            "locale",
-            "lang",
-            "language",
-            "LOCALE",
-            "LANG",
-            "LANGUAGE",
-            "appLang",
-            "appLocale",
-            "i18nLocale",
-            "i18n_locale",
-            "vue-i18n-locale",
-            "VUE_I18N_LOCALE",
-            "useLocale",
-            "LOCALES_KEY"
-          ];
-          for (const key of keys) {
-            try {
-              window.localStorage.setItem(key, primary);
-            } catch {
-            }
+      await context.addInitScript(({ origin, chinese: chinese2, storage }) => {
+        if (location.origin !== origin || window !== window.top) return;
+        if (chinese2) window.__COLLECT_I18N_ZH_CN__ = true;
+        for (const { area, name, value } of storage) {
+          try {
+            const store = window[area];
+            if (/^\s*[\[{]/.test(store.getItem(name) ?? "")) continue;
+            store.setItem(name, value);
+          } catch {
           }
-        } catch {
         }
-      }, this.options.locale ?? "zh-CN");
+      }, {
+        origin: new URL(this.options.baseUrl).origin,
+        chinese: Boolean(this.options.sourceTexts),
+        storage: this.options.localeStorage ?? []
+      });
       this.context = context;
       if (this.options.cookies?.length) {
         await context.addCookies(this.options.cookies.map((cookie) => ({
@@ -100023,9 +100169,51 @@ var BrowserCollector = class {
     page.on("console", onConsole);
     try {
       await this.navigateAndWait(path4, page, diagnostic);
+      if (this.options.sourceTexts) {
+        const probe2 = await this.probeLocale(page, true);
+        if (localeIssue(this.options.sourceTexts, probe2)) {
+          const retry2 = chineseRoute(page.url());
+          if (retry2 !== page.url()) {
+            await this.applyLocaleCookie();
+            await this.navigateAndWait(retry2, page, diagnostic);
+            await this.probeLocale(page, true);
+          }
+        }
+      }
     } finally {
       page.off("pageerror", onPageError);
       page.off("console", onConsole);
+    }
+  }
+  async probeLocale(page, selectChinese) {
+    this.assertSameOrigin(page);
+    return bounded(page.evaluate(async (select) => {
+      const capture = window.__COLLECT_I18N_KEYS__;
+      const before = capture?.locales?.() ?? [];
+      const states = select ? capture?.locales?.(true) ?? before : before;
+      if (states.some((state, i) => state.active !== before[i]?.active)) {
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+      }
+      return {
+        locales: select ? capture?.locales?.() ?? states : states,
+        samples: capture?.registry?.sampleViewport?.() ?? []
+      };
+    }, selectChinese), 3e3, "\u68C0\u67E5\u754C\u9762\u8BED\u8A00\u8D85\u65F6");
+  }
+  async verifyCaptureFrame(expected) {
+    const target = await this.liveTarget(expected.key, expected);
+    const catalog = this.options.sourceTexts;
+    if (!catalog) return;
+    const issue2 = localeIssue(catalog, await this.probeLocale(this.activePage, false), target);
+    if (issue2) {
+      throw new CollectorError(
+        "locale_mismatch",
+        `${issue2}\uFF0C\u5DF2\u8DF3\u8FC7\u622A\u56FE\u3002\u8BF7\u5728\u91C7\u96C6\u7A97\u53E3\u5207\u6362\u5230\u7B80\u4F53\u4E2D\u6587\uFF0C\u6216\u68C0\u67E5 browser.localeCookie\u3001browser.localeStorage \u540E\u91CD\u8BD5\u3002`,
+        { key: target.key }
+      );
+    }
+    if (target.text !== expected.text) {
+      throw new CollectorError("target_changed", `\u622A\u56FE\u65F6\u754C\u9762\u6587\u6848\u53D1\u751F\u53D8\u5316\uFF0C\u5DF2\u8DF3\u8FC7 ${target.key}`, { key: target.key });
     }
   }
   async navigateAndWait(path4, page, diagnostic) {
@@ -100331,6 +100519,7 @@ var BrowserCollector = class {
       return {
         url: location.href,
         collectorInstalled: Boolean(collector),
+        locales: runtimeWindow.__COLLECT_I18N_KEYS__?.locales?.(),
         markedElements: 0,
         pendingDescriptors: 0,
         snapshots
@@ -100493,7 +100682,7 @@ var BrowserCollector = class {
       } catch (error51) {
         results.push({
           key: latest.key,
-          rejected: error51 instanceof Error ? error51.message : String(error51)
+          rejected: error51 instanceof CollectorError ? `[${error51.code}] ${error51.message}` : error51 instanceof Error ? error51.message : String(error51)
         });
       }
     }
@@ -100711,7 +100900,7 @@ var BrowserCollector = class {
           );
         }
         await page.waitForTimeout(50);
-        await this.liveTarget(resolvedTarget.key, resolvedTarget);
+        await this.verifyCaptureFrame(resolvedTarget);
         const timeout2 = Math.min(this.options.defaultTimeoutMs ?? 15e3, 3e4);
         screenshot = await bounded(
           page.screenshot({ fullPage: false, type: "png", timeout: timeout2 }),
@@ -100728,7 +100917,7 @@ var BrowserCollector = class {
       } finally {
         await removeMarker(marker.id);
       }
-      await this.liveTarget(resolvedTarget.key, resolvedTarget);
+      await this.verifyCaptureFrame(resolvedTarget);
       const after = await this.sampleTargetAndFrame(rect);
       if (after.targetBlocked || after.overlayRects.some((overlay) => !sameRectIn(overlay, gate.overlayRects))) continue;
       const screenshotSha256 = createHash3("sha256").update(screenshot).digest("hex");
@@ -100742,7 +100931,7 @@ var BrowserCollector = class {
         await rename3(temporaryPath, screenshotPath);
       } catch (error51) {
         await rm3(temporaryPath, { force: true }).catch(() => void 0);
-        const existing = await readFile4(screenshotPath).catch(() => void 0);
+        const existing = await readFile5(screenshotPath).catch(() => void 0);
         if (!existing?.equals(screenshot)) throw error51;
       }
       return {
@@ -100767,13 +100956,13 @@ var BrowserCollector = class {
 };
 
 // src/config.ts
-import { access, mkdir as mkdir4, readFile as readFile5, readdir, writeFile as writeFile4 } from "fs/promises";
+import { access, mkdir as mkdir4, readFile as readFile6, writeFile as writeFile4 } from "fs/promises";
 import { createServer } from "net";
-import { dirname as dirname3, isAbsolute as isAbsolute2, join, relative as relative2, resolve as resolve4, sep as sep2 } from "path";
+import { dirname as dirname3, isAbsolute as isAbsolute2, join as join2, relative as relative2, resolve as resolve4, sep as sep2 } from "path";
 var CONFIG_DIRECTORY = ".collect-i18n";
 var CONFIG_FILE = "config.json";
 function configPath(projectRoot) {
-  return join(resolve4(projectRoot), CONFIG_DIRECTORY, CONFIG_FILE);
+  return join2(resolve4(projectRoot), CONFIG_DIRECTORY, CONFIG_FILE);
 }
 async function exists(file2) {
   try {
@@ -100799,42 +100988,10 @@ async function findAvailablePort(preferredPort = 5173, attempts = 100) {
   }
   throw new Error(`No available local port in ${preferredPort}-${preferredPort + attempts - 1}`);
 }
-async function detectLocaleCookies(projectRoot) {
-  const sourceRoot = join(projectRoot, "src");
-  const files = [];
-  const visit = async (directory) => {
-    let entries;
-    try {
-      entries = await readdir(directory, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      const file2 = join(directory, entry.name);
-      if (entry.isDirectory()) await visit(file2);
-      else if (/\.(?:vue|[cm]?[jt]sx?)$/iu.test(entry.name)) files.push(file2);
-    }
-  };
-  await visit(sourceRoot);
-  let source = "";
-  for (const file2 of files) {
-    try {
-      const content = await readFile5(file2, "utf8");
-      if (source.length + content.length <= 2e6) source += `
-${content}`;
-    } catch {
-    }
-  }
-  const declaredName = source.match(/(?:LOCALE_COOKIE|localeCookie(?:Name)?)\s*=\s*['"]([^'"]+)['"]/u)?.[1];
-  const assigned = [...source.matchAll(/document\.cookie\s*=\s*`([^`]+)`/gu)].map((match) => match[1]?.match(/^([^=${};\s]+)=/u)?.[1]).find(Boolean);
-  const name = declaredName ?? assigned;
-  const value = source.match(/['"](zh_CN)['"]/u)?.[1] ?? source.match(/['"](zh-CN)['"]/u)?.[1];
-  return name && value ? [{ name, value }] : [];
-}
 async function createDefaultConfig(projectRootInput) {
   const projectRoot = resolve4(projectRootInput);
   const appPort = await findAvailablePort();
-  const detectedLocaleCookies = await detectLocaleCookies(projectRoot);
+  const { localeCookie, localeStorage } = await discoverLocaleSettings(projectRoot);
   return ProjectConfigSchema.parse({
     version: 1,
     projectRoot,
@@ -100848,8 +101005,9 @@ async function createDefaultConfig(projectRootInput) {
     browser: {
       headless: false,
       locale: "zh-CN",
-      cookies: detectedLocaleCookies,
-      localeCookie: detectedLocaleCookies[0]
+      cookies: localeCookie ? [localeCookie] : [],
+      localeCookie,
+      localeStorage: localeStorage.length ? localeStorage : void 0
     },
     instrumentation: { enabled: true, devOnly: true }
   });
@@ -100865,7 +101023,7 @@ async function saveConfig(config2) {
 async function loadConfig(projectRoot) {
   const file2 = configPath(projectRoot);
   try {
-    const config2 = ProjectConfigSchema.parse(JSON.parse(await readFile5(file2, "utf8")));
+    const config2 = ProjectConfigSchema.parse(JSON.parse(await readFile6(file2, "utf8")));
     const savedRoot = config2.projectRoot;
     config2.projectRoot = resolve4(projectRoot);
     if (savedRoot !== config2.projectRoot) {
@@ -100876,7 +101034,7 @@ async function loadConfig(projectRoot) {
       if (isAbsolute2(savedRoot) && isAbsolute2(config2.i18n.module)) {
         const modulePath = relative2(savedRoot, config2.i18n.module);
         if (modulePath && !isAbsolute2(modulePath) && modulePath !== ".." && !modulePath.startsWith(`..${sep2}`)) {
-          config2.i18n.module = join(config2.projectRoot, modulePath);
+          config2.i18n.module = join2(config2.projectRoot, modulePath);
         }
       }
     }
@@ -100887,6 +101045,25 @@ async function loadConfig(projectRoot) {
 ${message}`);
   }
 }
+async function resolveBrowserSettings(config2) {
+  const browser = { ...config2.browser };
+  if (config2.locales.source === "zh-cn" && (browser.localeCookie === void 0 || browser.localeStorage === void 0)) {
+    const { localeCookie, localeStorage } = await discoverLocaleSettings(config2.projectRoot);
+    if (localeCookie && !browser.cookies.some((cookie) => cookie.name === localeCookie.name)) {
+      browser.localeCookie ??= localeCookie;
+    }
+    if (localeStorage.length) browser.localeStorage ??= localeStorage;
+  }
+  return browser;
+}
+async function localePreflight(projectRoot) {
+  const settings = await exists(configPath(projectRoot)) ? await resolveBrowserSettings(await loadConfig(projectRoot)) : { locale: "zh-CN", ...await discoverLocaleSettings(projectRoot) };
+  return {
+    browserLocale: settings.locale,
+    localeCookie: settings.localeCookie?.name,
+    localeStorage: (settings.localeStorage ?? []).map(({ area, name }) => ({ area, name }))
+  };
+}
 async function doctorProject(projectRootInput) {
   const projectRoot = resolve4(projectRootInput);
   const checks = [];
@@ -100894,23 +101071,23 @@ async function doctorProject(projectRootInput) {
     ["package", "package.json", true],
     ["vite", "vite.config", true],
     ["source", "src", true],
-    ["config", join(CONFIG_DIRECTORY, CONFIG_FILE), false]
+    ["config", join2(CONFIG_DIRECTORY, CONFIG_FILE), false]
   ];
   for (const [id, relativeFile, required2] of fileChecks) {
     let ok = false;
     let found = relativeFile;
     if (id === "vite") {
       const candidates = ["vite.config.ts", "vite.config.js", "vite.config.mts", "vite.config.mjs"];
-      const match = await Promise.all(candidates.map(async (candidate) => [candidate, await exists(join(projectRoot, candidate))]));
+      const match = await Promise.all(candidates.map(async (candidate) => [candidate, await exists(join2(projectRoot, candidate))]));
       found = match.find(([, present]) => present)?.[0] ?? candidates.join(" / ");
       ok = match.some(([, present]) => present);
     } else {
-      ok = await exists(join(projectRoot, relativeFile));
+      ok = await exists(join2(projectRoot, relativeFile));
     }
     checks.push({ id, label: relativeFile, ok, required: required2, detail: ok ? found : `\u672A\u627E\u5230 ${found}` });
   }
   try {
-    const manifest = JSON.parse(await readFile5(join(projectRoot, "package.json"), "utf8"));
+    const manifest = JSON.parse(await readFile6(join2(projectRoot, "package.json"), "utf8"));
     const dependencies = { ...manifest.dependencies, ...manifest.devDependencies };
     for (const name of ["vue", "vite", "vue-i18n", "element-plus"]) {
       checks.push({ id: `dependency:${name}`, label: name, ok: Boolean(dependencies[name]), required: name === "vue" || name === "vite", detail: dependencies[name] ?? "\u672A\u5728\u9879\u76EE\u4F9D\u8D56\u4E2D\u58F0\u660E" });
@@ -100923,28 +101100,28 @@ async function doctorProject(projectRootInput) {
 }
 
 // src/service-client.ts
-import { readFile as readFile6 } from "fs/promises";
-import { join as join3, resolve as resolve6 } from "path";
+import { readFile as readFile7 } from "fs/promises";
+import { join as join4, resolve as resolve6 } from "path";
 
 // src/state-root.ts
 import { createHash as createHash4 } from "crypto";
 import { homedir } from "os";
-import { join as join2, resolve as resolve5 } from "path";
+import { join as join3, resolve as resolve5 } from "path";
 function resolveStateRoot(projectRoot) {
-  const base = process.env.COLLECT_I18N_STATE_DIR ? resolve5(process.env.COLLECT_I18N_STATE_DIR) : join2(homedir(), ".collect-i18n");
+  const base = process.env.COLLECT_I18N_STATE_DIR ? resolve5(process.env.COLLECT_I18N_STATE_DIR) : join3(homedir(), ".collect-i18n");
   const hash2 = createHash4("sha256").update(resolve5(projectRoot)).digest("hex").slice(0, 16);
-  return join2(base, "projects", hash2);
+  return join3(base, "projects", hash2);
 }
 function legacyStateRoot(projectRoot) {
-  return join2(resolve5(projectRoot), ".collect-i18n");
+  return join3(resolve5(projectRoot), ".collect-i18n");
 }
 
 // src/service-client.ts
-var serviceDescriptorPath = (projectRoot) => join3(resolveStateRoot(resolve6(projectRoot)), "service.json");
+var serviceDescriptorPath = (projectRoot) => join4(resolveStateRoot(resolve6(projectRoot)), "service.json");
 async function readServiceDescriptor(projectRoot) {
   try {
     const expectedRoot = resolve6(projectRoot);
-    const value = JSON.parse(await readFile6(serviceDescriptorPath(expectedRoot), "utf8"));
+    const value = JSON.parse(await readFile7(serviceDescriptorPath(expectedRoot), "utf8"));
     const serviceUrl = new URL(String(value.serviceUrl ?? ""));
     const studioUrl = new URL(String(value.studioUrl ?? ""));
     if (!Number.isSafeInteger(value.pid) || Number(value.pid) <= 0 || typeof value.sessionId !== "string" || value.sessionId.length === 0 || typeof value.capability !== "string" || value.capability.length < 32 || typeof value.startedAt !== "string" || resolve6(String(value.projectRoot ?? "")).toLowerCase() !== expectedRoot.toLowerCase() || serviceUrl.protocol !== "http:" || serviceUrl.hostname !== "127.0.0.1" || studioUrl.origin !== serviceUrl.origin) {
@@ -100972,9 +101149,9 @@ async function callService(projectRoot, path4, init) {
 // src/service.ts
 import { createHash as createHash6, randomBytes as randomBytes2, randomUUID as randomUUID6, timingSafeEqual as timingSafeEqual2 } from "crypto";
 import { createReadStream } from "fs";
-import { mkdir as mkdir6, readFile as readFile7, realpath as realpath2, stat as stat2, writeFile as writeFile5 } from "fs/promises";
+import { mkdir as mkdir6, readFile as readFile8, realpath as realpath2, stat as stat2, writeFile as writeFile5 } from "fs/promises";
 import { createServer as createHttpServer } from "http";
-import { dirname as dirname6, isAbsolute as isAbsolute3, join as join7, normalize, relative as relative3, resolve as resolve11 } from "path";
+import { dirname as dirname6, isAbsolute as isAbsolute3, join as join8, normalize, relative as relative3, resolve as resolve11 } from "path";
 import { createRequire } from "module";
 import { fileURLToPath, pathToFileURL } from "url";
 
@@ -101149,20 +101326,20 @@ function collectI18nKeyPlugin(options) {
 import { createHash as createHash5, randomUUID as randomUUID4 } from "crypto";
 import { cpSync, existsSync as existsSync2 } from "fs";
 import { mkdir as mkdir5 } from "fs/promises";
-import { join as join4, resolve as resolve8 } from "path";
+import { join as join5, resolve as resolve8 } from "path";
 import { DatabaseSync } from "node:sqlite";
 var MAX_AGENT_ATTEMPTS = 2;
 var MAX_AGENT_ANCHORS_PER_ROUTE = 5;
 function migrateLegacyState(projectRoot, stateDirectory, databasePath) {
   if (existsSync2(databasePath)) return;
   const legacy = legacyStateRoot(projectRoot);
-  const legacyDatabase = join4(legacy, "state.sqlite");
+  const legacyDatabase = join5(legacy, "state.sqlite");
   if (!existsSync2(legacyDatabase)) return;
   for (const entry of ["state.sqlite", "state.sqlite-wal", "state.sqlite-shm", "evidence", "browser-profile"]) {
-    const source = join4(legacy, entry);
+    const source = join5(legacy, entry);
     if (!existsSync2(source)) continue;
     try {
-      cpSync(source, join4(stateDirectory, entry), { recursive: true, force: true });
+      cpSync(source, join5(stateDirectory, entry), { recursive: true, force: true });
     } catch {
     }
   }
@@ -101284,7 +101461,7 @@ var StateStore = class _StateStore {
     const resolvedRoot = resolve8(projectRoot);
     const stateDirectory = options?.stateRoot ?? resolveStateRoot(resolvedRoot);
     await mkdir5(stateDirectory, { recursive: true });
-    const databasePath = join4(stateDirectory, "state.sqlite");
+    const databasePath = join5(stateDirectory, "state.sqlite");
     await migrateLegacyState(resolvedRoot, stateDirectory, databasePath);
     return new _StateStore(databasePath);
   }
@@ -101483,6 +101660,17 @@ var StateStore = class _StateStore {
       }
     });
     return projectId;
+  }
+  /** Check the surrounding UI even for --key, keeping the session's source
+   * snapshot authoritative when an older session is resumed. */
+  captureSourceTexts(sessionId) {
+    const rows = this.db.prepare(`
+      SELECT k.key_path, k.chinese FROM locale_keys k
+      JOIN sessions s ON s.project_id=k.project_id WHERE s.id=?
+      UNION ALL
+      SELECT key_path, chinese FROM session_locale_keys WHERE session_id=?
+    `).all(sessionId, sessionId);
+    return new Map(rows.map((row) => [row.key_path, row.chinese]));
   }
   assertSessionScope(sessionId, requested) {
     const expected = requested ?? this.db.prepare(`
@@ -102001,7 +102189,7 @@ var StateStore = class _StateStore {
     const resolveSingleTargetName = () => {
       if (singleTargetFileName) return singleTargetFileName;
       for (const candidate of ["en-us.json", "en-US.json", "en_US.json", "en_us.json"]) {
-        if (existsSync2(join4(resolvedEnglishRoot, candidate))) {
+        if (existsSync2(join5(resolvedEnglishRoot, candidate))) {
           singleTargetFileName = candidate;
           return candidate;
         }
@@ -102019,7 +102207,7 @@ var StateStore = class _StateStore {
         english: row.english,
         manualReason: row.task_status === "needs_manual" ? String(row.skip_reason ?? "no_visible_key_marker") : void 0,
         relativeFile,
-        targetFile: join4(resolvedEnglishRoot, targetRelativeFile),
+        targetFile: join5(resolvedEnglishRoot, targetRelativeFile),
         jsonPath: parseJson(row.json_path, row.key_path.split(".")),
         screenshotPath: row.screenshot_path,
         screenshotSha256: evidence.screenshotSha256
@@ -102146,10 +102334,10 @@ var StateStore = class _StateStore {
 // src/service-lock.ts
 import { randomUUID as randomUUID5 } from "crypto";
 import { mkdirSync, openSync, readFileSync as readFileSync2, rmSync, writeSync, closeSync } from "fs";
-import { dirname as dirname4, join as join5, resolve as resolve9 } from "path";
+import { dirname as dirname4, join as join6, resolve as resolve9 } from "path";
 var SERVICE_LOCK_FILE = "service.lock";
 function serviceLockPath(projectRoot) {
-  return join5(resolveStateRoot(resolve9(projectRoot)), SERVICE_LOCK_FILE);
+  return join6(resolveStateRoot(resolve9(projectRoot)), SERVICE_LOCK_FILE);
 }
 function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -102231,11 +102419,11 @@ function releaseExitedServiceLock(projectRoot, sessionId, pid) {
 
 // src/vite-cache.ts
 import { lstat as lstat2 } from "fs/promises";
-import { dirname as dirname5, join as join6, resolve as resolve10 } from "path";
+import { dirname as dirname5, join as join7, resolve as resolve10 } from "path";
 function isConfigTempWriteDenied(error51, modules) {
   const { code, path: path4 } = error51 ?? {};
   if (!path4 || code !== "EACCES" && code !== "EROFS" && code !== "EPERM") return false;
-  const temp = join6(modules, ".vite-temp");
+  const temp = join7(modules, ".vite-temp");
   return resolve10(path4) === temp || dirname5(resolve10(path4)) === temp;
 }
 async function createCollectorViteServer(vite, stateRoot, config2) {
@@ -102245,7 +102433,7 @@ async function createCollectorViteServer(vite, stateRoot, config2) {
     throw error51;
   });
   if (!linked) return vite.createServer(config2);
-  const isolated = { ...config2, cacheDir: join6(stateRoot, "vite-cache") };
+  const isolated = { ...config2, cacheDir: join7(stateRoot, "vite-cache") };
   try {
     return await vite.createServer(isolated);
   } catch (error51) {
@@ -102267,7 +102455,7 @@ function resolveRuntimeAssetPath() {
     return createRequire(import.meta.url).resolve("@collect-i18n/runtime");
   } catch {
   }
-  return join7(dirname6(fileURLToPath(import.meta.url)), "runtime", "index.js");
+  return join8(dirname6(fileURLToPath(import.meta.url)), "runtime", "index.js");
 }
 var CAPABILITY_COOKIE_PREFIX = "collect_i18n_cap_";
 var MAX_PAGE_SIZE = 500;
@@ -102468,8 +102656,6 @@ var LocalService = class {
   executionTail = Promise.resolve();
   manualGeneration = 0;
   manualActive = false;
-  // Locale guard: one recovery attempt per session (never per route).
-  localeRecoveryAttempted = false;
   // One-shot deterministic login per session for gated apps (R-login).
   loginCompleted = false;
   deterministicRunning = false;
@@ -102621,36 +102807,39 @@ var LocalService = class {
     const { config: config2 } = this.options;
     const session = this.store?.session(sessionId);
     const routerMode = session ? this.store.projectRouterMode(String(session.project_id ?? "")) : void 0;
+    const browser = await resolveBrowserSettings(config2);
     const collector = new BrowserCollector({
       baseUrl: this.appUrl,
       viteBase: this.viteBase,
       hashRouter: routerMode === "hash",
       // Evidence screenshots are high-frequency writes: keep them in the
       // external state root so the project's own watcher never sees them.
-      artifactDir: join7(this.stateRoot, "evidence", sessionId),
+      artifactDir: join8(this.stateRoot, "evidence", sessionId),
       // Keep a versioned persistent profile so cookies survive sessions while
       // avoiding legacy/corrupted layouts created by pre-release collectors.
       // Login-gated apps instead get a fresh profile per session: a leftover
       // auth token would redirect the login route and hide the login form's
       // own i18n keys from the deterministic pass.
-      userDataDir: config2.browser.login ? join7(this.stateRoot, "browser-profile", "v1-login", sessionId) : join7(this.stateRoot, "browser-profile", "v1"),
-      headless: config2.browser.headless,
-      defaultTimeoutMs: config2.browser.timeoutMs,
-      viewport: config2.browser.viewport,
-      locale: config2.browser.locale,
-      cookies: config2.browser.cookies,
+      userDataDir: browser.login ? join8(this.stateRoot, "browser-profile", "v1-login", sessionId) : join8(this.stateRoot, "browser-profile", "v1"),
+      headless: browser.headless,
+      defaultTimeoutMs: browser.timeoutMs,
+      viewport: browser.viewport,
+      locale: browser.locale,
+      localeStorage: browser.localeStorage,
+      sourceTexts: config2.locales.source === "zh-cn" ? this.store.captureSourceTexts(sessionId) : void 0,
+      cookies: browser.cookies,
       // Re-injected before every navigation so the app cannot switch away
       // from the source locale after the profile was first provisioned.
-      localeCookie: config2.browser.localeCookie,
-      channel: config2.browser.channel ?? "chrome",
-      extraLoadingSelectors: config2.browser.loadingSelectors,
-      loadingCropMarginPx: config2.browser.loadingCropMarginPx,
-      loadingClearWaitMs: config2.browser.loadingClearWaitMs,
+      localeCookie: browser.localeCookie,
+      channel: browser.channel ?? "chrome",
+      extraLoadingSelectors: browser.loadingSelectors,
+      loadingCropMarginPx: browser.loadingCropMarginPx,
+      loadingClearWaitMs: browser.loadingClearWaitMs,
       // browser.controls: append-only interaction-layer hints so custom
       // component libraries work without engine changes.
-      extraDropdownOptionSelectors: config2.browser.controls?.dropdownOptionSelector?.split(","),
-      extraDialogSelectors: config2.browser.controls?.dialogSelector?.split(","),
-      extraToastHostSelectors: config2.browser.controls?.toastHostSelector?.split(",")
+      extraDropdownOptionSelectors: browser.controls?.dropdownOptionSelector?.split(","),
+      extraDialogSelectors: browser.controls?.dialogSelector?.split(","),
+      extraToastHostSelectors: browser.controls?.toastHostSelector?.split(",")
     });
     await collector.start();
     if (this.stopping) {
@@ -102843,20 +103032,13 @@ var LocalService = class {
     let newlyCaptured = 0;
     collector.setMockRules([]);
     await collector.open(route);
-    let inspection = await collector.inspectRuntimeSettled(2e3);
-    let mountedKeys = new Set(this.inspectionMountedKeys(inspection));
+    const inspection = await collector.inspectRuntimeSettled(2e3);
+    const mountedKeys = new Set(this.inspectionMountedKeys(inspection));
     const groupIds = new Set(group.map((task) => task.id));
     const opportunistic = store.listTaskSummaries(sessionId, ["pending", "needs_agent", "needs_manual"]).filter(
       (task) => !groupIds.has(task.id) && mountedKeys.has(task.keyPath)
     );
     const candidates = [...group, ...opportunistic];
-    if (!this.localeRecoveryAttempted && this.renderedTextIsNotSourceLocale(inspection, candidates)) {
-      this.localeRecoveryAttempted = true;
-      const separator = route.includes("?") ? "&" : "?";
-      await collector.open(`${route}${separator}locale=zh-CN&lang=zh-CN`);
-      inspection = await collector.inspectRuntimeSettled(2e3);
-      mountedKeys = new Set(this.inspectionMountedKeys(inspection));
-    }
     const handledKeys = /* @__PURE__ */ new Set();
     const mountedCandidates = candidates.filter((task) => mountedKeys.has(task.keyPath));
     const batchResults = mountedCandidates.length > 0 ? await collector.captureDeterministicBatch(mountedCandidates.map((task) => task.keyPath)) : [];
@@ -102923,30 +103105,6 @@ var LocalService = class {
       }
     }
     return newlyCaptured;
-  }
-  /**
-   * Compares rendered snapshot texts with the zh-cn source text of the same
-   * keys. Returns true only when the sample is large enough to be decisive
-   * and nothing matches its source text — i.e. the UI almost certainly
-   * rendered a different locale (typically English placeholders), which
-   * would make every screenshot unusable as translation evidence.
-   */
-  renderedTextIsNotSourceLocale(inspection, candidates) {
-    const chineseByKey = new Map(candidates.map((task) => [task.keyPath, task.chinese]));
-    let match = 0;
-    let mismatch = 0;
-    for (const snapshot of inspection.snapshots) {
-      if (!snapshot.key || typeof snapshot.text !== "string") continue;
-      const needle = snapshot.text.trim();
-      if (needle.length < 2) continue;
-      const chinese = chineseByKey.get(snapshot.key);
-      if (!chinese) continue;
-      if (chinese.includes("{") || chinese.includes("$t")) continue;
-      if (needle === chinese.trim()) match += 1;
-      else mismatch += 1;
-      if (match > 0) break;
-    }
-    return match === 0 && mismatch >= 3;
   }
   inspectionMountedKeys(inspection) {
     return new Set(
@@ -103276,7 +103434,7 @@ var LocalService = class {
     if (targetDirectories.length === 1) return { projectRoot, englishRoot: targetDirectories[0] };
     const chineseFile = files.find((file2) => file2.locale === "zh-cn");
     if (!chineseFile) throw new Error("\u672A\u627E\u5230 zh-cn \u8BED\u8A00\u5305\u76EE\u5F55");
-    const englishRoot = chineseFile.namespace === "" ? chineseFile.localeDirectory : join7(dirname6(chineseFile.localeDirectory), "en-us");
+    const englishRoot = chineseFile.namespace === "" ? chineseFile.localeDirectory : join8(dirname6(chineseFile.localeDirectory), "en-us");
     return { projectRoot, englishRoot };
   }
   async exportSession(sessionId, destination) {
@@ -103380,7 +103538,7 @@ var LocalService = class {
         return;
       }
       response.writeHead(200, { "content-type": "image/png", "cache-control": "private, max-age=300" });
-      response.end(await readFile7(file2));
+      response.end(await readFile8(file2));
       return;
     }
     if (url2.pathname.startsWith("/api/task/") && request.method === "GET") {
@@ -103421,7 +103579,7 @@ var LocalService = class {
     if (url2.pathname === "/api/export" && request.method === "POST") {
       const body = await bodyJson(request);
       const sessionId = String(body.sessionId ?? this.options.sessionId);
-      const output2 = String(body.output ?? join7(".collect-i18n", "translations.xlsx"));
+      const output2 = String(body.output ?? join8(".collect-i18n", "translations.xlsx"));
       sendJson(response, 200, { ok: true, data: await this.exportSession(sessionId, output2) });
       return;
     }
@@ -103434,7 +103592,7 @@ var LocalService = class {
       }
       let pending = this.downloads.get(sessionId);
       if (!pending) {
-        pending = this.exportSession(sessionId, join7(".collect-i18n", "exports", `${sessionId}.xlsx`)).finally(() => this.downloads.delete(sessionId));
+        pending = this.exportSession(sessionId, join8(".collect-i18n", "exports", `${sessionId}.xlsx`)).finally(() => this.downloads.delete(sessionId));
         this.downloads.set(sessionId, pending);
       }
       const files = await pending;
@@ -103472,9 +103630,9 @@ var LocalService = class {
     if (url2.pathname === "/api/import-upload" && request.method === "POST") {
       const sessionId = url2.searchParams.get("session") ?? this.options.sessionId;
       const roots = await this.localeRoots(sessionId);
-      const uploadDirectory = join7(roots.projectRoot, ".collect-i18n", "imports");
+      const uploadDirectory = join8(roots.projectRoot, ".collect-i18n", "imports");
       await mkdir6(uploadDirectory, { recursive: true });
-      const file2 = join7(uploadDirectory, `${Date.now()}-${randomUUID6().slice(0, 8)}-translation-return.xlsx`);
+      const file2 = join8(uploadDirectory, `${Date.now()}-${randomUUID6().slice(0, 8)}-translation-return.xlsx`);
       await writeFile5(file2, await bodyBuffer(request));
       const catalog = store.localeCatalog(sessionId, roots.englishRoot);
       const result = await importTranslationWorkbook({ workbookPath: file2, catalog, englishRoot: roots.englishRoot, apply: url2.searchParams.get("apply") === "true", backup: true });
@@ -103507,16 +103665,16 @@ var LocalService = class {
     }
     let file2 = candidate;
     try {
-      if (!(await stat2(file2)).isFile()) file2 = join7(root, "index.html");
+      if (!(await stat2(file2)).isFile()) file2 = join8(root, "index.html");
     } catch {
-      file2 = join7(root, "index.html");
+      file2 = join8(root, "index.html");
     }
     response.writeHead(200, {
       "content-type": contentType(file2),
       "x-content-type-options": "nosniff",
       "referrer-policy": "no-referrer"
     });
-    response.end(await readFile7(file2));
+    response.end(await readFile8(file2));
   }
 };
 
@@ -103524,7 +103682,7 @@ var LocalService = class {
 import { spawn } from "child_process";
 import { closeSync as closeSync2, existsSync as existsSync3, openSync as openSync2 } from "fs";
 import { mkdir as mkdir7, rm as rm4 } from "fs/promises";
-import { join as join8 } from "path";
+import { join as join9 } from "path";
 import { setTimeout as delay } from "timers/promises";
 var BackgroundStartError = class extends Error {
   constructor(reason, logPath, canRetryForeground) {
@@ -103564,7 +103722,7 @@ async function terminate(child) {
 async function launchBackground(projectRoot, sessionId, commandLine) {
   const timeout2 = startupTimeout();
   const stateRoot = resolveStateRoot(projectRoot);
-  const logPath = join8(stateRoot, "service.log");
+  const logPath = join9(stateRoot, "service.log");
   const failure = (reason, retry2) => new BackgroundStartError(
     reason,
     logPath,
@@ -103647,7 +103805,7 @@ function buildServeCommand(executable, projectRoot, sessionId, tsxLoader) {
 }
 
 // src/interactions.ts
-import { readFile as readFile8 } from "fs/promises";
+import { readFile as readFile9 } from "fs/promises";
 import { resolve as resolve12 } from "path";
 function withInteractions(command) {
   for (const type of ["click", "hover"]) {
@@ -103663,7 +103821,7 @@ async function interactionPlans(options, targetKey2, allowMany = false) {
   const { route, actions, planFile } = options;
   if (planFile) {
     if (route || actions) throw new Error("--plan-file \u4E0D\u80FD\u4E0E --route\u3001--click \u6216 --hover \u6DF7\u7528");
-    const value = JSON.parse(await readFile8(resolve12(planFile), "utf8"));
+    const value = JSON.parse(await readFile9(resolve12(planFile), "utf8"));
     const plans = (Array.isArray(value) ? value : [value]).map((item) => parseTriggerPlan(item));
     if (!plans.length || !allowMany && plans.length !== 1) throw new Error("\u4EA4\u4E92\u8BA1\u5212\u6570\u91CF\u65E0\u6548");
     if (targetKey2 && plans.some((plan) => plan.targetKey !== targetKey2)) throw new Error("\u4EA4\u4E92\u8BA1\u5212\u7684 targetKey \u4E0E\u6307\u5B9A\u8BCD\u6761\u4E0D\u4E00\u81F4");
@@ -103741,7 +103899,7 @@ async function findEnglishRoot(config2) {
   if (directories.length > 1) throw new Error(`\u68C0\u6D4B\u5230\u591A\u4E2A en-us \u8BED\u8A00\u5305\u76EE\u5F55\uFF0C\u8BF7\u5728\u9879\u76EE\u914D\u7F6E\u4E2D\u7F29\u5C0F locales.roots\uFF1A${directories.join(", ")}`);
   const chineseFile = files.find((file2) => file2.locale === "zh-cn");
   if (chineseFile) {
-    return chineseFile.namespace === "" ? chineseFile.localeDirectory : join9(dirname7(chineseFile.localeDirectory), "en-us");
+    return chineseFile.namespace === "" ? chineseFile.localeDirectory : join10(dirname7(chineseFile.localeDirectory), "en-us");
   }
   throw new Error("\u672A\u627E\u5230 zh-cn \u6216 en-us \u8BED\u8A00\u5305\u76EE\u5F55");
 }
@@ -103975,7 +104133,11 @@ async function waitForDeterministicQueue(projectRoot, sessionId, timeoutMs, onPr
 }
 var program2 = new Command();
 program2.name("collect-i18n").description("Vue \u56FD\u9645\u5316\u8BCD\u6761\u8FD0\u884C\u65F6\u8BC1\u636E\u91C7\u96C6\u3001\u622A\u56FE\u4E0E\u56DB\u5217 Excel \u5F80\u8FD4\u5DE5\u5177").version("0.13.0").option("--project <path>", "Vue \u9879\u76EE\u6839\u76EE\u5F55", process.cwd()).option("--json", "\u8F93\u51FA\u7A33\u5B9A\u7684 JSON \u534F\u8BAE").option("--non-interactive", "\u7981\u7528\u4EA4\u4E92\u63D0\u793A");
-program2.command("doctor").description("\u68C0\u67E5\u9879\u76EE\u4E0E\u8FD0\u884C\u73AF\u5883\uFF0C\u4E0D\u5199\u5165\u6587\u4EF6").action(async (_options, command) => output(command, "doctor", await doctorProject(projectOf(command))));
+program2.command("doctor").description("\u68C0\u67E5\u9879\u76EE\u4E0E\u8FD0\u884C\u73AF\u5883\uFF0C\u4E0D\u5199\u5165\u6587\u4EF6").action(async (_options, command) => {
+  const root = projectOf(command);
+  const report = await doctorProject(root);
+  output(command, "doctor", { ...report, localePreflight: await localePreflight(root) });
+});
 program2.command("init").description("\u521D\u59CB\u5316\u914D\u7F6E\u3001\u626B\u63CF\u8BED\u8A00\u5305\u548C\u6E90\u7801").action(async (_options, command) => {
   const projectRoot = projectOf(command);
   const doctor = await doctorProject(projectRoot);
@@ -104207,7 +104369,7 @@ withInteractions(program2.command("run")).description("\u91C7\u96C6\u8BCD\u6761\
       store.close();
     }
     if (!jsonMode) process.stderr.write("[collect-i18n] \u81EA\u52A8\u5904\u7406\u5DF2\u7ED3\u675F\uFF0C\u6B63\u5728\u751F\u6210 Excel \u548C\u79BB\u7EBF HTML\u2026\n");
-    const exported = await exportTranslationWorkbook(rows, outputPath ?? join9(projectRoot, ".collect-i18n", "collect-i18n-translations.xlsx"));
+    const exported = await exportTranslationWorkbook(rows, outputPath ?? join10(projectRoot, ".collect-i18n", "collect-i18n-translations.xlsx"));
     const counts = status.counts;
     const unresolved = counts.pending + counts.running + counts.needs_agent + counts.needs_manual + counts.failed;
     const nextAction = counts.failed > 0 || String(status.status) === "failed" ? "failed" : String(status.status) !== "running" && unresolved > 0 ? "restart" : counts.pending > 0 || counts.running > 0 ? "deterministic_continue" : counts.needs_agent > 0 ? "agent" : counts.needs_manual > 0 ? "manual" : "complete";
@@ -104354,7 +104516,7 @@ agent.command("next").requiredOption("--session <id>").action(async (options, co
   });
 });
 agent.command("submit").requiredOption("--session <id>").requiredOption("--task <id>").requiredOption("--plan-file <file>").action(async (options, command) => {
-  const plan = parseTriggerPlan(JSON.parse(await readFile9(resolve13(options.planFile), "utf8")));
+  const plan = parseTriggerPlan(JSON.parse(await readFile10(resolve13(options.planFile), "utf8")));
   const store = await StateStore.open(projectOf(command));
   const task = store.task(options.task);
   if (!task || task.sessionId !== options.session) throw new Error(`\u4EFB\u52A1\u4E0D\u5C5E\u4E8E\u4F1A\u8BDD\uFF1A${options.task}`);

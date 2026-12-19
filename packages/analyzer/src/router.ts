@@ -4,7 +4,7 @@ import path from 'node:path'
 import type { RouteHint } from '@collect-i18n/core'
 import fg from 'fast-glob'
 
-import { collectRouteRecords, componentScriptInfo, concreteRoute, isRouterFile } from './router-ast.js'
+import { collectRouteRecords, componentScriptInfo, concreteRoute, isRouterFile, splitSource } from './router-ast.js'
 
 const ignoredDirectories = [
   '**/{node_modules,dist,coverage,.git,.collect-i18n,__tests__,__mocks__,tests,test,e2e}/**',
@@ -58,17 +58,6 @@ function resolveFile(root: string, files: Set<string>, from: string, specifier: 
     const index = path.join(target, 'index.' + ext)
     if (files.has(index)) return index
   }
-}
-
-function splitSource(file: string, source: string) {
-  if (!file.endsWith('.vue')) return { script: source, template: '' }
-  const scripts: string[] = []
-  const template = source.replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<(script|style)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, (_, type: string, body: string) => {
-      if (type.toLowerCase() === 'script') scripts.push(body)
-      return ''
-    })
-  return { script: scripts.join('\n'), template }
 }
 
 function linkedPaths(template: string, links: Set<string>): boolean {

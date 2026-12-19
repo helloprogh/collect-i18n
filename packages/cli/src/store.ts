@@ -478,6 +478,18 @@ export class StateStore {
     return projectId;
   }
 
+  /** Check the surrounding UI even for --key, keeping the session's source
+   * snapshot authoritative when an older session is resumed. */
+  captureSourceTexts(sessionId: string): Map<string, string> {
+    const rows = this.db.prepare(`
+      SELECT k.key_path, k.chinese FROM locale_keys k
+      JOIN sessions s ON s.project_id=k.project_id WHERE s.id=?
+      UNION ALL
+      SELECT key_path, chinese FROM session_locale_keys WHERE session_id=?
+    `).all(sessionId, sessionId) as Array<{ key_path: string; chinese: string }>;
+    return new Map(rows.map(row => [row.key_path, row.chinese]));
+  }
+
   assertSessionScope(sessionId: string, requested?: string[]): void {
     const expected = requested ?? (this.db.prepare(`
       SELECT key_path FROM locale_keys WHERE project_id=(SELECT project_id FROM sessions WHERE id=?)

@@ -352,6 +352,26 @@ SQLite、截图、独立浏览器配置、日志和隔离缓存位于 `~/.collec
 | `missing-export` | 对照实际导出名，修正模块路径和 `exportName` |
 | `attach-failed` | 实例已创建，检查是否提供可用的全局翻译后处理接口 |
 
+### 中文界面检查
+
+运行 `collect-i18n doctor --json` 可在启动浏览器前查看 `data.localePreflight`，包含浏览器首选语言、语言 Cookie 名和存储键名。探查不执行应用代码，也不返回 Cookie 或存储值。此时尚无实际界面，运行时会再检查渲染结果。
+
+1. `init` 和启动服务时会在项目 `src`、`app` 的 JS、TS、Vue 文件中查找语言设置，优先检查 i18n 模块和应用入口。已保存的显式配置优先，旧配置缺少的设置在内存中补充。自动识别有文件数量与大小限制，动态键、读取封装或账号偏好可能需要手动指定。
+2. Playwright 使用 `browser.locale`（默认 `zh-CN`）启动独立浏览器配置，在项目页面脚本执行前设置已识别或指定的语言 Cookie 和存储键。采集页会从 Vue I18n 已加载的语言包中选择简体中文，沿用项目自己的拼法，如 `zh_CN`、`zh-CN`、`zh-Hans` 或 `zh`。如果导航后仍检测到非中文，采集器会带上中文 `locale` 和 `lang` 参数再打开一次页面，兼容 Hash 路由。
+3. 自动、Agent 和手动采集都在截图前和写入文件前检查当前语言，并用中文源文案核对目标和视口内最多 12 个标记词条。即使只指定一个 Key，也会抽查周围未选中的词条。允许插值和纯数字等内容。发现语言不符或无法确认中文时，跳过截图并在任务错误中记录 `[locale_mismatch]`。请检查 `status.lastFailure`、`interactions` 或相应任务的错误信息。
+
+若项目从 `sessionStorage.getItem('ui.language')` 读取 `zh_CN`，可以在 `.collect-i18n/config.json` 的 `browser` 对象里加入以下字段。
+
+```json
+{
+  "localeStorage": [
+    { "area": "sessionStorage", "name": "ui.language", "value": "zh_CN" }
+  ]
+}
+```
+
+`area` 也支持 `localStorage`。显式指定 `localeStorage: []` 可关闭存储键自动填充。请只填写项目实际使用的语言偏好，勿填写凭据或用单个语言值覆盖复合设置。修改配置后重启采集服务再补拍。如果语言只能通过界面切换，在采集窗口选择简体中文后使用 `manual capture`。检查基于 Vue I18n 与页面中的标记词条，无法覆盖硬编码文本、图片中的文字及所有第三方控件。旧会话已经保存的截图不会自动重拍。
+
 ### 页面、交互与截图
 
 - **语言与登录** 采集器预设 `browser.locale`（默认 `zh-CN`），并在导航前重设 `browser.localeCookie`。`browser.cookies` 可加入非敏感 Cookie。需要登录时配置 `browser.login` 的路径和选择器，凭据建议用 `COLLECT_I18N_LOGIN_USERNAME`、`COLLECT_I18N_LOGIN_PASSWORD` 提供。登录失败时待处理任务转入 Agent 队列并记录原因。

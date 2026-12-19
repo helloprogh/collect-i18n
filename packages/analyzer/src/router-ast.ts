@@ -14,16 +14,16 @@ interface Module {
   mode?: Mode
 }
 
-function walk(node: Node, visit: (node: Node) => void): void {
-  visit(node)
+export function walk(node: Node, visit: (node: Node, parent?: Node) => void, parent?: Node): void {
+  visit(node, parent)
   for (const child of Object.values(node)) {
     if (Array.isArray(child)) {
-      for (const item of child) if (item?.type) walk(item, visit)
-    } else if (child?.type) walk(child, visit)
+      for (const item of child) if (item?.type) walk(item, visit, node)
+    } else if (child?.type) walk(child, visit, node)
   }
 }
 
-function literal(node?: Node): string | undefined {
+export function literal(node?: Node): string | undefined {
   if (node?.type === 'StringLiteral') return node.value
   if (node?.type === 'TemplateLiteral' && !node.expressions.length) return node.quasis[0]?.value.cooked ?? undefined
 }
@@ -43,7 +43,18 @@ export function isRouterFile(file: string): boolean {
   return /(?:^|[/\\])(?:routers?|routes?)(?:[/\\.]|$)/i.test(file)
 }
 
-function parseScript(file: string, source: string) {
+export function splitSource(file: string, source: string) {
+  if (!file.endsWith('.vue')) return { script: source, template: '' }
+  const scripts: string[] = []
+  const template = source.replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, (_, type: string, body: string) => {
+      if (type.toLowerCase() === 'script') scripts.push(body)
+      return ''
+    })
+  return { script: scripts.join('\n'), template }
+}
+
+export function parseScript(file: string, source: string) {
   try {
     return parse(source, {
       sourceType: 'unambiguous', errorRecovery: true, attachComment: false,

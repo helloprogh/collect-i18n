@@ -126,6 +126,25 @@ export class KeyRegistry {
     )
   }
 
+  /** Bounded context sample. The runner checks the selected key separately. */
+  sampleViewport(): Array<{ key: string; text: string }> {
+    this.flushMutations?.()
+    const result: Array<{ key: string; text: string }> = []
+    let visited = 0
+    for (const bindings of this.#bindings.values()) {
+      for (const binding of bindings) {
+        if (++visited > 96 || result.length >= 12) return result
+        const view = binding.element.ownerDocument.defaultView
+        const rect = binding.element.getBoundingClientRect()
+        if (!view || rect.right <= 0 || rect.bottom <= 0 || rect.left >= view.innerWidth || rect.top >= view.innerHeight) continue
+        if (!this.#isCurrent(binding) || !isVisible(binding.element)) continue
+        result.push({ key: binding.key, text: textFor(binding) })
+        break
+      }
+    }
+    return result
+  }
+
   getSnapshot(): KeyTargetSnapshot[] {
     this.flushMutations?.()
     return [...this.#bindings.values()].flatMap(bindings => [...bindings].filter(this.#isCurrent).map(snapshot))

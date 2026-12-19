@@ -93,6 +93,43 @@ describe('real browser Key-only collection', () => {
     if (root) await rm(root, { recursive: true, force: true })
   })
 
+  it('initializes only the configured settings and discards language changes during manual capture', async () => {
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('missing port')
+    const guarded = new BrowserCollector({
+      baseUrl: `http://127.0.0.1:${address.port}`, artifactDir,
+      userDataDir: path.join(root, 'guarded'), headless: true,
+      sourceTexts: new Map([['smoke.open', '打开']]),
+      localeStorage: [
+        { area: 'localStorage', name: 'companyLanguage', value: 'zh_CN' },
+        { area: 'sessionStorage', name: 'ui.locale', value: 'zh' },
+      ],
+    })
+    await guarded.start()
+    try {
+      await guarded.open('/')
+      const page = guarded.activePage
+      expect(await page.evaluate(() => [localStorage.getItem('companyLanguage'),
+        sessionStorage.getItem('ui.locale'), localStorage.getItem('lang')])).toEqual(['zh_CN', 'zh', null])
+      const before = await readdir(artifactDir)
+      const capture = page.screenshot.bind(page)
+      const screenshot = vi.spyOn(page, 'screenshot').mockImplementationOnce(async options => {
+        const bytes = await capture(options)
+        await page.evaluate(() => {
+          Object.assign(window, { __COLLECT_I18N_KEYS__: { locales: () => [{ active: 'en', chinese: false }] } })
+        })
+        return bytes
+      })
+      await expect(guarded.capture({ key: 'smoke.open' }, 'manual')).rejects.toMatchObject({ code: 'locale_mismatch' })
+      await expect(guarded.capture({ key: 'smoke.open' }, 'agent')).rejects.toMatchObject({ code: 'locale_mismatch' })
+      expect(screenshot).toHaveBeenCalledTimes(1)
+      expect(await readdir(artifactDir)).toEqual(before)
+      expect(await page.locator('[data-collect-i18n-capture-marker]').count()).toBe(0)
+    } finally {
+      await guarded.close()
+    }
+  })
+
   it('executes a plan with marker-bearing role names and persists Key-only evidence', async () => {
     const evidence = await collector.executePlan({
       version: 1, targetKey: 'smoke.dialog.title', route: '/',

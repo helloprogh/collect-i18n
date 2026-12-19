@@ -1,3 +1,4 @@
+import { inspectLocale, type LocaleState } from './locale.js'
 import type { KeyScanner } from './key-scanner.js'
 import { createKeyScanner } from './key-scanner.js'
 import { appendKeyMarker } from '@collect-i18n/marker'
@@ -73,6 +74,7 @@ type LegacyGlobal<T> = { postTranslation: PostTranslationHandler<T> | null }
 interface PageCapture {
   registry: KeyScanner['registry']
   rescan: KeyScanner['scan']
+  locales(selectChinese?: boolean): LocaleState[]
   destroy(): void
 }
 
@@ -99,6 +101,10 @@ export function attachI18nInstance<T>(instance: { global: PostTranslationCompose
   }
   const release = installI18nKeyCapture(composer)
   try {
+    // Only Playwright's collection page opts in, before the first Vue render.
+    if ((window as Window & { __COLLECT_I18N_ZH_CN__?: boolean }).__COLLECT_I18N_ZH_CN__) {
+      inspectLocale(global, true)
+    }
     if (!current) {
       const host = window as Window & { __COLLECT_I18N_KEYS__?: PageCapture }
       host.__COLLECT_I18N_KEYS__?.destroy()
@@ -106,6 +112,10 @@ export function attachI18nInstance<T>(instance: { global: PostTranslationCompose
       const api: PageCapture = {
         registry: scanner.registry,
         rescan: scanner.scan,
+        locales(selectChinese = false) {
+          return Array.from(releases.keys(), global => inspectLocale(global, selectChinese))
+            .filter((state): state is LocaleState => state !== undefined)
+        },
         destroy() {
           if (current !== api) return
           scanner.destroy()

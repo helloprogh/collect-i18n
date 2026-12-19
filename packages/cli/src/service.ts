@@ -11,6 +11,7 @@ import { collectI18nKeyPlugin, verifyExistingViteServer } from "@collect-i18n/vi
 import { BrowserCollector, collectorErrorCode, isBrowserGoneError, parseTriggerPlan, type MockRule } from "@collect-i18n/runner";
 import { exportTranslationWorkbook, htmlPathForWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
 import type { ProjectConfig } from "@collect-i18n/core";
+import { resolveBrowserSettings } from "./config.js";
 import { resolveStateRoot } from "./state-root.js";
 import { preferredAgentRoute, StateStore, type StoredTask, type TaskStatus } from "./store.js";
 import { acquireServiceLock, type AcquiredServiceLock } from "./service-lock.js";
@@ -266,8 +267,6 @@ export class LocalService {
   private executionTail: Promise<void> = Promise.resolve();
   private manualGeneration = 0;
   private manualActive = false;
-  // Locale guard: one recovery attempt per session (never per route).
-  private localeRecoveryAttempted = false;
   // One-shot deterministic login per session for gated apps (R-login).
   private loginCompleted = false;
   private deterministicRunning = false;
@@ -440,6 +439,7 @@ export class LocalService {
     const routerMode = session
       ? this.store!.projectRouterMode(String(session.project_id ?? ""))
       : undefined;
+    const browser = await resolveBrowserSettings(config);
     const collector = new BrowserCollector({
       baseUrl: this.appUrl,
       viteBase: this.viteBase,
@@ -452,26 +452,28 @@ export class LocalService {
       // Login-gated apps instead get a fresh profile per session: a leftover
       // auth token would redirect the login route and hide the login form's
       // own i18n keys from the deterministic pass.
-      userDataDir: config.browser.login
+      userDataDir: browser.login
         ? join(this.stateRoot, "browser-profile", "v1-login", sessionId)
         : join(this.stateRoot, "browser-profile", "v1"),
-      headless: config.browser.headless,
-      defaultTimeoutMs: config.browser.timeoutMs,
-      viewport: config.browser.viewport,
-      locale: config.browser.locale,
-      cookies: config.browser.cookies,
+      headless: browser.headless,
+      defaultTimeoutMs: browser.timeoutMs,
+      viewport: browser.viewport,
+      locale: browser.locale,
+      localeStorage: browser.localeStorage,
+      sourceTexts: config.locales.source === "zh-cn" ? this.store!.captureSourceTexts(sessionId) : undefined,
+      cookies: browser.cookies,
       // Re-injected before every navigation so the app cannot switch away
       // from the source locale after the profile was first provisioned.
-      localeCookie: config.browser.localeCookie,
-      channel: config.browser.channel ?? "chrome",
-      extraLoadingSelectors: config.browser.loadingSelectors,
-      loadingCropMarginPx: config.browser.loadingCropMarginPx,
-      loadingClearWaitMs: config.browser.loadingClearWaitMs,
+      localeCookie: browser.localeCookie,
+      channel: browser.channel ?? "chrome",
+      extraLoadingSelectors: browser.loadingSelectors,
+      loadingCropMarginPx: browser.loadingCropMarginPx,
+      loadingClearWaitMs: browser.loadingClearWaitMs,
       // browser.controls: append-only interaction-layer hints so custom
       // component libraries work without engine changes.
-      extraDropdownOptionSelectors: config.browser.controls?.dropdownOptionSelector?.split(","),
-      extraDialogSelectors: config.browser.controls?.dialogSelector?.split(","),
-      extraToastHostSelectors: config.browser.controls?.toastHostSelector?.split(","),
+      extraDropdownOptionSelectors: browser.controls?.dropdownOptionSelector?.split(","),
+      extraDialogSelectors: browser.controls?.dialogSelector?.split(","),
+      extraToastHostSelectors: browser.controls?.toastHostSelector?.split(","),
     });
     await collector.start();
     if (this.stopping) {
@@ -709,8 +711,8 @@ export class LocalService {
     let newlyCaptured = 0;
     collector.setMockRules([]);
     await collector.open(route);
-    let inspection = await collector.inspectRuntimeSettled(2_000);
-    let mountedKeys = new Set(this.inspectionMountedKeys(inspection));
+    const inspection = await collector.inspectRuntimeSettled(2_000);
+    const mountedKeys = new Set(this.inspectionMountedKeys(inspection));
     const groupIds = new Set(group.map((task) => task.id));
     // needs_manual joins the pool: dynamic-prefix keys created as manual can
     // be promoted automatically the moment their full instance actually
@@ -722,17 +724,6 @@ export class LocalService {
       (task) => !groupIds.has(task.id) && mountedKeys.has(task.keyPath),
     );
     const candidates = [...group, ...opportunistic];
-    // Locale guard: if the first route of the session renders sampled keys
-    // with anything but their zh-cn source text (an app that ignores both the
-    // navigator language and localStorage), retry that route once with
-    // explicit locale query parameters before any evidence is captured.
-    if (!this.localeRecoveryAttempted && this.renderedTextIsNotSourceLocale(inspection, candidates)) {
-      this.localeRecoveryAttempted = true;
-      const separator = route.includes("?") ? "&" : "?";
-      await collector.open(`${route}${separator}locale=zh-CN&lang=zh-CN`);
-      inspection = await collector.inspectRuntimeSettled(2_000);
-      mountedKeys = new Set(this.inspectionMountedKeys(inspection));
-    }
     const handledKeys = new Set<string>();
     // R2: one batched resolution + screenshot pass replaces per-key
     // waitForKey + capture for every mounted key.
@@ -820,35 +811,6 @@ export class LocalService {
       }
     }
     return newlyCaptured;
-  }
-
-  /**
-   * Compares rendered snapshot texts with the zh-cn source text of the same
-   * keys. Returns true only when the sample is large enough to be decisive
-   * and nothing matches its source text — i.e. the UI almost certainly
-   * rendered a different locale (typically English placeholders), which
-   * would make every screenshot unusable as translation evidence.
-   */
-  private renderedTextIsNotSourceLocale(
-    inspection: { snapshots: Array<{ key?: string; text?: string }> },
-    candidates: readonly TaskPoolEntry[],
-  ): boolean {
-    const chineseByKey = new Map(candidates.map((task) => [task.keyPath, task.chinese] as const));
-    let match = 0;
-    let mismatch = 0;
-    for (const snapshot of inspection.snapshots) {
-      if (!snapshot.key || typeof snapshot.text !== "string") continue;
-      const needle = snapshot.text.trim();
-      if (needle.length < 2) continue;
-      const chinese = chineseByKey.get(snapshot.key);
-      if (!chinese) continue;
-      // Interpolated keys never render their raw source text; skip them.
-      if (chinese.includes("{") || chinese.includes("$t")) continue;
-      if (needle === chinese.trim()) match += 1;
-      else mismatch += 1;
-      if (match > 0) break;
-    }
-    return match === 0 && mismatch >= 3;
   }
 
   private inspectionMountedKeys(inspection: {

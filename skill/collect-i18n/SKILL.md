@@ -36,7 +36,11 @@ Read [CLI protocol](references/cli-protocol.md) before operating the tool. Read 
 
 ## End-to-end workflow
 
-### 1. Prepare and start with one command
+### 1. Prepare and start
+
+Before starting the browser for a new project, run `doctor` and review `data.localePreflight`. Check the project's Vue I18n setup and language switcher if the language preference is unclear. Identify the actual cookie or storage name and Chinese locale spelling. Avoid guessing preference keys or editing business code. The browser's preferred language alone cannot confirm the rendered language.
+
+For a Chinese source session, check `status.lastFailure` and `interactions` for `[locale_mismatch]`. The collector discards unverified screenshots. If needed, use the application's language selector in the collection window or configure the verified `browser.localeCookie` or `browser.localeStorage` setting and restart the service before retrying. Do not count a missing image as a successful capture.
 
 When the user specifies individual translation keys, append `--key form.save form.cancel` (using their exact Key Paths) to `run` or a new `start`. For an existing session containing those keys, use `export --session <id> --key form.save form.cancel --output <absolute-xlsx-path>` to deliver only the requested rows. A selected session automatically retains its scope on export. Check `status.scope` and repeat the filter only when exporting a subset of a broader session. Report unknown keys or conflicting scopes without falling back to a full run.
 

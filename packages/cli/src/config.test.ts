@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProjectConfigSchema } from "@collect-i18n/core";
-import { configPath, createDefaultConfig, findAvailablePort, loadConfig, saveConfig } from "./config.js";
+import { configPath, createDefaultConfig, findAvailablePort, loadConfig, localePreflight, resolveBrowserSettings, saveConfig } from "./config.js";
 
 const roots: string[] = [];
 
@@ -104,6 +104,116 @@ describe("default project configuration", () => {
     await expect(createDefaultConfig(root)).resolves.toMatchObject({
       browser: { cookies: [], localeCookie: undefined },
     });
+  });
+
+  it("probes JS and Vue storage reads before initialization without executing the application", async () => {
+    const root = await project(`
+      throw new Error('the detector must not execute the application')
+      const LANG_KEY = 'vendor.uiLanguage'
+      const lang = window.localStorage.getItem(LANG_KEY) || 'en_US'
+    `, "main.js");
+    await writeFile(join(root, "src", "App.vue"), `
+      <script setup lang="ts">
+        const lang: string = sessionStorage.getItem('preferred-lang') ?? 'zh-Hans'
+        document.cookie = 'x-token=private; Path=/'
+        document.cookie = 'x-gde-locale=zh_CN; Path=/'
+      </script>
+    `);
+    const storage = [
+      { area: "sessionStorage", name: "preferred-lang", value: "zh-Hans" },
+      { area: "localStorage", name: "vendor.uiLanguage", value: "zh_CN" },
+    ];
+    expect(await localePreflight(root)).toEqual({
+      browserLocale: "zh-CN", localeCookie: "x-gde-locale",
+      localeStorage: storage.map(({ area, name }) => ({ area, name })),
+    });
+    await expect(readFile(configPath(root))).rejects.toMatchObject({ code: "ENOENT" });
+    const config = await createDefaultConfig(root);
+    expect(config.browser.localeCookie).toEqual({ name: "x-gde-locale", value: "zh_CN" });
+    expect(config.browser.localeStorage).toEqual(storage);
+    await saveConfig(config);
+    expect((await loadConfig(root)).browser.localeStorage).toEqual(storage);
+  });
+
+  it("prefers the cookie format used by a language switcher over the Composer locale", async () => {
+    const root = await project("const locale = readCookie('x-gde-locale') === 'en_US' ? 'en-US' : 'zh-CN'");
+    await writeFile(join(root, "src", "App.vue"), `
+      <script setup>
+        const cookieLocale = locale.value === 'zh-CN' ? 'en_US' : 'zh_CN'
+        document.cookie = \`x-gde-locale=\${cookieLocale}; path=/\`
+      </script>
+    `);
+    expect((await createDefaultConfig(root)).browser.localeCookie).toEqual({ name: "x-gde-locale", value: "zh_CN" });
+  });
+
+  it("recognizes an unquoted Chinese message key despite an English default", async () => {
+    const root = await project(`
+      const locale = localStorage.getItem('site-locale') || 'en-US'
+      createI18n({ locale, messages: { zh_CN: translations, 'en-US': english } })
+    `);
+    expect((await createDefaultConfig(root)).browser.localeStorage).toEqual([
+      { area: "localStorage", name: "site-locale", value: "zh_CN" },
+    ]);
+  });
+
+  it("backfills language settings in memory for existing configs and respects overrides", async () => {
+    const root = await project(`
+      const locale = localStorage.getItem('appLocale') === 'zh' ? 'zh-CN' : 'en-US'
+      const cookie = Cookies.get('site-language') === 'zh_cn'
+    `);
+    await mkdir(join(root, ".collect-i18n"));
+    const saved = JSON.stringify({ projectRoot: root, browser: { locale: "zh" } });
+    await writeFile(configPath(root), saved);
+    expect((await loadConfig(root)).browser.localeStorage).toBeUndefined();
+    expect(await resolveBrowserSettings(await loadConfig(root))).toMatchObject({
+      localeStorage: [{ area: "localStorage", name: "appLocale", value: "zh" }],
+      localeCookie: { name: "site-language", value: "zh_cn" },
+    });
+    expect(await readFile(configPath(root), "utf8")).toBe(saved);
+
+    const browser = {
+      locale: "zh",
+      localeCookie: { name: "company", value: "cookie-private" },
+      localeStorage: [{ area: "sessionStorage", name: "custom", value: "preferences-private" }],
+    };
+    await writeFile(configPath(root), JSON.stringify({ projectRoot: root, browser }));
+    expect(await resolveBrowserSettings(await loadConfig(root))).toMatchObject(browser);
+    expect(await localePreflight(root)).toEqual({
+      browserLocale: "zh", localeCookie: "company", localeStorage: [{ area: "sessionStorage", name: "custom" }],
+    });
+    await writeFile(configPath(root), JSON.stringify({
+      projectRoot: root, browser: { localeStorage: [], cookies: [{ name: "site-language", value: "custom" }] },
+    }));
+    const explicit = await resolveBrowserSettings(await loadConfig(root));
+    expect(explicit.localeStorage).toEqual([]);
+    expect(explicit.localeCookie).toBeUndefined();
+    expect(explicit.cookies).toEqual([{ name: "site-language", value: "custom" }]);
+  });
+
+  it("ignores non-locale data, JSON preferences, example strings, comments and test files", async () => {
+    const root = await project(`
+      const source = 'zh-CN'
+      const example = "localStorage.getItem('appLanguage')"
+      // sessionStorage.getItem('locale')
+      localStorage.getItem('language-token')
+      sessionStorage.getItem('languagePack')
+      JSON.parse(localStorage.getItem('locale') || '{}')
+      const raw = localStorage.getItem('companyLocale')
+      const preferences = JSON.parse(raw || '{}')
+      document.cookie = \`x-gde-token=\${source}; path=/\`
+      Cookies.get('auth-locale')
+    `);
+    await writeFile(join(root, "src", "i18n.spec.ts"), "localStorage.getItem('lang') || 'zh-CN'");
+    expect(await localePreflight(root)).toEqual({ browserLocale: "zh-CN", localeStorage: [] });
+  });
+
+  it("rejects unsupported storage areas and unknown storage fields", () => {
+    const storage = { name: "locale", value: "zh-CN", area: "sessionStorage" };
+    for (const entry of [{ ...storage, area: "cookie" }, { ...storage, other: true }, { ...storage, name: "" }]) {
+      expect(ProjectConfigSchema.safeParse({
+        projectRoot: "/project", browser: { localeStorage: [entry] },
+      }).success).toBe(false);
+    }
   });
 
   it("accepts backward-compatible custom loading selectors in the browser config", async () => {

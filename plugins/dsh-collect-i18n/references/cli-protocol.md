@@ -36,6 +36,8 @@ Failed output is written to stderr and has `ok: false`, `error.code`, `error.mes
 <CLI> stop --session <session-id>
 ```
 
+`doctor` reports `data.localePreflight.browserLocale`, the optional language cookie name in `localeCookie`, and `localeStorage` entries with `area` and `name`. This static check runs without opening a browser. Chinese capture sessions also inspect Vue I18n and rendered marker text before and after each screenshot. A task with `[locale_mismatch]` has no new screenshot. Verify the application's language selection and retry after switching to Simplified Chinese.
+
 `run` is the Skill default. It diagnoses, initializes or refreshes, starts or reuses the service, waits for deterministic work, and exports a progress workbook with a matching offline HTML file. It returns `sessionId`, `studioUrl`, `appUrl`, `deadlineAt`, `nextAction`, status, and workbook details. Foreground runs release their ports and omit the Studio URL. Use `start --session <id> --foreground` for a long-lived service when needed. On startup issues inspect `status.lastFailure` and the reported service log. Give the command enough time for the deterministic pass.
 
 `run` executes the specified interactions for the first selected Key. A plan file can instead supply one TriggerPlan or an ordered array for multiple targets. Read `interactions` and compare `status.scope` with the intended selection. `export --session <id>` preserves the session selection. An explicit `--key` can narrow it further.

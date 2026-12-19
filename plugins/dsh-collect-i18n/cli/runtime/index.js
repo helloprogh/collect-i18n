@@ -188,6 +188,24 @@ var KeyRegistry = class {
       (bindings) => [...bindings].filter((binding) => this.#isCurrent(binding) && isVisible(binding.element)).map(snapshot)
     );
   }
+  /** Bounded context sample. The runner checks the selected key separately. */
+  sampleViewport() {
+    this.flushMutations?.();
+    const result = [];
+    let visited = 0;
+    for (const bindings of this.#bindings.values()) {
+      for (const binding of bindings) {
+        if (++visited > 96 || result.length >= 12) return result;
+        const view = binding.element.ownerDocument.defaultView;
+        const rect = binding.element.getBoundingClientRect();
+        if (!view || rect.right <= 0 || rect.bottom <= 0 || rect.left >= view.innerWidth || rect.top >= view.innerHeight) continue;
+        if (!this.#isCurrent(binding) || !isVisible(binding.element)) continue;
+        result.push({ key: binding.key, text: textFor(binding) });
+        break;
+      }
+    }
+    return result;
+  }
   getSnapshot() {
     this.flushMutations?.();
     return [...this.#bindings.values()].flatMap((bindings) => [...bindings].filter(this.#isCurrent).map(snapshot));
@@ -454,6 +472,30 @@ function createKeyScanner(options = {}) {
   return { registry, api, scan, destroy: api.destroy };
 }
 
+// src/locale.ts
+function isSimplifiedChinese(locale) {
+  return /^zh(?:[-_]?hans)?(?:[-_]?cn)?$/i.test(locale);
+}
+function inspectLocale(global, selectChinese) {
+  const host = global;
+  const read = () => typeof host.locale === "string" ? host.locale : host.locale?.value;
+  let active = read();
+  if (typeof active !== "string") return;
+  if (selectChinese && !(isSimplifiedChinese(active) && host.availableLocales?.includes(active))) {
+    const choices = host.availableLocales?.filter(isSimplifiedChinese) ?? [];
+    const preferred = choices.find((code) => /^zh[-_]cn$/i.test(code)) ?? choices[0];
+    if (preferred) {
+      try {
+        if (typeof host.locale === "string") host.locale = preferred;
+        else if (host.locale) host.locale.value = preferred;
+      } catch {
+      }
+      active = read() ?? active;
+    }
+  }
+  return { active, chinese: isSimplifiedChinese(active) };
+}
+
 // src/key-capture.ts
 var installed = /* @__PURE__ */ new WeakMap();
 function installI18nKeyCapture(composer) {
@@ -520,6 +562,9 @@ function attachI18nInstance(instance) {
   }
   const release = installI18nKeyCapture(composer);
   try {
+    if (window.__COLLECT_I18N_ZH_CN__) {
+      inspectLocale(global, true);
+    }
     if (!current) {
       const host = window;
       host.__COLLECT_I18N_KEYS__?.destroy();
@@ -527,6 +572,9 @@ function attachI18nInstance(instance) {
       const api = {
         registry: scanner.registry,
         rescan: scanner.scan,
+        locales(selectChinese = false) {
+          return Array.from(releases.keys(), (global2) => inspectLocale(global2, selectChinese)).filter((state) => state !== void 0);
+        },
         destroy() {
           if (current !== api) return;
           scanner.destroy();

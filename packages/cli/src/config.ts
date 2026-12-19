@@ -1,6 +1,7 @@
-import { access, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { discoverLocaleSettings } from "@collect-i18n/analyzer";
 import { ProjectConfigSchema, type ProjectConfig } from "@collect-i18n/core";
 
 export const CONFIG_DIRECTORY = ".collect-i18n";
@@ -41,40 +42,10 @@ export async function findAvailablePort(preferredPort = 5173, attempts = 100): P
   throw new Error(`No available local port in ${preferredPort}-${preferredPort + attempts - 1}`);
 }
 
-async function detectLocaleCookies(projectRoot: string): Promise<Array<{ name: string; value: string }>> {
-  const sourceRoot = join(projectRoot, "src");
-  const files: string[] = [];
-  const visit = async (directory: string): Promise<void> => {
-    let entries;
-    try { entries = await readdir(directory, { withFileTypes: true }); }
-    catch { return; }
-    for (const entry of entries) {
-      const file = join(directory, entry.name);
-      if (entry.isDirectory()) await visit(file);
-      else if (/\.(?:vue|[cm]?[jt]sx?)$/iu.test(entry.name)) files.push(file);
-    }
-  };
-  await visit(sourceRoot);
-  let source = "";
-  for (const file of files) {
-    try {
-      const content = await readFile(file, "utf8");
-      if (source.length + content.length <= 2_000_000) source += `\n${content}`;
-    } catch { /* A transient unreadable source file is not a required prerequisite. */ }
-  }
-  const declaredName = source.match(/(?:LOCALE_COOKIE|localeCookie(?:Name)?)\s*=\s*['"]([^'"]+)['"]/u)?.[1];
-  const assigned = [...source.matchAll(/document\.cookie\s*=\s*`([^`]+)`/gu)]
-    .map((match) => match[1]?.match(/^([^=${};\s]+)=/u)?.[1])
-    .find(Boolean);
-  const name = declaredName ?? assigned;
-  const value = source.match(/['"](zh_CN)['"]/u)?.[1] ?? source.match(/['"](zh-CN)['"]/u)?.[1];
-  return name && value ? [{ name, value }] : [];
-}
-
 export async function createDefaultConfig(projectRootInput: string): Promise<ProjectConfig> {
   const projectRoot = resolve(projectRootInput);
   const appPort = await findAvailablePort();
-  const detectedLocaleCookies = await detectLocaleCookies(projectRoot);
+  const { localeCookie, localeStorage } = await discoverLocaleSettings(projectRoot);
   return ProjectConfigSchema.parse({
     version: 1,
     projectRoot,
@@ -88,8 +59,9 @@ export async function createDefaultConfig(projectRootInput: string): Promise<Pro
     browser: {
       headless: false,
       locale: "zh-CN",
-      cookies: detectedLocaleCookies,
-      localeCookie: detectedLocaleCookies[0],
+      cookies: localeCookie ? [localeCookie] : [],
+      localeCookie,
+      localeStorage: localeStorage.length ? localeStorage : undefined,
     },
     instrumentation: { enabled: true, devOnly: true },
   });
@@ -128,6 +100,32 @@ export async function loadConfig(projectRoot: string): Promise<ProjectConfig> {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`项目尚未初始化或配置无效：${file}\n${message}`);
   }
+}
+
+/** Only probe source files for a browser launch or an explicit doctor check.
+ * Export, import and already-running sessions can just read the config. */
+export async function resolveBrowserSettings(config: ProjectConfig): Promise<ProjectConfig["browser"]> {
+  const browser = { ...config.browser };
+  if (config.locales.source === "zh-cn" && (browser.localeCookie === undefined || browser.localeStorage === undefined)) {
+    const { localeCookie, localeStorage } = await discoverLocaleSettings(config.projectRoot);
+    if (localeCookie && !browser.cookies.some(cookie => cookie.name === localeCookie.name)) {
+      browser.localeCookie ??= localeCookie;
+    }
+    if (localeStorage.length) browser.localeStorage ??= localeStorage;
+  }
+  return browser;
+}
+
+/** Report the effective settings without exposing cookie or storage values. */
+export async function localePreflight(projectRoot: string) {
+  const settings = await exists(configPath(projectRoot))
+    ? await resolveBrowserSettings(await loadConfig(projectRoot))
+    : { locale: "zh-CN", ...await discoverLocaleSettings(projectRoot) };
+  return {
+    browserLocale: settings.locale,
+    localeCookie: settings.localeCookie?.name,
+    localeStorage: (settings.localeStorage ?? []).map(({ area, name }) => ({ area, name })),
+  };
 }
 
 export interface DoctorCheck {

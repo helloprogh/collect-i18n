@@ -67,6 +67,18 @@ export const ProjectConfigSchema = z
           })
           .strict()
           .optional(),
+        localeStorage: z
+          .array(
+            z
+              .object({
+                area: z.enum(['localStorage', 'sessionStorage']),
+                name: z.string().min(1).max(200),
+                value: z.string().min(1).max(4_000),
+              })
+              .strict(),
+          )
+          .max(20)
+          .optional(),
         timeoutMs: z.number().int().positive().default(15_000),
         loadingSelectors: z
           .array(z.string().min(1).max(200))
