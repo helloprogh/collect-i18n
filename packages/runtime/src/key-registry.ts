@@ -10,6 +10,7 @@ export interface KeyBinding {
 export interface KeyTargetSnapshot {
   key: string
   kind: 'marker'
+  attribute?: string
   text: string
   visible: boolean
   rect?: { x: number; y: number; width: number; height: number }
@@ -50,11 +51,19 @@ function textFor(binding: KeyBinding): string {
   return decodeKeyMarkers(valueFor(binding)).text.replaceAll('\u0000', '')
 }
 
+// Prefer rendered text (including an open tooltip) over the trigger's
+// title, and title over an accessible name on the same control.
+function capturePriority(binding: KeyBinding): number {
+  if (binding.source !== 'attribute') return 0
+  return binding.attribute === 'title' ? 1 : 2
+}
+
 function snapshot(binding: KeyBinding): KeyTargetSnapshot {
   const rect = binding.element.getBoundingClientRect()
   return {
     key: binding.key,
     kind: 'marker',
+    ...(binding.source === 'attribute' ? { attribute: binding.attribute } : {}),
     text: textFor(binding),
     visible: isVisible(binding.element),
     rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
@@ -75,6 +84,11 @@ export class KeyRegistry {
   readonly #isCurrent = (binding: KeyBinding): boolean =>
     binding.element.isConnected && !binding.element.closest('script,style,noscript,template')
       && (this.hasOrigin?.(binding) || decodeKeyMarkers(valueFor(binding)).keys.includes(binding.key))
+
+  #currentBindings(bindings?: Set<KeyBinding>): KeyBinding[] {
+    // Retain all candidates so the runner can skip offscreen elements.
+    return [...(bindings ?? [])].filter(this.#isCurrent).sort((a, b) => capturePriority(a) - capturePriority(b))
+  }
 
   register(binding: KeyBinding): void {
     let entries = this.#bindings.get(binding.key)
@@ -110,20 +124,17 @@ export class KeyRegistry {
 
   get(key: string): KeyEntry | undefined {
     this.flushMutations?.()
-    const bindings = new Set([...(this.#bindings.get(key) ?? [])].filter(this.#isCurrent))
+    const bindings = new Set(this.#currentBindings(this.#bindings.get(key)))
     return bindings.size ? { key, bindings, captured: this.#captured.has(key) } : undefined
   }
 
   getVisibleTargets(key: string): KeyTargetSnapshot[] {
     this.flushMutations?.()
-    return [...(this.#bindings.get(key) ?? [])].filter(binding => this.#isCurrent(binding) && isVisible(binding.element)).map(snapshot)
+    return this.#currentBindings(this.#bindings.get(key)).map(snapshot).filter(target => target.visible)
   }
 
   getAllVisibleTargets(): KeyTargetSnapshot[] {
-    this.flushMutations?.()
-    return [...this.#bindings.values()].flatMap(bindings =>
-      [...bindings].filter(binding => this.#isCurrent(binding) && isVisible(binding.element)).map(snapshot),
-    )
+    return this.getSnapshot().filter(target => target.visible)
   }
 
   /** Bounded context sample. The runner checks the selected key separately. */
@@ -147,7 +158,7 @@ export class KeyRegistry {
 
   getSnapshot(): KeyTargetSnapshot[] {
     this.flushMutations?.()
-    return [...this.#bindings.values()].flatMap(bindings => [...bindings].filter(this.#isCurrent).map(snapshot))
+    return [...this.#bindings.values()].flatMap(bindings => this.#currentBindings(bindings).map(snapshot))
   }
 
   getPendingKeys(): string[] {

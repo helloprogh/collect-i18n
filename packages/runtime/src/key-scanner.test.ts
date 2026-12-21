@@ -23,6 +23,40 @@ function createDom(html: string): JSDOM {
 }
 
 describe('Key DOM scanner', () => {
+  it('identifies a live title and invalidates a same-value rewrite without a new marker', () => {
+    const dom = createDom(`<button title="查看详情${encodeKeyMarker('detail.tip')}">?</button>`)
+    const { document } = dom.window
+    const scanner = createKeyScanner({ document })
+    const button = document.querySelector('button')!
+    expect(button.title).toBe('查看详情')
+    expect(scanner.api.targets('detail.tip')).toMatchObject([
+      { attribute: 'title', text: '查看详情', visible: true },
+    ])
+    scanner.scan()
+    expect(scanner.api.getSnapshot()[0]).toMatchObject({ key: 'detail.tip', attribute: 'title' })
+    button.title = '查看详情'
+    expect(scanner.api.targets('detail.tip')).toEqual([])
+    scanner.destroy()
+  })
+
+  it('prefers rendered tooltip text over title, then title over aria-label while keeping all candidates', async () => {
+    const marker = encodeKeyMarker('detail.tip')
+    const dom = createDom(`<button aria-label="查看详情${marker}" title="查看详情${marker}">?</button>
+      <div role="tooltip" hidden>查看详情${marker}</div>`)
+    const { document } = dom.window
+    const scanner = createKeyScanner({ document })
+    const tooltip = document.querySelector<HTMLElement>('[role="tooltip"]')!
+    expect(scanner.api.targets('detail.tip').map(target => target.attribute)).toEqual(['title', 'aria-label'])
+    tooltip.hidden = false
+    expect(scanner.api.targets().map(target => target.attribute)).toEqual([undefined, 'title', 'aria-label'])
+    expect(await scanner.api.waitForKey('detail.tip')).not.toHaveProperty('attribute')
+    tooltip.remove()
+    expect(scanner.api.targets('detail.tip')[0]?.attribute).toBe('title')
+    document.querySelector('button')!.removeAttribute('title')
+    expect(scanner.api.targets('detail.tip')).toMatchObject([{ attribute: 'aria-label', text: '查看详情' }])
+    scanner.destroy()
+  })
+
   it('cleans accessible names and button captions without placing keys in the DOM', async () => {
     const dom = createDom(`<main>
       <button aria-label="创建${encodeKeyMarker('create.aria')}">添加${encodeKeyMarker('create.text')}</button>
@@ -37,6 +71,10 @@ describe('Key DOM scanner', () => {
     expect(button.getAttribute('aria-label')).toBe('创建')
     expect(button.textContent).toBe('添加')
     expect(document.querySelector('input')!.value).toBe('确定')
+    expect(scanner.api.targets('submit')[0]?.attribute).toBe('value')
+    expect(scanner.api.targets('hint')[0]?.attribute).toBe('placeholder')
+    expect(scanner.api.targets('avatar')[0]?.attribute).toBe('alt')
+    expect(scanner.api.targets('create.text')[0]).not.toHaveProperty('attribute')
     expect(document.body.innerHTML).not.toMatch(/[\u2060-\u2064]|create\.aria|create\.text/)
     button.className = 'active'
     await Promise.resolve()
@@ -125,6 +163,7 @@ describe('Key DOM scanner', () => {
     const scanner = createKeyScanner({ document: dom.window.document })
     expect(scanner.api.targets('old')).toEqual([])
     expect(scanner.api.targets('new')).toHaveLength(1)
+    expect(scanner.api.targets('new')[0]).not.toHaveProperty('attribute')
     scanner.destroy()
   })
 

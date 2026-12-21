@@ -429,4 +429,5 @@ collect-i18n run --json --locale-file "$LOCALE_FILE" --key "$KEY"
 - **识别与清理** 采集器按完整 Key 标记识别节点。解码后清理文本和展示属性里的标记，包括 `aria-label`、`aria-description`、`aria-placeholder`、`aria-valuetext`、`title` 和 `placeholder`。Key 与节点的对应关系保留在内存中。可编辑表单的实时值只读，避免改变输入内容或光标。
 - **自动交互** 自动采集会滚动页面、展开树和下拉面板，并尝试打开弹窗、悬停菜单或提示、切换页签和点击按钮。请使用隔离测试环境。`browser.sweep.enabled: false` 关闭控件和交互扫描，`interactionEnabled: false` 仅关闭通用交互扫描。`unsafeButtonPattern` 可补充要跳过的按钮文字正则。
 - **控件适配** `browser.sweep` 下可覆盖 `treeExpandSelector`、`paginationNextSelector`、`deepWidgetSelector`、`closePopperSelector`。`browser.controls` 下可用 `dropdownOptionSelector`、`dialogSelector`、`toastHostSelector` 追加控件选择器。
+- **原生 `title` 提示** 浏览器原生气泡位于网页截图范围之外。命中可见控件的 `title` 属性时，采集器在红框旁用标有 `title` 的临时标注展示当前属性原文，并在截图后移除。标注不改写控件，截图前后都会重新核对属性和 Key。若同一 Key 已有视口内可见的页面文本（如组件的 Tooltip），优先高亮页面文本。仅悬停后才渲染的组件提示可用 `--hover` 触发。
 - **截图范围** 截图保留完整浏览器视口和目标高亮，小图标和弹窗也保留周边界面。其他区域存在加载提示时不会裁剪截图。`browser.loadingCropMarginPx` 仅兼容旧配置。可在 `browser.loadingSelectors` 追加遮罩选择器。若目标在 `browser.loadingClearWaitMs`（默认 5000 毫秒）后仍被遮挡，本次截图失败，等待重试或人工处理。

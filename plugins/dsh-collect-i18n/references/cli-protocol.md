@@ -68,6 +68,8 @@ The file replaces the session's full set of language preferences. Include all re
 
 ### Running and resuming
 
+For a native HTML `title`, the browser's own bubble is outside the page screenshot. When `evidence.attribute` is `title`, the collector adds the live attribute text beside the highlighted control in a temporary annotation labeled `title`. Do not recreate the bubble in the target application. For a component tooltip rendered on hover, use the real trigger and wait for its visible Key. Visible DOM text takes priority over an attribute on the same Key.
+
 Playwright always captures headlessly. The collector ignores legacy `browser.headless: false` on load and leaves the file unchanged. `--foreground` only controls the service process.
 
 `run` is the Skill default. It diagnoses, initializes or refreshes, starts or reuses the service, waits for deterministic work, and exports a progress workbook with a matching offline HTML file. It returns `sessionId`, `studioUrl`, `appUrl`, `deadlineAt`, `nextAction`, status, and workbook details. Foreground runs release their ports and omit the Studio URL. Use `start --session <id> --foreground` for a long-lived service when needed. On startup issues inspect `status.lastFailure` and the reported service log. Give the command enough time for the deterministic pass.

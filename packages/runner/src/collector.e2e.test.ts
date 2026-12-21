@@ -36,6 +36,12 @@ describe('real browser Key-only collection', () => {
           element.setAttribute('aria-label', appendKeyMarker(element.getAttribute('aria-label'), element.dataset.fixtureAriaKey));
           element.removeAttribute('data-fixture-aria-key');
         });
+        document.querySelectorAll('[data-fixture-title-key]').forEach(element => {
+          const key = element.dataset.fixtureTitleKey;
+          element.title = appendKeyMarker(element.title, key);
+          element.addEventListener('update-title', () => { element.title = appendKeyMarker('另存为', key); });
+          element.removeAttribute('data-fixture-title-key');
+        });
         createKeyScanner();`, resolveDir: path.dirname(runtimePath) },
       bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2022',
       alias: { '@collect-i18n/marker': markerPath },
@@ -61,7 +67,9 @@ describe('real browser Key-only collection', () => {
           </section>
           <dialog id="confirm">
             <p>继续保存？</p>
-            <button data-fixture-aria-key="smoke.dialog.confirm" aria-label="确定" style="width:16px;height:16px;padding:0">✓</button>
+            <button data-fixture-aria-key="smoke.dialog.confirm" aria-label="确定" style="width:16px;height:16px;padding:0"
+              data-fixture-title-key="smoke.icon.tip" title="保存 &lt;b&gt;副本&lt;/b&gt; &amp; 分享">✓</button>
+            <span role="tooltip" hidden data-fixture-key="smoke.icon.tip">保存副本并分享</span>
           </dialog>
           <p id="plain" data-i18n-key="plain.key">采集烟测</p>
           <p id="hidden" hidden data-fixture-key="hidden.key">采集烟测</p>
@@ -362,6 +370,82 @@ describe('real browser Key-only collection', () => {
     }, { png: bytes.toString('base64'), rect: evidence.rect })
     expect(border).toEqual([239, 68, 68, 255])
     expect(await page.locator('[data-collect-i18n-capture-marker]').count()).toBe(0)
+  })
+
+  it('shows native title text beside a corner icon above the modal, preferring a visible DOM tooltip', async () => {
+    await collector.open('/')
+    const page = collector.activePage
+    const key = 'smoke.icon.tip'
+    const title = '保存 <b>副本</b> & 分享'
+    const button = page.locator('#confirm button')
+    await page.locator('#confirm').evaluate(element => {
+      const dialog = element as HTMLDialogElement
+      dialog.style.cssText = 'position:fixed;inset:auto 0 0 auto;margin:0;padding:6px;text-align:right'
+      dialog.showModal()
+    })
+    const inspect = () => page.evaluate(async () => {
+      const note = document.querySelector<HTMLElement>('[data-collect-i18n-capture-marker] [data-collect-i18n-title]')
+      if (!note) return null
+      const button = document.querySelector<HTMLButtonElement>('#confirm button')!
+      const icon = button.getBoundingClientRect()
+      const box = note.getBoundingClientRect()
+      // Detect clipping by the top-layer popover as well as the viewport.
+      const ratio = await new Promise<number>(resolve => {
+        const observer = new IntersectionObserver(([entry]) => {
+          observer.disconnect()
+          resolve(entry!.intersectionRatio)
+        })
+        observer.observe(note)
+      })
+      return {
+        title: button.title, text: note.textContent, ratio,
+        visible: box.width > 0 && box.height > 0 && note.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }),
+        topLayer: Boolean(note.closest(':popover-open')),
+        overlaps: box.left < icon.right && box.right > icon.left && box.top < icon.bottom && box.bottom > icon.top,
+      }
+    })
+    const frames: Awaited<ReturnType<typeof inspect>>[] = []
+    const capture = page.screenshot.bind(page)
+    const spy = vi.spyOn(page, 'screenshot').mockImplementation(async options => {
+      frames.push(await inspect())
+      return capture(options)
+    })
+    try {
+      const evidence = await collector.listenAndCapture(key, 1_000)
+      expect(frames[0]).toMatchObject({ title, visible: true, topLayer: true, overlaps: false })
+      expect(frames[0]?.text).toMatch(/title/i)
+      expect(frames[0]?.text).toContain(title)
+      expect(frames[0]?.ratio).toBeGreaterThan(0.99)
+      expect(evidence).toMatchObject({ binding: 'marker', attribute: 'title', text: title, rect: { width: 16, height: 16 } })
+      expect(await button.getAttribute('title')).toBe(title)
+      expect(await page.locator('[data-collect-i18n-capture-marker], [data-collect-i18n-title]').count()).toBe(0)
+
+      await button.evaluate(element => element.addEventListener('mouseenter', () => {
+        document.querySelector<HTMLElement>('#confirm [role=tooltip]')!.hidden = false
+      }))
+      await button.hover()
+      const tooltip = await collector.capture({ key }, 'agent')
+      expect(tooltip.text).toBe('保存副本并分享')
+      expect(frames[1]).toBeNull()
+    } finally { spy.mockRestore() }
+  })
+
+  it('discards the annotation if the same Key receives a different title during capture', async () => {
+    await collector.open('/')
+    const page = collector.activePage
+    await page.locator('#confirm').evaluate(dialog => (dialog as HTMLDialogElement).showModal())
+    const before = await readdir(artifactDir)
+    const screenshot = page.screenshot.bind(page)
+    const spy = vi.spyOn(page, 'screenshot').mockImplementationOnce(async options => {
+      const bytes = await screenshot(options)
+      await page.locator('#confirm button').dispatchEvent('update-title')
+      return bytes
+    })
+    try {
+      await expect(collector.capture({ key: 'smoke.icon.tip' })).rejects.toMatchObject({ code: 'target_changed' })
+      expect(await readdir(artifactDir)).toEqual(before)
+      expect(await page.locator('[data-collect-i18n-title]').count()).toBe(0)
+    } finally { spy.mockRestore() }
   })
 
   it('cleans up the highlight and never asks Playwright to write a late screenshot on timeout', async () => {

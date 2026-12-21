@@ -404,6 +404,8 @@ export const SessionSummarySchema = z
 export const EvidenceSchema = z
   .object({
     key: z.string().min(1),
+    binding: z.literal('marker').optional(),
+    attribute: z.string().min(1).optional(),
     text: z.string(),
     route: z.string().min(1),
     rect: BoundingBoxSchema,

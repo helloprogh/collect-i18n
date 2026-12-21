@@ -97565,6 +97565,8 @@ var SessionSummarySchema = external_exports.object({
 }).strict();
 var EvidenceSchema = external_exports.object({
   key: external_exports.string().min(1),
+  binding: external_exports.literal("marker").optional(),
+  attribute: external_exports.string().min(1).optional(),
   text: external_exports.string(),
   route: external_exports.string().min(1),
   rect: BoundingBoxSchema,
@@ -100707,12 +100709,49 @@ var BrowserCollector = class {
           markerElement.style.cssText += ";margin:0;padding:0;background:transparent;right:auto;bottom:auto";
           markerElement.showPopover();
         }
+        if (target2.attribute === "title" && target2.text.trim()) {
+          markerElement.style.overflow = "visible";
+          const note = document.createElement("div");
+          note.dataset.collectI18nTitle = "true";
+          note.style.cssText = [
+            "all:initial;position:fixed;left:0;top:0;pointer-events:none;box-sizing:border-box",
+            "display:flex;align-items:flex-start;gap:9px;width:max-content;max-width:min(460px,100vw - 24px)",
+            "padding:9px 12px;border-radius:7px;background:#172033;color:#fff",
+            "font:500 16px/24px system-ui,sans-serif;box-shadow:0 3px 12px #0f172a33"
+          ].join(";");
+          const tag = document.createElement("span");
+          tag.style.cssText = "all:initial;pointer-events:none;font:600 13px/22px monospace;color:#e2e8f0;background:#334155;border-radius:4px;padding:0 6px;margin-top:1px";
+          tag.textContent = "title";
+          const value = document.createElement("span");
+          value.style.cssText = "all:unset;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0";
+          value.dir = "auto";
+          value.textContent = target2.text;
+          note.append(tag, value);
+          markerElement.append(note);
+          const { x, y, width, height } = target2.rect;
+          const gap = 12;
+          if (note.offsetHeight > innerHeight - gap * 2) note.style.maxWidth = "calc(100vw - 24px)";
+          const box = note.getBoundingClientRect();
+          const above = y - gap - box.height;
+          const below = y + height + gap;
+          let left = x + (width - box.width) / 2;
+          let top = below;
+          if (below + box.height > innerHeight - gap) {
+            top = above;
+            if (above < gap) {
+              left = x + width + gap + box.width <= innerWidth - gap ? x + width + gap : x - gap - box.width;
+              top = y + (height - box.height) / 2;
+            }
+          }
+          note.style.left = `${Math.max(gap, Math.min(left, innerWidth - box.width - gap))}px`;
+          note.style.top = `${Math.max(gap, Math.min(top, innerHeight - box.height - gap))}px`;
+        }
         await new Promise((resolveFrame) => {
           requestAnimationFrame(() => requestAnimationFrame(() => resolveFrame()));
         });
         const live = (collector?.targets?.(target2.key) ?? []).some((candidate) => {
           const box = candidate.rect;
-          return candidate.key === target2.key && candidate.kind === "marker" && candidate.visible === true && box && Math.abs(box.x - target2.rect.x) <= 1 && Math.abs(box.y - target2.rect.y) <= 1 && Math.abs(box.width - target2.rect.width) <= 1 && Math.abs(box.height - target2.rect.height) <= 1;
+          return candidate.key === target2.key && candidate.kind === "marker" && candidate.visible === true && box && candidate.attribute === target2.attribute && (target2.attribute !== "title" || candidate.text === target2.text) && Math.abs(box.x - target2.rect.x) <= 1 && Math.abs(box.y - target2.rect.y) <= 1 && Math.abs(box.width - target2.rect.width) <= 1 && Math.abs(box.height - target2.rect.height) <= 1;
         });
         if (!live || location.href !== target2.route) throw new Error("Live key marker changed before capture");
         const isLoadingAt = (element) => {
@@ -100822,6 +100861,7 @@ var BrowserCollector = class {
           return {
             key: candidate.key ?? targetKey2,
             binding: candidate.kind,
+            ...candidate.attribute ? { attribute: candidate.attribute } : {},
             text: candidate.text ?? "",
             route: location.href,
             rect: { x: candidate.rect.x, y: candidate.rect.y, width: candidate.rect.width, height: candidate.rect.height }
@@ -100863,6 +100903,7 @@ var BrowserCollector = class {
         result.push({
           key,
           binding: candidate.kind,
+          ...candidate.attribute ? { attribute: candidate.attribute } : {},
           text: candidate.text ?? "",
           route: location.href,
           rect: { x: candidate.rect.x, y: candidate.rect.y, width: candidate.rect.width, height: candidate.rect.height }
@@ -100899,6 +100940,9 @@ var BrowserCollector = class {
     const [target] = await this.captureVisibleTargets([key]);
     if (!target) {
       throw new CollectorError("key_not_found", `No visible live marker for i18n key: ${key}`, { key });
+    }
+    if (expected && (target.attribute !== expected.attribute || expected.attribute === "title" && target.text !== expected.text)) {
+      throw new CollectorError("target_changed", `Live attribute changed while capturing i18n key: ${key}`, { key });
     }
     if (expected && (target.route !== expected.route || !sameRectIn(target.rect, [expected.rect]))) {
       throw new CollectorError("target_changed", `Live marker moved while capturing i18n key: ${key}`, { key });

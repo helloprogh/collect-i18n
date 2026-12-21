@@ -59,6 +59,7 @@ export interface BrowserCollectorOptions {
 export interface RuntimeTargetSnapshot {
   key: string;
   binding?: string;
+  attribute?: string;
   text: string;
   route: string;
   rect: { x: number; y: number; width: number; height: number };
@@ -186,6 +187,7 @@ export function captureMarkerSpec(
 interface RuntimeMarkerTarget {
   key: string;
   kind: "marker";
+  attribute?: string;
   text: string;
   visible: boolean;
   rect?: RuntimeTargetSnapshot["rect"];
@@ -1522,6 +1524,48 @@ export class BrowserCollector {
           markerElement.style.cssText += ";margin:0;padding:0;background:transparent;right:auto;bottom:auto";
           markerElement.showPopover();
         }
+        // Native title bubbles are browser chrome, outside Playwright's
+        // screenshot. Label the actual live attribute as part of our marker,
+        // never as application content or a substitute for a matching Key.
+        if (target.attribute === "title" && target.text.trim()) {
+          markerElement.style.overflow = "visible";
+          const note = document.createElement("div");
+          note.dataset.collectI18nTitle = "true";
+          note.style.cssText = [
+            "all:initial;position:fixed;left:0;top:0;pointer-events:none;box-sizing:border-box",
+            "display:flex;align-items:flex-start;gap:9px;width:max-content;max-width:min(460px,100vw - 24px)",
+            "padding:9px 12px;border-radius:7px;background:#172033;color:#fff",
+            "font:500 16px/24px system-ui,sans-serif;box-shadow:0 3px 12px #0f172a33",
+          ].join(";");
+          const tag = document.createElement("span");
+          tag.style.cssText = "all:initial;pointer-events:none;font:600 13px/22px monospace;color:#e2e8f0;background:#334155;border-radius:4px;padding:0 6px;margin-top:1px";
+          tag.textContent = "title";
+          const value = document.createElement("span");
+          value.style.cssText = "all:unset;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0";
+          value.dir = "auto";
+          value.textContent = target.text;
+          note.append(tag, value);
+          markerElement.append(note);
+
+          const { x, y, width, height } = target.rect;
+          const gap = 12;
+          if (note.offsetHeight > innerHeight - gap * 2) note.style.maxWidth = "calc(100vw - 24px)";
+          const box = note.getBoundingClientRect();
+          const above = y - gap - box.height;
+          const below = y + height + gap;
+          let left = x + (width - box.width) / 2;
+          let top = below;
+          if (below + box.height > innerHeight - gap) {
+            top = above;
+            if (above < gap) {
+              // A tall target can leave space only on its sides.
+              left = x + width + gap + box.width <= innerWidth - gap ? x + width + gap : x - gap - box.width;
+              top = y + (height - box.height) / 2;
+            }
+          }
+          note.style.left = `${Math.max(gap, Math.min(left, innerWidth - box.width - gap))}px`;
+          note.style.top = `${Math.max(gap, Math.min(top, innerHeight - box.height - gap))}px`;
+        }
         // F4: double requestAnimationFrame -- after the marker is painted and
         // any in-flight layout work settles, the gate below observes the same
         // frame the screenshot will capture.
@@ -1531,6 +1575,7 @@ export class BrowserCollector {
         const live = (collector?.targets?.(target.key) ?? []).some(candidate => {
           const box = candidate.rect;
           return candidate.key === target.key && candidate.kind === "marker" && candidate.visible === true && box &&
+            candidate.attribute === target.attribute && (target.attribute !== "title" || candidate.text === target.text) &&
             Math.abs(box.x - target.rect.x) <= 1 && Math.abs(box.y - target.rect.y) <= 1 &&
             Math.abs(box.width - target.rect.width) <= 1 && Math.abs(box.height - target.rect.height) <= 1;
         });
@@ -1673,6 +1718,7 @@ export class BrowserCollector {
           return {
             key: candidate.key ?? targetKey,
             binding: candidate.kind,
+            ...(candidate.attribute ? { attribute: candidate.attribute } : {}),
             text: candidate.text ?? '',
             route: location.href,
             rect: { x: candidate.rect.x, y: candidate.rect.y, width: candidate.rect.width, height: candidate.rect.height },
@@ -1721,6 +1767,7 @@ export class BrowserCollector {
         result.push({
           key,
           binding: candidate.kind,
+          ...(candidate.attribute ? { attribute: candidate.attribute } : {}),
           text: candidate.text ?? '',
           route: location.href,
           rect: { x: candidate.rect.x, y: candidate.rect.y, width: candidate.rect.width, height: candidate.rect.height },
@@ -1769,6 +1816,10 @@ export class BrowserCollector {
     const [target] = await this.captureVisibleTargets([key]);
     if (!target) {
       throw new CollectorError("key_not_found", `No visible live marker for i18n key: ${key}`, { key });
+    }
+    if (expected && (target.attribute !== expected.attribute ||
+        (expected.attribute === "title" && target.text !== expected.text))) {
+      throw new CollectorError("target_changed", `Live attribute changed while capturing i18n key: ${key}`, { key });
     }
     if (expected && (target.route !== expected.route || !sameRectIn(target.rect, [expected.rect]))) {
       throw new CollectorError("target_changed", `Live marker moved while capturing i18n key: ${key}`, { key });

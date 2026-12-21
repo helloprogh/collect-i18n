@@ -18,6 +18,11 @@ describe('Key-centric boundary contracts', () => {
     expect(EvidenceSchema.parse({ ...evidence, source })).toEqual({ ...evidence, source })
   })
 
+  it('retains the attribute that supplied the live marker', () => {
+    const title = { ...evidence, binding: 'marker', attribute: 'title' }
+    expect(EvidenceSchema.parse(title)).toEqual(title)
+  })
+
   it('still requires exact Key identity and screenshot content identity', () => {
     expect(EvidenceSchema.safeParse({ ...evidence, key: '' }).success).toBe(false)
     expect(EvidenceSchema.safeParse({ ...evidence, screenshotSha256: undefined }).success).toBe(false)
