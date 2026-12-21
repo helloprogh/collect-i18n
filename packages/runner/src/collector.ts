@@ -1524,13 +1524,14 @@ export class BrowserCollector {
           markerElement.style.cssText += ";margin:0;padding:0;background:transparent;right:auto;bottom:auto";
           markerElement.showPopover();
         }
-        // Native title bubbles are browser chrome, outside Playwright's
-        // screenshot. Label the actual live attribute as part of our marker,
-        // never as application content or a substitute for a matching Key.
-        if (target.attribute === "title" && target.text.trim()) {
+        // The runtime only exposes text-bearing ARIA attributes, never ID
+        // references or states. Show that live text on the aria-hidden marker
+        // so the control's accessible name and description stay untouched.
+        const { attribute } = target;
+        if ((attribute === "title" || attribute === "alt" || attribute?.startsWith("aria-")) && target.text.trim()) {
           markerElement.style.overflow = "visible";
           const note = document.createElement("div");
-          note.dataset.collectI18nTitle = "true";
+          note.dataset.collectI18nAttribute = attribute;
           note.style.cssText = [
             "all:initial;position:fixed;left:0;top:0;pointer-events:none;box-sizing:border-box",
             "display:flex;align-items:flex-start;gap:9px;width:max-content;max-width:min(460px,100vw - 24px)",
@@ -1538,8 +1539,11 @@ export class BrowserCollector {
             "font:500 16px/24px system-ui,sans-serif;box-shadow:0 3px 12px #0f172a33",
           ].join(";");
           const tag = document.createElement("span");
-          tag.style.cssText = "all:initial;pointer-events:none;font:600 13px/22px monospace;color:#e2e8f0;background:#334155;border-radius:4px;padding:0 6px;margin-top:1px";
-          tag.textContent = "title";
+          tag.style.cssText = [
+            "all:initial;pointer-events:none;flex:none;max-width:100%;box-sizing:border-box",
+            "font:600 13px/22px monospace;color:#e2e8f0;background:#334155;border-radius:4px;padding:0 6px;margin-top:1px",
+          ].join(";");
+          tag.textContent = attribute;
           const value = document.createElement("span");
           value.style.cssText = "all:unset;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0";
           value.dir = "auto";
@@ -1549,22 +1553,49 @@ export class BrowserCollector {
 
           const { x, y, width, height } = target.rect;
           const gap = 12;
+          // Keep long ARIA names from squeezing the translation to a column
+          // of single characters on narrow viewports.
+          if (tag.offsetWidth + 160 > innerWidth - gap * 2) {
+            note.style.flexDirection = "column";
+            note.style.gap = "4px";
+            tag.style.overflowWrap = "anywhere";
+          }
           if (note.offsetHeight > innerHeight - gap * 2) note.style.maxWidth = "calc(100vw - 24px)";
           const box = note.getBoundingClientRect();
-          const above = y - gap - box.height;
-          const below = y + height + gap;
-          let left = x + (width - box.width) / 2;
-          let top = below;
-          if (below + box.height > innerHeight - gap) {
-            top = above;
-            if (above < gap) {
-              // A tall target can leave space only on its sides.
-              left = x + width + gap + box.width <= innerWidth - gap ? x + width + gap : x - gap - box.width;
-              top = y + (height - box.height) / 2;
+          const maxX = innerWidth - box.width - gap;
+          const maxY = innerHeight - box.height - gap;
+          const centerX = Math.max(gap, Math.min(x + (width - box.width) / 2, maxX));
+          const centerY = Math.max(gap, Math.min(y + (height - box.height) / 2, maxY));
+          const positions = [
+            { left: centerX, top: y + height + gap },
+            { left: x + width + gap, top: centerY },
+            { left: centerX, top: y - gap - box.height },
+            { left: x - gap - box.width, top: centerY },
+          ].filter(p => p.left >= gap && p.left <= maxX && p.top >= gap && p.top <= maxY);
+          // Probe a bounded grid under the pointer-transparent annotation.
+          // Prefer empty space without walking the application's entire DOM.
+          const empty = new Set<Element>();
+          const rows = Math.min(4, Math.ceil(box.height / 18));
+          const cols = Math.min(20, Math.ceil(box.width / 24));
+          const clear = positions.find(({ left, top }) => {
+            for (let row = 0; row <= rows; row++) {
+              const py = top + 1 + (box.height - 2) * row / rows;
+              for (let col = 0; col <= cols; col++) {
+                const px = left + 1 + (box.width - 2) * col / cols;
+                const el = document.elementFromPoint(px, py);
+                if (!el || empty.has(el)) continue;
+                if (el.closest('button,input,select,textarea,a,img,svg,canvas,[role="button"]')) return false;
+                for (const node of el.childNodes) {
+                  if (node.nodeType === Node.TEXT_NODE && node.textContent?.trim()) return false;
+                }
+                empty.add(el);
+              }
             }
-          }
-          note.style.left = `${Math.max(gap, Math.min(left, innerWidth - box.width - gap))}px`;
-          note.style.top = `${Math.max(gap, Math.min(top, innerHeight - box.height - gap))}px`;
+            return true;
+          });
+          const position = clear ?? positions[0] ?? { left: centerX, top: Math.max(gap, maxY) };
+          note.style.left = `${position.left}px`;
+          note.style.top = `${position.top}px`;
         }
         // F4: double requestAnimationFrame -- after the marker is painted and
         // any in-flight layout work settles, the gate below observes the same
@@ -1575,7 +1606,7 @@ export class BrowserCollector {
         const live = (collector?.targets?.(target.key) ?? []).some(candidate => {
           const box = candidate.rect;
           return candidate.key === target.key && candidate.kind === "marker" && candidate.visible === true && box &&
-            candidate.attribute === target.attribute && (target.attribute !== "title" || candidate.text === target.text) &&
+            candidate.attribute === target.attribute && (!attribute || candidate.text === target.text) &&
             Math.abs(box.x - target.rect.x) <= 1 && Math.abs(box.y - target.rect.y) <= 1 &&
             Math.abs(box.width - target.rect.width) <= 1 && Math.abs(box.height - target.rect.height) <= 1;
         });
@@ -1818,7 +1849,7 @@ export class BrowserCollector {
       throw new CollectorError("key_not_found", `No visible live marker for i18n key: ${key}`, { key });
     }
     if (expected && (target.attribute !== expected.attribute ||
-        (expected.attribute === "title" && target.text !== expected.text))) {
+        (expected.attribute && target.text !== expected.text))) {
       throw new CollectorError("target_changed", `Live attribute changed while capturing i18n key: ${key}`, { key });
     }
     if (expected && (target.route !== expected.route || !sameRectIn(target.rect, [expected.rect]))) {

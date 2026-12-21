@@ -12,6 +12,9 @@ const TEXT_ATTRIBUTES = new Set([
   'aria-placeholder',
   'aria-description',
   'aria-valuetext',
+  'aria-roledescription',
+  'aria-braillelabel',
+  'aria-brailleroledescription',
   'label',
 ])
 

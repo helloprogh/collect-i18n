@@ -335,6 +335,9 @@ var TEXT_ATTRIBUTES = /* @__PURE__ */ new Set([
   "aria-placeholder",
   "aria-description",
   "aria-valuetext",
+  "aria-roledescription",
+  "aria-braillelabel",
+  "aria-brailleroledescription",
   "label"
 ]);
 function scanElement(registry, markers, element) {

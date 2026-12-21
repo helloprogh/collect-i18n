@@ -33,7 +33,12 @@ describe('real browser Key-only collection', () => {
           element.removeAttribute('data-fixture-key');
         });
         document.querySelectorAll('[data-fixture-aria-key]').forEach(element => {
-          element.setAttribute('aria-label', appendKeyMarker(element.getAttribute('aria-label'), element.dataset.fixtureAriaKey));
+          const key = element.dataset.fixtureAriaKey;
+          element.setAttribute('aria-label', appendKeyMarker(element.getAttribute('aria-label'), key));
+          element.setAttribute('aria-description', appendKeyMarker('保存 <b>当前</b> 订单', key + '.description'));
+          element.addEventListener('update-name', () => {
+            element.setAttribute('aria-label', appendKeyMarker('提交', key));
+          });
           element.removeAttribute('data-fixture-aria-key');
         });
         document.querySelectorAll('[data-fixture-title-key]').forEach(element => {
@@ -372,6 +377,75 @@ describe('real browser Key-only collection', () => {
     expect(await page.locator('[data-collect-i18n-capture-marker]').count()).toBe(0)
   })
 
+  it('annotates the requested accessible attribute only, without affecting role locators', async () => {
+    await collector.open('/')
+    const page = collector.activePage
+    await page.locator('#confirm').evaluate(element => (element as HTMLDialogElement).showModal())
+    const button = page.getByRole('button', { name: '确定', exact: true })
+    const expected = [
+      { attribute: 'aria-label', text: '确定' },
+      { attribute: 'aria-description', text: '保存 <b>当前</b> 订单' },
+    ]
+    const frames: unknown[] = []
+    const capture = page.screenshot.bind(page)
+    const spy = vi.spyOn(page, 'screenshot').mockImplementation(async options => {
+      const frame = await page.evaluate(() => {
+        const notes = document.querySelectorAll<HTMLElement>('[data-collect-i18n-attribute]')
+        const note = notes[0]
+        return {
+          count: notes.length, tag: note?.firstElementChild?.textContent, text: note?.lastElementChild?.textContent,
+          hiddenFromAT: !!note?.closest('[aria-hidden=true]'), markup: !!note?.querySelector('b'),
+          inModalLayer: !!note?.closest(':popover-open'), painted: note?.checkVisibility(),
+        }
+      })
+      frames.push({ ...frame, namedButtons: await button.count() })
+      return capture(options)
+    })
+    try {
+      const keys = ['smoke.dialog.confirm', 'smoke.dialog.confirm.description']
+      const captures = await collector.captureBatch(keys, 'agent')
+      expect(captures.map(item => item.evidence)).toMatchObject(expected)
+      expect(frames).toEqual(expected.map(({ attribute, text }) => ({
+        count: 1, tag: attribute, text, hiddenFromAT: true, markup: false,
+        inModalLayer: true, painted: true, namedButtons: 1,
+      })))
+      expect(captures[0]!.evidence.screenshotSha256).not.toBe(captures[1]!.evidence.screenshotSha256)
+      expect(await button.getAttribute('aria-label')).toBe('确定')
+      expect(await button.getAttribute('aria-description')).toBe(expected[1]!.text)
+      expect(await page.locator('[data-collect-i18n-attribute]').count()).toBe(0)
+      await button.click({ timeout: 1_000 })
+    } finally { spy.mockRestore() }
+  })
+
+  it('keeps a long attribute name readable and avoids nearby copy when there is space', async () => {
+    await collector.open('/')
+    const page = collector.activePage
+    await page.locator('#confirm').evaluate(element => {
+      const dialog = element as HTMLDialogElement
+      dialog.show()
+      const button = dialog.querySelector('button')!
+      button.style.cssText = 'position:fixed;left:180px;top:180px;width:24px;height:24px'
+      const adjacent = dialog.querySelector('p')!
+      adjacent.style.cssText = 'position:fixed;left:0;top:208px;width:100%;height:44px;margin:0'
+    })
+    const capture = page.screenshot.bind(page)
+    let placement: { top: number; bottom: number; tagHeight: number } | undefined
+    const spy = vi.spyOn(page, 'screenshot').mockImplementationOnce(async options => {
+      placement = await page.evaluate(() => {
+        const note = document.querySelector<HTMLElement>('[data-collect-i18n-attribute="aria-description"]')!
+        const { top, bottom } = note.getBoundingClientRect()
+        return { top, bottom, tagHeight: note.firstElementChild!.getBoundingClientRect().height }
+      })
+      return capture(options)
+    })
+    try {
+      await collector.captureDeterministic('smoke.dialog.confirm.description')
+      expect(placement?.top).toBeGreaterThan(0)
+      expect(placement?.bottom).toBeLessThanOrEqual(208)
+      expect(placement?.tagHeight).toBe(22)
+    } finally { spy.mockRestore() }
+  })
+
   it('shows native title text beside a corner icon above the modal, preferring a visible DOM tooltip', async () => {
     await collector.open('/')
     const page = collector.activePage
@@ -384,7 +458,7 @@ describe('real browser Key-only collection', () => {
       dialog.showModal()
     })
     const inspect = () => page.evaluate(async () => {
-      const note = document.querySelector<HTMLElement>('[data-collect-i18n-capture-marker] [data-collect-i18n-title]')
+      const note = document.querySelector<HTMLElement>('[data-collect-i18n-capture-marker] [data-collect-i18n-attribute="title"]')
       if (!note) return null
       const button = document.querySelector<HTMLButtonElement>('#confirm button')!
       const icon = button.getBoundingClientRect()
@@ -418,7 +492,7 @@ describe('real browser Key-only collection', () => {
       expect(frames[0]?.ratio).toBeGreaterThan(0.99)
       expect(evidence).toMatchObject({ binding: 'marker', attribute: 'title', text: title, rect: { width: 16, height: 16 } })
       expect(await button.getAttribute('title')).toBe(title)
-      expect(await page.locator('[data-collect-i18n-capture-marker], [data-collect-i18n-title]').count()).toBe(0)
+      expect(await page.locator('[data-collect-i18n-capture-marker], [data-collect-i18n-attribute="title"]').count()).toBe(0)
 
       await button.evaluate(element => element.addEventListener('mouseenter', () => {
         document.querySelector<HTMLElement>('#confirm [role=tooltip]')!.hidden = false
@@ -430,7 +504,10 @@ describe('real browser Key-only collection', () => {
     } finally { spy.mockRestore() }
   })
 
-  it('discards the annotation if the same Key receives a different title during capture', async () => {
+  it.each([
+    ['smoke.icon.tip', 'update-title'],
+    ['smoke.dialog.confirm', 'update-name'],
+  ] as const)('discards the annotation if %s changes during capture', async (key, eventName) => {
     await collector.open('/')
     const page = collector.activePage
     await page.locator('#confirm').evaluate(dialog => (dialog as HTMLDialogElement).showModal())
@@ -438,13 +515,13 @@ describe('real browser Key-only collection', () => {
     const screenshot = page.screenshot.bind(page)
     const spy = vi.spyOn(page, 'screenshot').mockImplementationOnce(async options => {
       const bytes = await screenshot(options)
-      await page.locator('#confirm button').dispatchEvent('update-title')
+      await page.locator('#confirm button').dispatchEvent(eventName)
       return bytes
     })
     try {
-      await expect(collector.capture({ key: 'smoke.icon.tip' })).rejects.toMatchObject({ code: 'target_changed' })
+      await expect(collector.capture({ key })).rejects.toMatchObject({ code: 'target_changed' })
       expect(await readdir(artifactDir)).toEqual(before)
-      expect(await page.locator('[data-collect-i18n-title]').count()).toBe(0)
+      expect(await page.locator('[data-collect-i18n-attribute]').count()).toBe(0)
     } finally { spy.mockRestore() }
   })
 

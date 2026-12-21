@@ -57,6 +57,28 @@ describe('Key DOM scanner', () => {
     scanner.destroy()
   })
 
+  it('exposes only marked accessible text, leaving references and states untouched', () => {
+    const names = [
+      'aria-label', 'aria-description', 'aria-placeholder', 'aria-valuetext',
+      'aria-roledescription', 'aria-braillelabel', 'aria-brailleroledescription',
+    ]
+    const attrs = names.map(name => `${name}="文案${encodeKeyMarker(name)}"`).join(' ')
+    const ref = 'ref' + encodeKeyMarker('not.text')
+    const dom = createDom(`<div ${attrs} aria-labelledby="${ref}" aria-describedby="${ref}" aria-expanded="false"></div>`)
+    const { document } = dom.window
+    const scanner = createKeyScanner({ document })
+    const element = document.querySelector('div')!
+    for (const name of names) {
+      expect(element.getAttribute(name)).toBe('文案')
+      expect(scanner.api.targets(name)).toMatchObject([{ attribute: name, text: '文案' }])
+    }
+    expect(scanner.api.targets('not.text')).toEqual([])
+    expect(element.getAttribute('aria-labelledby')).toBe(ref)
+    expect(element.getAttribute('aria-describedby')).toBe(ref)
+    expect(element.getAttribute('aria-expanded')).toBe('false')
+    scanner.destroy()
+  })
+
   it('cleans accessible names and button captions without placing keys in the DOM', async () => {
     const dom = createDom(`<main>
       <button aria-label="创建${encodeKeyMarker('create.aria')}">添加${encodeKeyMarker('create.text')}</button>

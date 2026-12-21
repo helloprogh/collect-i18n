@@ -68,7 +68,7 @@ The file replaces the session's full set of language preferences. Include all re
 
 ### Running and resuming
 
-For a native HTML `title`, the browser's own bubble is outside the page screenshot. When `evidence.attribute` is `title`, the collector adds the live attribute text beside the highlighted control in a temporary annotation labeled `title`. Do not recreate the bubble in the target application. For a component tooltip rendered on hover, use the real trigger and wait for its visible Key. Visible DOM text takes priority over an attribute on the same Key.
+For a Key bound to an accessible text attribute (such as `aria-label`, `aria-description`, `aria-placeholder`, `aria-valuetext` or `alt`) or a native HTML `title`, the screenshot includes the live text beside the control, labeled with `evidence.attribute`. Each screenshot shows only the requested attribute. The annotation is hidden from assistive technology and removed after capture. Verify the source attribute and control in the screenshot. Do not recreate a tooltip or copy text into the application. For component tooltips, use the actual hover trigger and wait for the Key. Visible DOM text takes priority over an attribute for the same Key.
 
 Playwright always captures headlessly. The collector ignores legacy `browser.headless: false` on load and leaves the file unchanged. `--foreground` only controls the service process.
 
