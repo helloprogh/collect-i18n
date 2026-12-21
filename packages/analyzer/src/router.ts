@@ -4,14 +4,8 @@ import path from 'node:path'
 import type { RouteHint } from '@collect-i18n/core'
 import fg from 'fast-glob'
 
-import { extensions, resolveFile } from './source-files.js'
+import { extensions, resolveFile, sourceIgnores } from './source-files.js'
 import { collectRouteRecords, componentScriptInfo, concreteRoute, isRouterFile, splitSource } from './router-ast.js'
-
-const ignoredDirectories = [
-  '**/{node_modules,dist,coverage,.git,.collect-i18n,__tests__,__mocks__,tests,test,e2e}/**',
-  '**/*.{spec,test,stories,d}.*',
-  '**/{en-us,en-US,en_US,zh-cn,zh-CN,zh_CN}/**',
-]
 
 export interface RouterDiscoveryResult {
   routerMode?: 'hash' | 'history'
@@ -108,7 +102,7 @@ export async function discoverRouterInfo(
 ): Promise<RouterDiscoveryResult> {
   const root = path.resolve(options.projectRoot)
   const files = new Set((await fg(patternsFor(root, options.roots), {
-    absolute: true, cwd: root, onlyFiles: true, followSymbolicLinks: false, ignore: ignoredDirectories,
+    absolute: true, cwd: root, onlyFiles: true, followSymbolicLinks: false, ignore: sourceIgnores,
   })).map(file => path.resolve(file)).sort())
   const resolve = (from: string, specifier: string) => resolveFile(root, files, from, specifier)
   const modules = new Map<string, string>()

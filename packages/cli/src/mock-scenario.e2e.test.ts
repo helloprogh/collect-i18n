@@ -1,0 +1,165 @@
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { expect, it } from "vitest";
+
+const execute = promisify(execFile);
+const repo = fileURLToPath(new URL("../../../", import.meta.url));
+const cli = join(repo, "plugins/dsh-collect-i18n/cli/bootstrap.mjs");
+const runnerRequire = createRequire(join(repo, "packages/runner/package.json"));
+
+it("replays first-render API mocks on an open hash route and rejects unmatched scenarios", async () => {
+  const root = await mkdtemp(join(tmpdir(), "collect-mock-"));
+  const project = join(root, "app");
+  const state = join(root, "state");
+  const run = async (...args: string[]) => {
+    const { stdout } = await execute(process.execPath, [cli, "--json", "--project", project, ...args], {
+      timeout: 50_000,
+      env: {
+        ...process.env,
+        COLLECT_I18N_PLAYWRIGHT_MODULE: process.env.COLLECT_I18N_PLAYWRIGHT_MODULE || runnerRequire.resolve("playwright-core"),
+        COLLECT_I18N_SKIP_DRIVER_INSTALL: "1", COLLECT_I18N_STATE_DIR: state, COLLECT_I18N_REUSE_SERVER: "0",
+      },
+    });
+    return JSON.parse(stdout).data;
+  };
+  try {
+    // The initial deterministic pass has already opened #/orders. Two APIs
+    // load on mount, the third only after selecting an order in the list.
+    const files = {
+      "package.json": JSON.stringify({
+        type: "module", dependencies: { vite: "*", vue: "*", "vue-i18n": "*", "vue-router": "*" },
+      }),
+      "vite.config.js": "export default {}",
+      "index.html": '<div id="app"></div><script type="module" src="/src/main.js"></script>',
+      "public/api/orders.json": JSON.stringify({ items: [{ status: "NORMAL", days: 0 }] }),
+      "public/api/policy.json": JSON.stringify({ warnings: false }),
+      "src/locales/zh-cn/form.json": JSON.stringify({ title: "订单管理", overdue: "逾期超过 30 天", empty: "暂无订单", review: "待人工复核" }),
+      "src/main.js": `
+        import { createApp, h } from 'vue'
+        import { createI18n } from 'vue-i18n'
+        import { createRouter, createWebHashHistory, RouterView } from 'vue-router'
+        import form from './locales/zh-cn/form.json'
+        const router = createRouter({ history: createWebHashHistory(), routes: [
+          { path: '/', redirect: '/orders' },
+          { path: '/orders', component: () => import('./panel.js') }
+        ] })
+        createApp({ render: () => h(RouterView) })
+          .use(createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': { form } } }))
+          .use(router).mount('#app')
+      `,
+      "src/panel.js": `
+        import { h, onMounted, ref } from 'vue'
+        import { useI18n } from 'vue-i18n'
+        export default { setup() {
+          const { t } = useI18n()
+          const items = ref(null), policy = ref(null), detail = ref(null)
+          async function open(row) {
+            const { data } = await fetch('/api/detail/' + row.id).then(r => r.json())
+            if (row.id === data.id) detail.value = data
+          }
+          onMounted(async () => {
+            const [orders, settings] = await Promise.all([
+              fetch('/api/orders.json').then(r => r.json()),
+              fetch('/api/policy.json').then(r => r.json())
+            ])
+            items.value = orders.items
+            policy.value = settings
+          })
+          return () => h('main', [
+            h('h1', t('form.title')),
+            items.value?.length === 0 && h('p', t('form.empty')),
+            items.value?.[0]?.id && h('button', { 'data-testid': 'open', onClick: () => open(items.value[0]) }, '查看详情'),
+            detail.value?.state === 'REVIEW' && h('p', t('form.review')),
+            policy.value?.warnings && items.value.some(row => row.status === 'OVERDUE' && row.days > 30)
+              && h('strong', t('form.overdue'))
+          ])
+        } }
+      `,
+    };
+    for (const [file, content] of Object.entries(files)) {
+      await mkdir(dirname(join(project, file)), { recursive: true });
+      await writeFile(join(project, file), content);
+    }
+    await symlink(join(repo, "examples/vue-i18n-translation-lab/node_modules"), join(project, "node_modules"), "junction");
+    const { configFile } = await run("init");
+    const config = JSON.parse(await readFile(configFile, "utf8"));
+    expect(config.browser.headless).toBe(true);
+    config.browser.sweep = { enabled: false };
+    await writeFile(configFile, JSON.stringify(config));
+    const planFile = join(root, "plans.json");
+    await writeFile(planFile, JSON.stringify([
+      {
+        version: 1, targetKey: "form.overdue", route: "/orders",
+        mocks: [
+          { id: "late", method: "GET", url: "/api/orders.json", body: { items: [{ status: "OVERDUE", days: 45 }] } },
+          { id: "policy", method: "GET", url: "/api/policy.json", body: { warnings: true } },
+        ],
+        steps: [{ type: "waitForKey", key: "form.overdue", timeoutMs: 2_000 }],
+      },
+      {
+        version: 1, targetKey: "form.review", route: "/orders",
+        mocks: [
+          { id: "list", method: "GET", url: "/api/orders.json", body: { items: [{ id: 42 }] } },
+          { id: "detail", method: "GET", url: "/api/detail/42", body: { data: { id: 42, state: "REVIEW" } } },
+        ],
+        steps: [
+          { type: "click", locator: { kind: "testId", value: "open" } },
+          { type: "waitForKey", key: "form.review", timeoutMs: 2_000 },
+        ],
+      },
+      {
+        version: 1, targetKey: "form.empty", route: "/orders",
+        // The first response makes the target visible. The typo must still
+        // invalidate this scenario before either evidence or a PNG is saved.
+        mocks: [
+          { id: "empty", method: "GET", url: "/api/orders.json", body: { items: [] } },
+          { id: "typo", method: "GET", url: "/api/policy-typo.json", body: { warnings: true } },
+        ],
+        steps: [{ type: "goto", path: "/orders" }, { type: "waitForKey", key: "form.empty", timeoutMs: 2_000 }],
+      },
+    ]));
+    const result = await run("run", "--foreground", "--key", "form.overdue", "form.review", "form.empty", "--plan-file", planFile);
+    expect(result.interactions).toMatchObject([
+      { keyPath: "form.overdue", status: "captured", mockHits: [{ id: "late", count: 1 }, { id: "policy", count: 1 }] },
+      { keyPath: "form.review", status: "captured", mockHits: [{ id: "list", count: 1 }, { id: "detail", count: 1 }] },
+      { keyPath: "form.empty", status: "needs_agent", error: expect.stringContaining("[mock_not_matched]") },
+    ]);
+    expect(result.interactions[2].error).toContain("empty=1, typo=0");
+    expect(result.workbook).toMatchObject({ rowCount: 3, imageCount: 2 });
+    const projects = join(state, "projects");
+    const db = new DatabaseSync(join(projects, (await readdir(projects))[0], "state.sqlite"), { readOnly: true });
+    try {
+      const rows = db.prepare("SELECT data_json FROM evidence WHERE session_id=?").all(result.sessionId);
+      expect(rows).toHaveLength(2);
+      const byKey = new Map(rows.map(row => {
+        const record = JSON.parse(String(row.data_json));
+        return [record.key, record] as const;
+      }));
+      expect(byKey.get("form.review")).toMatchObject({ text: "待人工复核" });
+      const evidence = byKey.get("form.overdue");
+      expect(evidence).toMatchObject({
+        key: "form.overdue", text: "逾期超过 30 天",
+        mockHits: [{ id: "late", count: 1 }, { id: "policy", count: 1 }],
+      });
+      expect(new URL(evidence.route).hash).toBe("#/orders");
+      expect((await readdir(dirname(evidence.screenshotPath))).filter(name => name.endsWith(".png"))).toHaveLength(2);
+    } finally { db.close(); }
+    const { routeBatch } = await run("agent", "next", "--session", result.sessionId);
+    expect(routeBatch.sourceFiles).toContain("src/panel.js");
+    const line = files["src/panel.js"].split("\n").findIndex(text => text.includes("t('form.empty')")) + 1;
+    expect(routeBatch.tasks[0]).toMatchObject({
+      keyPath: "form.empty", locations: [{ file: "src/panel.js", line, match: "literal" }],
+    });
+    for (const [file, content] of Object.entries(files)) {
+      expect(await readFile(join(project, file), "utf8")).toBe(content);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ViteDevServer } from "vite";
 import { discoverLocaleFiles } from "@collect-i18n/analyzer";
 import { collectI18nKeyPlugin, verifyExistingViteServer } from "@collect-i18n/vite-vue";
-import { BrowserCollector, collectorErrorCode, isBrowserGoneError, parseTriggerPlan, type MockRule } from "@collect-i18n/runner";
+import { BrowserCollector, collectorErrorCode, isBrowserGoneError, parseTriggerPlan, type MockHit, type MockRule } from "@collect-i18n/runner";
 import { exportTranslationWorkbook, htmlPathForWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
 import type { ProjectConfig } from "@collect-i18n/core";
 import { resolveBrowserSettings } from "./config.js";
@@ -990,18 +990,19 @@ export class LocalService {
     const additionalEvidence: Array<{ taskId: string; keyPath: string; evidenceId: string }> = [];
     try {
       const { evidence, evidenceId } = await this.exclusive(() => this.withBrowser(task.sessionId, async (collector) => {
-        const captureCheckpoint = async () => {
+        const captureCheckpoint = async (mockHits?: MockHit[]) => {
           additionalEvidence.push(...await this.captureVisibleBatch(
             task.sessionId,
             task.keyPath,
             "agent",
             () => true,
             collector,
+            mockHits,
           ));
         };
         const evidence = await collector.executePlan(plan, "agent", captureCheckpoint);
         const evidenceId = store.addEvidence(taskId, evidence);
-        await captureCheckpoint().catch(error => console.error("[collect-i18n] final batch failed", describeFailure(error)));
+        await captureCheckpoint(evidence.mockHits).catch(error => console.error("[collect-i18n] final batch failed", describeFailure(error)));
         return { evidence, evidenceId };
       }, 0));
       this.recordRouteCapture(task.sessionId, task.keyPath, 1 + additionalEvidence.length);
@@ -1034,6 +1035,7 @@ export class LocalService {
     source: "agent" | "manual",
     shouldContinue: () => boolean = () => true,
     collectorOverride?: BrowserCollector,
+    mockHits?: MockHit[],
   ): Promise<Array<{ taskId: string; keyPath: string; evidenceId: string }>> {
     const store = this.store!;
     const collector = collectorOverride ?? await this.collector(sessionId);
@@ -1069,7 +1071,9 @@ export class LocalService {
       const task = pendingByKey.get(key);
       if (!task) continue;
       try {
-        const evidenceId = store.addEvidence(task.id, evidence);
+        // The final batch shares the verified scenario, even after the
+        // plan removed its interceptors. Keep this provenance on each sibling.
+        const evidenceId = store.addEvidence(task.id, mockHits ? { ...evidence, mockHits } : evidence);
         captured.push({ taskId: task.id, keyPath: key, evidenceId });
       } catch {
         // A key may animate away mid-batch; keep the rest.
@@ -1093,15 +1097,25 @@ export class LocalService {
     try {
       return await this.exclusive(() => this.withBrowser(sessionId, async (collector) => {
         if (generation !== this.manualGeneration) throw new Error("手动采集已切换到其他任务");
-        if (!plan?.route && plan?.steps[0]?.type !== "goto" && collector.isBlank()) {
-          await collector.open(preferredAgentRoute(task) ?? "/");
+        let manualPlan = plan;
+        if (!plan?.route && plan?.steps[0]?.type !== "goto") {
+          if (collector.isBlank()) {
+            const route = preferredAgentRoute(task) ?? "/";
+            // Install mocks before the first request on a fresh page.
+            if (plan) manualPlan = { ...plan, route };
+            else await collector.open(route);
+          } else if (plan?.mocks.length && plan.steps[0]?.type === "waitForKey") {
+            // A data-only Studio plan with no route must re-fetch the current
+            // page. Action-first manual plans may depend on an open dialog.
+            manualPlan = { ...plan, route: collector.activePage.url() };
+          }
         }
-        const evidence = plan
-          ? await collector.executePlan(plan, "manual")
+        const evidence = manualPlan
+          ? await collector.executePlan(manualPlan, "manual")
           : await collector.listenAndCapture(keyPath, 5_000);
         if (generation !== this.manualGeneration) throw new Error("手动采集已切换到其他任务");
         const evidenceId = store.addEvidence(task.id, evidence);
-        const additionalEvidence = await this.manualBatch(sessionId, keyPath, generation, collector);
+        const additionalEvidence = await this.manualBatch(sessionId, keyPath, generation, collector, evidence.mockHits);
         return { taskId: task.id, keyPath, captured: true, evidenceId, evidence, additionalEvidence };
       }, 0));
     } catch (error) {
@@ -1110,17 +1124,18 @@ export class LocalService {
       throw new Error(reason);
     } finally {
       if (generation === this.manualGeneration) {
+        this.collectors.get(sessionId)?.setMockRules([]);
         this.manualActive = false;
         this.kickDeterministicQueue(sessionId);
       }
     }
   }
 
-  private async manualBatch(sessionId: string, key: string, generation: number, collector: BrowserCollector) {
+  private async manualBatch(sessionId: string, key: string, generation: number, collector: BrowserCollector, mockHits?: MockHit[]) {
     // The primary evidence is committed. A transient sibling or dialog closing
     // during the optional batch must never demote it to needs_manual again.
     try {
-      return await this.captureVisibleBatch(sessionId, key, "manual", () => generation === this.manualGeneration, collector);
+      return await this.captureVisibleBatch(sessionId, key, "manual", () => generation === this.manualGeneration, collector, mockHits);
     } catch (error) {
       console.error("[collect-i18n] manual batch failed", describeFailure(error));
       return [];
@@ -1142,10 +1157,12 @@ export class LocalService {
         await this.withBrowser(sessionId, async (collector) => {
           collector.setMockRules(mocks);
           if (route || collector.isBlank()) await collector.open(route || preferredAgentRoute(task) || "/");
+          else if (mocks.length) await collector.open(collector.activePage.url());
         });
       });
     } catch (error) {
       if (generation === this.manualGeneration) {
+        this.collectors.get(sessionId)?.setMockRules([]);
         this.manualActive = false;
         store.markTask(task.id, "needs_manual", describeFailure(error), ["needs_manual"]);
         this.kickDeterministicQueue(sessionId);
@@ -1177,11 +1194,14 @@ export class LocalService {
           const evidence = await collector.capture(target, "manual");
           if (generation !== this.manualGeneration) return false;
           this.store!.addEvidence(taskId, evidence);
-          await this.manualBatch(sessionId, keyPath, generation, collector);
+          await this.manualBatch(sessionId, keyPath, generation, collector, evidence.mockHits);
           return true;
         }));
         if (captured) {
-          if (generation === this.manualGeneration) this.manualActive = false;
+          if (generation === this.manualGeneration) {
+            this.collectors.get(sessionId)?.setMockRules([]);
+            this.manualActive = false;
+          }
           this.kickDeterministicQueue(sessionId);
           return;
         }
@@ -1196,6 +1216,7 @@ export class LocalService {
       await new Promise((done) => setTimeout(done, 150));
     }
     if (!this.stopping && generation === this.manualGeneration) {
+      this.collectors.get(sessionId)?.setMockRules([]);
       this.manualActive = false;
       this.store?.markTask(taskId, "needs_manual", `人工监听超时：${keyPath}`, ["needs_manual"]);
       this.kickDeterministicQueue(sessionId);

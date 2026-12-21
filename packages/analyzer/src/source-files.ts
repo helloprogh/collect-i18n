@@ -1,6 +1,11 @@
 import path from 'node:path'
 
 export const extensions = ['ts', 'mts', 'js', 'mjs', 'cjs', 'cts', 'jsx', 'tsx', 'vue']
+export const sourceIgnores = [
+  '**/{node_modules,dist,coverage,.git,.collect-i18n,__tests__,__mocks__,tests,test,e2e}/**',
+  '**/*.{spec,test,stories,d}.*',
+  '**/{en-us,en-US,en_US,zh-cn,zh-CN,zh_CN}/**',
+]
 
 export function resolveFile(root: string, files: ReadonlySet<string>, from: string, specifier: string): string | undefined {
   let target: string

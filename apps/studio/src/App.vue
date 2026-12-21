@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElMessage, ElNotification } from "element-plus";
 import { Camera, Checked, Connection, DataAnalysis, Download, Files, Monitor, Refresh, UploadFilled, User } from "@element-plus/icons-vue";
-import { api, type Evidence, type ImportReport, type ManualAction, type SessionEvent, type SessionStatus, type Task } from "./api";
+import { api, MAX_MANUAL_MOCKS, parseManualMocks, type Evidence, type ImportReport, type ManualAction, type SessionEvent, type SessionStatus, type Task } from "./api";
 
 type Page = "overview" | "agent" | "manual" | "evidence" | "excel";
 const page = ref<Page>("overview");
@@ -21,7 +21,11 @@ const importFile = ref<File>();
 const importReport = ref<ImportReport>();
 const applying = ref(false);
 const mockEnabled = ref(false);
-const mocks = ref([{ id: "request-error", url: "**/api/**", method: "POST", status: 500, body: "" }]);
+let nextMockId = 1;
+function newMock() {
+  return { id: `mock-${nextMockId++}`, url: "", method: "GET", status: 200, body: "" };
+}
+const mocks = ref([newMock()]);
 const manualQuery = ref("");
 const evidenceQuery = ref("");
 const evidencePage = ref(1);
@@ -181,7 +185,12 @@ async function refresh(silent = false, forceDetails = false) {
 }
 
 function chooseTask(task: Task) {
-  if (selectedTask.value?.id !== task.id) manualActions.value = [];
+  if (selectedTask.value?.id !== task.id) {
+    manualActions.value = [];
+    mockEnabled.value = false;
+    nextMockId = 1;
+    mocks.value = [newMock()];
+  }
   selectedTask.value = task;
   selectedRoute.value = task.routeHints.find((hint) => hint.path)?.path ?? "";
 }
@@ -191,7 +200,7 @@ async function captureManual() {
   const keyPath = selectedTask.value.keyPath;
   submittingManual.value = true;
   try {
-    const parsedMocks = mockEnabled.value ? mocks.value.map((rule) => ({ ...rule, body: rule.body.trim() ? JSON.parse(rule.body) : {} })) : [];
+    const parsedMocks = mockEnabled.value ? parseManualMocks(mocks.value) : [];
     const result = await api.manualCapture({
       sessionId: sessionId.value, keyPath, route: selectedRoute.value || undefined, mocks: parsedMocks,
     }, manualActions.value);
@@ -403,13 +412,33 @@ onBeforeUnmount(() => timer && clearInterval(timer));
                 <el-button text @click="manualActions.splice(index, 1)">移除</el-button>
               </div>
             </div>
-            <div class="mock-box"><div class="mock-title"><div><h4>请求 Mock</h4><p>只在需要制造接口成功或失败状态时开启。</p></div><el-switch v-model="mockEnabled" /></div>
-              <template v-if="mockEnabled"><div v-for="rule in mocks" :key="rule.id" class="mock-rule"><el-input v-model="rule.url" placeholder="**/api/users" /><el-select v-model="rule.method"><el-option v-for="method in ['GET','POST','PUT','DELETE']" :key="method" :label="method" :value="method" /></el-select><el-input-number v-model="rule.status" :min="100" :max="599" /><el-input v-model="rule.body" type="textarea" :rows="3" /></div></template>
+            <div class="mock-box">
+              <div class="mock-title">
+                <div><h4>请求 Mock</h4><p>只添加触发目标词条所需的接口。每条规则都要命中，目标词条出现后才会截图。</p></div>
+                <el-switch v-model="mockEnabled" aria-label="启用请求 Mock" />
+              </div>
+              <template v-if="mockEnabled">
+                <div v-for="(rule, index) in mocks" :key="rule.id" class="mock-rule">
+                  <div class="mock-title">
+                    <code>{{ rule.id }}</code>
+                    <el-button text size="small" :disabled="mocks.length === 1" :aria-label="`移除 ${rule.id}`" @click="mocks.splice(index, 1)">移除</el-button>
+                  </div>
+                  <el-input v-model="rule.url" maxlength="1000" :aria-label="`${rule.id} 接口路径`" placeholder="接口路径，如 /api/orders" />
+                  <el-select v-model="rule.method" :aria-label="`${rule.id} 请求方法`">
+                    <el-option v-for="method in ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']" :key="method" :label="method" :value="method" />
+                  </el-select>
+                  <el-input-number v-model="rule.status" :precision="0" :min="100" :max="599" :aria-label="`${rule.id} HTTP 状态码`" />
+                  <el-input v-model="rule.body" type="textarea" :rows="3" :aria-label="`${rule.id} 响应体`" placeholder="JSON 响应体，留空返回 {}" />
+                </div>
+                <div class="button-row">
+                  <el-button :disabled="mocks.length >= MAX_MANUAL_MOCKS" @click="mocks.push(newMock())">添加规则（{{ mocks.length }}/{{ MAX_MANUAL_MOCKS }}）</el-button>
+                </div>
+              </template>
             </div>
             <el-alert v-if="selectedTask.lastError" :title="selectedTask.lastError" type="warning" :closable="false" show-icon />
             <div class="action-bar">
-              <el-button type="primary" size="large" :icon="manualActions.length ? Camera : Monitor" :loading="submittingManual" @click="captureManual">
-                {{ manualActions.length ? "执行操作并截图" : "在后台监听该 Key" }}
+              <el-button type="primary" size="large" :icon="manualActions.length || mockEnabled ? Camera : Monitor" :loading="submittingManual" @click="captureManual">
+                {{ manualActions.length ? "执行操作并截图" : mockEnabled ? "应用 Mock 并截图" : "在后台监听该 Key" }}
               </el-button>
               <p>目标出现后会自动高亮并截图，无需打开项目窗口。</p>
             </div>

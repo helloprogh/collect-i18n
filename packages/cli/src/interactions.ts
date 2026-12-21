@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import { parseTriggerPlan, type ParsedTriggerPlan, type TriggerPlan } from "@collect-i18n/runner";
+import { parseTriggerPlan, type CollectedEvidence, type MockHit, type ParsedTriggerPlan, type TriggerPlan } from "@collect-i18n/runner";
 import { callService } from "./service-client.js";
 import { preferredAgentRoute, type StateStore, type StoredTask } from "./store.js";
 
@@ -59,7 +59,7 @@ export async function executeRunPlans(
     if (!task) throw new Error(`交互计划的词条不在会话范围内：${plan.targetKey}`);
     return task;
   });
-  const results: Array<{ keyPath: string; status: string; error?: string }> = [];
+  const results: Array<{ keyPath: string; status: string; mockHits?: MockHit[]; error?: string }> = [];
   for (const [index, plan] of plans.entries()) {
     const task = store.task(tasks[index]!.id)!;
     const keyPath = task.keyPath;
@@ -72,11 +72,11 @@ export async function executeRunPlans(
       continue;
     }
     try {
-      await callService(projectRoot, "/api/agent/execute", {
+      const { evidence } = await callService<{ evidence: CollectedEvidence }>(projectRoot, "/api/agent/execute", {
         method: "POST",
         body: JSON.stringify({ taskId: task.id, plan: withTaskRoute(plan, task) }),
       });
-      results.push({ keyPath, status: "captured" });
+      results.push({ keyPath, status: "captured", mockHits: evidence.mockHits });
     } catch (error) {
       results.push({ keyPath, status: store.task(task.id)!.status, error: error instanceof Error ? error.message : String(error) });
     }

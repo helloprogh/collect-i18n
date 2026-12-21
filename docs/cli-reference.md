@@ -185,6 +185,41 @@ collect-i18n agent next --session <session-id>
 
 等自动采集结束后调用。返回下一项 `needs_agent` 任务、同路由的 `routeBatch`、剩余时间和状态。路由反复访问没有新增截图时会列入 `saturatedRoutes`，该路由上的未完成词条仍可领取。`requiresInteraction: true` 表示需要新的操作，请按 `guidance` 打开菜单、弹窗或切换页签。`done: true` 时检查 `reason`，区分队列已空（`queue_empty`）和时间已到（`deadline_reached`）。
 
+`routeBatch.sourceFiles` 列出可供定位的项目相对路径。`routeBatch.tasks[].locations` 每个样本最多给出三处文件和行号，`match` 为 `literal`（字面量）或 `dynamic`（动态前缀）。扫描每批最多 12 个 Key，限 512 个候选文件和 4 MB。线索可能不完整或包含无关字符串，仍需阅读实际调用处。
+
+### 按业务数据模拟接口
+
+先定位目标词条及其父级显示条件，沿组件、计算属性、状态管理和请求封装找到原始响应。用项目类型、枚举、测试或已有样例确认字段、值类型、分页总数和关联 ID。表单输入和弹窗用交互步骤触发。互斥的空列表、非空列表、错误状态分别建计划。
+
+例如，当订单状态为 `OVERDUE` 且逾期天数超过 30 天时，页面才显示 `form.overdue`。如果页面挂载时读取 `GET /api/orders.json` 的 `items`，可以将下面的计划保存为 `.collect-i18n/plans/overdue.json`。实际接口、响应和路由请按项目调整。
+
+```json
+{
+  "version": 1,
+  "targetKey": "form.overdue",
+  "route": "/orders",
+  "mocks": [
+    {
+      "id": "late",
+      "method": "GET",
+      "url": "/api/orders.json",
+      "body": { "items": [{ "id": "1001", "status": "OVERDUE", "days": 45 }] }
+    }
+  ],
+  "steps": [{ "type": "waitForKey", "key": "form.overdue", "timeoutMs": 5000 }]
+}
+```
+
+```bash
+collect-i18n run --key form.overdue --plan-file .collect-i18n/plans/overdue.json
+```
+
+- 首屏请求请指定 `route` 或首步 `goto`。浏览器先安装规则再加载页面，同一 Hash 路由也会重新请求。按需加载的详情还要点击对应行，参见[列表和详情联动示例](../skill/collect-i18n/references/trigger-plan.md#example-scenario)。
+- 每个计划上限 30 条规则，ID 必须唯一。以 `/` 开头的 URL 精确匹配路径，忽略查询参数。要区分参数可用完整 URL 模式，例如 `**/api/orders?page=2`。按声明顺序使用第一条匹配的规则。当前不按请求体区分同一接口的不同调用。
+- 每条规则都要实际返回过模拟响应。尚未全部命中时会跳过中途的 `capture`。成功后检查 `run` 的 `interactions[].mockHits`，或 `agent execute` 和 `manual capture` 的 `evidence.mockHits`，例如 `[{"id":"late","count":1}]`。已采集或跳过的任务不会验证新场景。
+- `[mock_not_matched]` 会列出各规则的次数，检查零次规则的请求方法、路径、缓存和操作顺序。全部命中仍报 `[key_not_found]` 时，核对响应外层结构、字段类型、显示条件和操作。最后检查中文截图及高亮位置。
+- 单独执行 CLI 时需提供计划。Skill 和 DSH 可指导模型根据项目源码编写计划。Studio 的「请求 Mock」也支持添加多条规则并配合点击、悬停使用。未匹配的请求会正常发出，请遵守[测试环境要求](security-and-limitations.md#请求-mock)。
+
 ### `agent submit`
 
 ```text

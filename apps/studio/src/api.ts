@@ -144,6 +144,32 @@ export interface ManualAction {
   selector: string;
 }
 
+export const MAX_MANUAL_MOCKS = 30;
+
+interface MockDraft {
+  id: string;
+  url: string;
+  method: string;
+  status: number;
+  body: string;
+}
+
+export function parseManualMocks(rules: MockDraft[]) {
+  if (rules.length > MAX_MANUAL_MOCKS) throw new Error(`最多添加 ${MAX_MANUAL_MOCKS} 条 Mock 规则`);
+  return rules.map(rule => {
+    const url = rule.url.trim();
+    if (!url) throw new Error(`请填写 ${rule.id} 的接口路径`);
+    if (!Number.isInteger(rule.status) || rule.status < 100 || rule.status > 599) {
+      throw new Error(`请为 ${rule.id} 填写 100 到 599 之间的 HTTP 状态码`);
+    }
+    try {
+      return { ...rule, url, body: rule.body.trim() ? JSON.parse(rule.body) : {} };
+    } catch {
+      throw new Error(`${rule.id} 的响应体不是有效的 JSON，请检查引号和逗号`);
+    }
+  });
+}
+
 async function manualCapture(
   target: { sessionId: string; keyPath: string; route?: string; mocks?: unknown[] },
   actions: ManualAction[],
@@ -151,12 +177,16 @@ async function manualCapture(
   const { sessionId, keyPath, route, mocks } = target;
   const steps = actions.map(({ type, selector }) => ({ type, locator: { kind: "css", value: selector.trim() } }));
   if (steps.some(step => !step.locator.value)) throw new Error("请填写每个操作的 CSS 选择器");
-  // Without a plan the collector can keep listening for asynchronously rendered text.
-  const plan = { version: 1, targetKey: keyPath, route, mocks, steps };
-  return request<{ captured?: boolean; listening?: boolean }>(steps.length ? "/api/manual/capture" : "/api/manual/open", {
+  // Even a first-load mock needs the bounded plan's hit checks and diagnostics.
+  const usePlan = steps.length > 0 || Boolean(mocks?.length);
+  const plan = {
+    version: 1, targetKey: keyPath, route, mocks,
+    steps: steps.length ? steps : [{ type: "waitForKey", key: keyPath, timeoutMs: 10_000 }],
+  };
+  return request<{ captured?: boolean; listening?: boolean }>(usePlan ? "/api/manual/capture" : "/api/manual/open", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(steps.length ? { sessionId, keyPath, plan } : target),
+    body: JSON.stringify(usePlan ? { sessionId, keyPath, plan } : target),
   });
 }
 

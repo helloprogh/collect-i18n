@@ -1,5 +1,7 @@
 import {
   MockRuleSchema,
+  MockRulesSchema,
+  type MockHit,
   PlanLocatorSchema,
   PlanStepSchema,
   TriggerPlanSchema,
@@ -11,10 +13,11 @@ import {
 
 export const locatorSchema = PlanLocatorSchema;
 export const mockRuleSchema = MockRuleSchema;
+export const mockRulesSchema = MockRulesSchema;
 export const planStepSchema = PlanStepSchema;
 export const triggerPlanSchema = TriggerPlanSchema;
 
-export type { ParsedTriggerPlan, PlanLocator, TriggerPlan };
+export type { MockHit, ParsedTriggerPlan, PlanLocator, TriggerPlan };
 export type MockRule = MockRuleInput;
 
 export function parseTriggerPlan(value: unknown): ParsedTriggerPlan {

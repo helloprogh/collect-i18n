@@ -43,6 +43,7 @@ Use zero-based `index` only when the source proves that the same stable locator 
 ## Steps
 
 - `goto`: `{ "type": "goto", "path": "/users/create" }`; same project origin only.
+- `reload` reloads the current document and reruns startup requests. It also resets transient UI state.
 - `click`: locator plus optional `timeoutMs`. A semantic role locator that resolves to a covered native radio/checkbox is activated through its visible wrapping label, so prefer `role: radio` / `role: checkbox` over component-library CSS.
 - `fill`: locator and a literal `value`. Resolves to the inner editable control when the locator targets a component-library wrapper (for example an Element Plus `.el-input` whose `data-testid` sits on the wrapper div). Never place credentials or secrets in a plan.
 - `press`: locator and `key`; also resolves to the inner editable control for wrapped inputs.
@@ -51,37 +52,66 @@ Use zero-based `index` only when the source proves that the same stable locator 
 - `wait`: `milliseconds`, maximum 5000.
 - `waitForKey`: target key and optional timeout, maximum 60000.
 - `waitForText`: exact visible-source text hint and optional timeout.
-- `capture`: `{ "type": "capture" }`; record every currently visible unresolved Key Marker before continuing. Use after the initial route state and after each source-proven high-fan-out state. It does not replace the final target capture.
+- `capture`: `{ "type": "capture" }`; record every currently visible unresolved Key Marker before continuing. Use after the initial route state and after each source-proven high-fan-out state. With mocks the runner skips checkpoints until every required response has been fulfilled. It does not replace the final target capture.
 
 The engine does not replay plans for evidence verification. A Key is recognized only by decoding its exact Marker from a real DOM node, and a screenshot is accepted only after the marked element is visible.
-- `reload`: no additional fields.
 
 A plan has at most 40 steps. Use the budget for one coherent route coverage path with checkpoints. Keep the anchor target visible in the final state and end with `waitForKey` for that target.
 
 ## Request mocks
 
-Use mocks only to create a source-evidenced API state:
+Build data that makes the application itself choose the translation. Do this for ordinary business states as well as request errors.
+
+1. Find the Key or dynamic prefix in the component. Write down the full condition, including parent visibility, selected tab, row filters, computed values, props, store selectors and permission checks. For dynamic Keys, trace the exact enum-to-suffix mapping.
+2. Separate local conditions from remote data. Use real controls (`fill`, `select`, `click`, `hover`) for input, validation and open panels. Trace remote fields through the store, adapters and request interceptors to the browser's method, URL and raw response. Check types, enums, existing fixtures and tests for the contract.
+3. Build minimal synthetic responses. Keep real user data and secrets out of plans and screenshots. Preserve the HTTP status, business code, envelope, value types, nullability, nested fields, pagination totals and shared IDs. Use an empty page with total zero for an empty state. For a table, combine compatible enum variants in visible rows. Use separate plans for incompatible states such as populated, empty and failed loads. Distinguish an HTTP failure from a business error returned with HTTP 200.
+4. Use up to 30 `mocks` with unique IDs. Include only requests required by this scenario. For initial requests set `route` or start with `goto`. The runner installs rules before a full navigation even on the same hash route. For lazy requests replay the tab, search or detail action that issues the request. After every required response has been served, capture related Keys. Use a separate list-only plan if you need evidence before a detail request. Keep the anchor visible at the end.
+
+Use authorized test access for permission-dependent UI. Never forge identities, credentials, roles or grants. Never inject translations, Markers or DOM nodes, edit the project or perform real writes. Unmatched requests reach the network. If a contract is unknown or an action could mutate real data, report the missing fixture or safe test setup for manual handling.
+
+### Example scenario
+
+This example is illustrative only. Derive every path, value and locator from the current project's source. Suppose a list loads on mount. Each row has an `orders.details` button that fetches details. The component renders `orders.status.overdue` only when the selected ID matches, the detail status maps from `OVERDUE` to `overdue`, and `daysLate > 30`. Both clients unwrap `data` on `code === 0`.
 
 ```json
 {
-  "id": "save-error",
-  "url": "**/api/users",
-  "method": "POST",
-  "status": 500,
-  "headers": { "content-type": "application/json" },
-  "body": { "message": "source-evidenced error response" },
-  "delayMs": 0,
-  "once": true
+  "version": 1,
+  "targetKey": "orders.status.overdue",
+  "route": "/#/orders",
+  "mocks": [
+    {
+      "id": "orders",
+      "method": "GET",
+      "url": "/api/orders",
+      "body": { "code": 0, "data": { "rows": [{ "id": 42 }], "total": 1 } }
+    },
+    {
+      "id": "detail",
+      "method": "GET",
+      "url": "/api/orders/42",
+      "body": { "code": 0, "data": { "id": 42, "status": "OVERDUE", "daysLate": 31 } }
+    }
+  ],
+  "steps": [
+    { "type": "waitForKey", "key": "orders.details" },
+    { "type": "click", "locator": { "kind": "testId", "value": "order-details-42" } },
+    { "type": "waitForKey", "key": "orders.status.overdue" }
+  ],
+  "rationale": "Opening row 42 loads its detail. OVERDUE and 31 days satisfy the overdue badge condition."
 }
 ```
 
-**Mock `url` matching semantics** (kept exact by the collector):
+### Rule matching
 
 - A url starting with `/` matches the request **pathname only**, ignoring the query string — for example `/api/users` also intercepts `/api/users?page=2`. Use this for path-anchored endpoints.
-- Any other value is a `*`-glob matched against the **full URL including scheme, host and query** — for example `**/api/users` matches every origin, while `*example.com/api/users*` is host- and query-aware. Sprints that must distinguish query variants (page, status) need the glob form.
-- `method` must match exactly when present (uppercased); `once` consumes the rule after its first hit; rules are evaluated in declaration order and the first match fulfills.
+- Other values match the **full URL including scheme, host and query** using `*` as a wildcard up to the query delimiter and `**` across it (e.g. `**/api/orders?page=2`). Use a narrow full URL pattern to distinguish pages or filters. Request bodies are not matched.
+- Specify `method` to avoid intercepting other verbs. The first matching rule wins. `once: true` consumes it on first use. Use it only for a verified sequence of reads. `status` defaults to 200. JSON responses can also set `headers` and `delayMs` (up to 10000).
 
-Do not invent UI copy in the mock. Use response shape/value evidence from the project's API client, mock fixtures, or error handling source. If response requirements are unknown, omit the mock and hand the task to manual fallback.
+### Verify the scenario
+
+- Check every ID and count in `evidence.mockHits` or `run`'s `interactions[].mockHits`. For this example expect both `orders` and `detail` to have positive counts. Then verify the real, visible target Marker, highlighted screenshot, intended business state and Simplified Chinese text.
+- For `[mock_not_matched]`, use zero counts to locate the missing request. Check the API base path, query, method, rule order, caching and action that starts it. If list data arrived but details did not, inspect the row predicate and opener.
+- If rules hit but `key_not_found` persists, recheck unwrapping, field types, enum values, linked IDs, filters and visibility. For `locale_mismatch`, correct the session language using the [CLI protocol](cli-protocol.md#session-language-settings). Follow the Agent retry budget. Never claim a capture from counts alone.
 
 ## Planning patterns
 
@@ -92,7 +122,7 @@ Do not invent UI copy in the mock. Use response shape/value evidence from the pr
 - Element Plus message/notification: perform the source-identified command; runtime service binding and document observer locate the Teleport node.
 - HTTP error: install the smallest matching mock, perform the request action, wait for the error key.
 
-Prefer a route path that reveals several related pending Keys at each checkpoint. The service captures visible Key Markers at every `capture` step and after the target succeeds, including DOM text rendered through custom components, fragments, slots and Teleport. A TriggerPlan still has exactly one `targetKey`; checkpoints may cover related states on the same route, never unrelated pages.
+Prefer a route path that reveals several related pending Keys at each checkpoint. The service captures visible Key Markers at each eligible `capture` step and after the target succeeds, including DOM text rendered through custom components, fragments, slots and Teleport. A TriggerPlan still has exactly one `targetKey`; checkpoints may cover related states on the same route, never unrelated pages.
 
 ## High-fan-out table sweep
 

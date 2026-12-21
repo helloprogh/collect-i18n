@@ -20,6 +20,8 @@ function manualFixture() {
     setMockRules: vi.fn(),
     isBlank: () => true,
     open: vi.fn(),
+    activePage: { url: () => "http://localhost/#/current" },
+    executePlan: vi.fn(async () => saved),
     waitForKey: vi.fn(async () => ({ key: keyPath })),
     capture: vi.fn(async () => saved),
     listenAndCapture: vi.fn(async () => saved),
@@ -28,7 +30,7 @@ function manualFixture() {
   const service = new LocalService({ config: ProjectConfigSchema.parse({ projectRoot: "/test" }), sessionId });
   const manual = service as unknown as {
     startManual: (sessionId: string, key: string) => Promise<{ listening: boolean }>;
-    captureManual: (sessionId: string, key: string) => Promise<unknown>;
+    captureManual: (sessionId: string, key: string, plan?: unknown) => Promise<unknown>;
   };
   const finished = vi.fn();
   Object.assign(service, { store, collector: async () => collector, kickDeterministicQueue: finished });
@@ -59,3 +61,18 @@ it("saves the live page once, preserving an open dialog even when sibling collec
     expect(store.addEvidence).toHaveBeenCalledExactlyOnceWith("task", saved);
   } finally { log.mockRestore(); }
 });
+
+it.each([[true, "/models"], [false, "http://localhost/#/current"]] as const)(
+  "installs a manual data-only plan before loading the route (blank=%s)", async (blank, route) => {
+    const { collector, manual, sessionId, keyPath } = manualFixture();
+    collector.isBlank = () => blank;
+    await manual.captureManual(sessionId, keyPath, {
+      version: 1, targetKey: keyPath, mocks: [{ id: "records", url: "/api/records" }],
+      steps: [{ type: "waitForKey", key: keyPath }],
+    });
+    expect(collector.open).not.toHaveBeenCalled();
+    expect(collector.executePlan).toHaveBeenCalledWith(expect.objectContaining({
+      route, mocks: [expect.objectContaining({ id: "records" })],
+    }), "manual");
+  },
+);

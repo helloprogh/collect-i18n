@@ -72,7 +72,7 @@ Playwright always captures headlessly. The collector ignores legacy `browser.hea
 
 `run` is the Skill default. It diagnoses, initializes or refreshes, starts or reuses the service, waits for deterministic work, and exports a progress workbook with a matching offline HTML file. It returns `sessionId`, `studioUrl`, `appUrl`, `deadlineAt`, `nextAction`, status, and workbook details. Foreground runs release their ports and omit the Studio URL. Use `start --session <id> --foreground` for a long-lived service when needed. On startup issues inspect `status.lastFailure` and the reported service log. Give the command enough time for the deterministic pass.
 
-`run` executes the specified interactions for the first selected Key. A plan file can instead supply one TriggerPlan or an ordered array for multiple targets. Read `interactions` and compare `status.scope` with the intended selection. `export --session <id>` preserves the session selection. An explicit `--key` can narrow it further.
+`run` executes inline interactions for the first selected Key. Alternatively, `--plan-file` accepts one TriggerPlan or an ordered array of scenarios. Do not combine it with `--route`, `--click` or `--hover`. After deterministic capture, only plans targeting Keys still in `needs_agent` execute. All targets must belong to the session. Read `interactions` and compare `status.scope` with the intended selection. `export --session <id>` preserves the session selection. An explicit `--key` can narrow it further.
 
 `nextAction: restart` means the service stopped or was interrupted while unresolved work remains. Recover only with `start --session <same-session-id> --background`; an unqualified `start` creates a different session with different task IDs. Resuming restores interrupted deterministic work to `pending` and safely returns an interrupted Agent task to the appropriate Agent/manual state.
 
@@ -105,11 +105,19 @@ Status counts are authoritative:
 <CLI> agent execute --session <id> --key <key-path> --hover "#menu" --click "#open"
 ```
 
-`agent next` returns `done`, `reason`, persisted `deadlineAt`, exact `remainingSeconds`, `task`, `routeBatch`, and current status. Stop Agent planning on `reason: deadline_reached`; finalize and export immediately. When `requiresInteraction` is true, retry the route with an action that reveals a different UI state. The task is the required evidence anchor. `routeBatch` summarizes all unresolved keys sharing its preferred route with total/returned counts, section/kind/service counts and source files, plus a small representative sample of key paths, Chinese text, locations, and source-proven action hints. It is deliberately capped and reports `truncated` when runtime checkpoints should discover additional keys.
+`agent next` returns `done`, `reason`, persisted `deadlineAt`, exact `remainingSeconds`, `task`, `routeBatch`, and current status. On `reason: deadline_reached` finalize and export immediately. When `requiresInteraction` is true, choose an action or data scenario that reveals a different UI state. Keep the returned task as the evidence anchor.
 
-`agent submit` performs schema and task/key correlation checks. `agent execute` owns the real browser interaction and automatically resumes the requested stopped/interrupted session when no service is alive. It refuses to hijack a different live session. Do not use a separate browser tool during execution. A task receives at most two Agent executions; after the second failure it enters `needs_manual`, and further Agent submissions or executions are rejected. A `capture` step records all currently visible unresolved Key Markers at that checkpoint; the final target capture remains mandatory.
+`routeBatch` summarizes unresolved Keys sharing the preferred route. It samples up to 12 Keys. Use `sourceFiles` (distinct project-relative paths) and `tasks[].locations` (up to three `{file,line,match}` entries per Key, with `match` set to `literal` or `dynamic`) only to find source code. Inspect the actual branch and data flow even if hints are absent. When `truncated` is true, let runtime checkpoints discover additional Keys.
+
+`agent submit` performs schema and task/key correlation checks. `agent execute` owns the real browser interaction and automatically resumes the requested stopped/interrupted session when no service is alive. It refuses to hijack a different live session. Do not use a separate browser tool during execution. A task receives at most two Agent executions; after the second failure it enters `needs_manual`, and further Agent submissions or executions are rejected. A `capture` step records all currently visible unresolved Key Markers unless required mock responses are still missing at that checkpoint. The final target capture remains mandatory.
 
 The queue prioritizes the largest reliable route batch, then retryable/source-evidenced actions inside it. After a successful plan, `additionalEvidence` combines keys captured at explicit checkpoints and in the final browser state. Treat those keys as complete and continue with a fresh `agent next`; do not replay the same interaction once per key.
+
+### Data-dependent captures
+
+The model constructs [TriggerPlan v1 mocks](trigger-plan.md#request-mocks) from the project's request and rendering code. Plain `run` does not generate business data. Submit one plan with `agent submit` and execute it as above, or use `run --plan-file` for known scenarios. Use `manual capture --plan-file` for a single manual target.
+
+For executed mock plans check `data.evidence.mockHits` on capture or `data.interactions[].mockHits` on `run`. Each entry is `{"id":"detail","count":1}` with the actual rule ID and hit count. Inspect failures in `error.message` or `data.interactions[].error`, even when `run` exported successfully. For `[mock_not_matched]` [diagnose zero counts](trigger-plan.md#verify-the-scenario) before retrying. Skipped plans and reused evidence cannot verify a new scenario.
 
 ## Finalization
 
@@ -130,6 +138,7 @@ The result contains `settled`, the exact `keys` in each category, and the latest
 <CLI> manual open --session <id> --key <key-path> --route <path>
 <CLI> manual capture --session <id> --key <key-path>
 <CLI> manual capture --session <id> --key <key-path> --route /users --click "#open"
+<CLI> manual capture --session <id> --key <key-path> --plan-file <absolute-json>
 ```
 
 `manual open` listens only on the collector’s headless page. Opening `appUrl` in another browser cannot control that page. Use `manual capture` with ordered `--hover` and `--click` steps or a single `--plan-file` for interactive targets. It checks the live Key, saves the highlighted viewport and returns evidence directly. Omit the route to keep the current page. A captured Key returns `reused: true`. Neither command requires Studio.

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, type SessionEvent } from "./api.js";
+import { api, parseManualMocks, type SessionEvent } from "./api.js";
 
 function response(data: unknown): Response {
   return new Response(JSON.stringify({ ok: true, data }), {
@@ -64,6 +64,41 @@ describe("Studio API client", () => {
         ],
       },
     });
+  });
+
+  it("runs first-load mocks and mocks with ordered interactions as bounded capture plans", async () => {
+    const send = vi.fn().mockImplementation(() => Promise.resolve(response({ captured: true })));
+    vi.stubGlobal("fetch", send);
+    const mocks = parseManualMocks([
+      { id: "mock-1", url: " /api/orders ", method: "GET", status: 200, body: '[{"id":3}]' },
+      { id: "mock-3", url: "/api/policy", method: "POST", status: 403, body: "" },
+    ]);
+    const target = { sessionId: "s", keyPath: "orders.blocked", route: "/orders", mocks };
+    await api.manualCapture(target, []);
+    await api.manualCapture(target, [{ type: "hover", selector: "#menu" }, { type: "click", selector: "#order" }]);
+    expect(send).toHaveBeenCalledTimes(2);
+    for (const [index, [url, init]] of send.mock.calls.entries()) {
+      expect(url).toBe("/api/manual/capture");
+      expect(JSON.parse(init.body).plan).toEqual({
+        version: 1, targetKey: target.keyPath, route: target.route,
+        mocks: [
+          { id: "mock-1", url: "/api/orders", method: "GET", status: 200, body: [{ id: 3 }] },
+          { id: "mock-3", url: "/api/policy", method: "POST", status: 403, body: {} },
+        ],
+        steps: index === 0 ? [{ type: "waitForKey", key: target.keyPath, timeoutMs: 10_000 }] : [
+          { type: "hover", locator: { kind: "css", value: "#menu" } },
+          { type: "click", locator: { kind: "css", value: "#order" } },
+        ],
+      });
+    }
+  });
+
+  it("identifies invalid Mock rules before a manual capture", () => {
+    const rule = { id: "mock-3", url: "/api/orders", method: "GET", status: 200, body: "" };
+    expect(() => parseManualMocks([{ ...rule, url: "  " }])).toThrow(/mock-3.*路径/);
+    expect(() => parseManualMocks([{ ...rule, body: "{bad" }])).toThrow(/mock-3.*JSON/);
+    expect(() => parseManualMocks([{ ...rule, status: 0 }])).toThrow(/mock-3.*状态码/);
+    expect(() => parseManualMocks(Array(31).fill(rule))).toThrow(/30/);
   });
 
   it("reports a clear error when health data has no session id", async () => {

@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { BrowserContext, ConsoleMessage, Locator, Page, Route } from "playwright-core";
 import { chineseRoute, localeIssue, type LocaleProbe } from "./locale.js";
-import { parseTriggerPlan, mockRuleSchema, type MockRule, type ParsedTriggerPlan, type PlanLocator, type TriggerPlan } from "./plan.js";
+import { parseTriggerPlan, mockRulesSchema, type MockHit, type MockRule, type ParsedTriggerPlan, type PlanLocator, type TriggerPlan } from "./plan.js";
 
 export interface BrowserCollectorOptions {
   baseUrl: string;
@@ -70,6 +70,7 @@ export interface CollectedEvidence extends RuntimeTargetSnapshot {
   capturedAt: string;
   source: "deterministic" | "agent" | "manual";
   plan?: ParsedTriggerPlan;
+  mockHits?: MockHit[];
 }
 
 /**
@@ -455,6 +456,7 @@ export type CollectorErrorCode =
   | "collector_not_ready"
   | "locale_mismatch"
   | "key_not_found"
+  | "mock_not_matched"
   | "target_out_of_viewport"
   | "loading_overlay_timeout"
   | "loading_overlay_persists"
@@ -570,7 +572,7 @@ export async function clickResolvedLocator(locator: Locator, timeoutMs: number):
 }
 
 function globToRegExp(glob: string): RegExp {
-  const escaped = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("**", "§§").replaceAll("*", "[^?]*").replaceAll("§§", ".*");
+  const escaped = glob.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("**", "§§").replaceAll("*", "[^?]*").replaceAll("§§", ".*");
   return new RegExp(`^${escaped}$`);
 }
 
@@ -643,7 +645,10 @@ const setupFailurePattern = /Expected export .+ with a global Composer|does not 
 export class BrowserCollector {
   private context?: BrowserContext;
   private page?: Page;
-  private readonly rules = new Map<string, ReturnType<typeof mockRuleSchema.parse>>();
+  private rules: Array<{ rule: ParsedTriggerPlan["mocks"][number]; count: number; pending: number }> = [];
+  // The first navigation into or out of a simulated scenario must remount
+  // the application, even if the only URL difference is the hash.
+  private refreshOnNextOpen = false;
   private detectedGone = false;
   private restarting = false;
   /** Resolved loading-overlay selectors (F1): built-ins plus project extras. */
@@ -790,27 +795,54 @@ export class BrowserCollector {
   }
 
   setMockRules(rules: MockRule[]): void {
-    this.rules.clear();
-    for (const raw of rules) {
-      const rule = mockRuleSchema.parse(raw);
-      this.rules.set(rule.id, rule);
-    }
+    const parsed = mockRulesSchema.parse(rules);
+    if (this.rules.length || parsed.length) this.refreshOnNextOpen = true;
+    this.rules = parsed.map(rule => ({ rule, count: 0, pending: 0 }));
+  }
+
+  private mockHits(): MockHit[] {
+    return this.rules.map(({ rule, count }) => ({ id: rule.id, count }));
+  }
+
+  private mockFailure(cause?: Error): CollectorError {
+    const mockHits = this.mockHits();
+    const summary = mockHits.map(hit => `${hit.id}=${hit.count}`).join(", ");
+    const missing = mockHits.some(hit => hit.count === 0);
+    const hint = missing
+      ? "Mock 规则未全部命中，请检查请求方法、URL 和触发请求的操作"
+      : "Mock 已命中，请检查响应结构和词条显示条件";
+    return new CollectorError(
+      missing ? "mock_not_matched" : "key_not_found",
+      `${hint}（${summary}）${cause ? "。" + cause.message : ""}`,
+      { ...(cause instanceof CollectorError ? cause.details : {}), mockHits },
+    );
   }
 
   private async routeRequest(route: Route): Promise<void> {
     const request = route.request();
-    for (const [id, rule] of this.rules) {
+    const rules = this.rules;
+    for (const entry of rules) {
+      const { rule } = entry;
+      if (rule.once && (entry.pending || entry.count)) continue;
       const matchesUrl = rule.url.startsWith("/")
         ? new URL(request.url()).pathname === rule.url
         : globToRegExp(rule.url).test(request.url());
       if (!matchesUrl || (rule.method && request.method() !== rule.method)) continue;
-      if (rule.delayMs) await new Promise((done) => setTimeout(done, rule.delayMs));
-      await route.fulfill({
-        status: rule.status,
-        headers: { "content-type": "application/json; charset=utf-8", ...rule.headers },
-        body: typeof rule.body === "string" ? rule.body : JSON.stringify(rule.body ?? {}),
-      });
-      if (rule.once) this.rules.delete(id);
+      // Reserve a once-only response before awaiting, including for two
+      // simultaneous requests. Only fulfilled responses count as hits.
+      entry.pending++;
+      try {
+        if (rule.delayMs) await new Promise((done) => setTimeout(done, rule.delayMs));
+        if (rules !== this.rules) return await route.abort();
+        await route.fulfill({
+          status: rule.status,
+          headers: { "content-type": "application/json; charset=utf-8", ...rule.headers },
+          body: typeof rule.body === "string" ? rule.body : JSON.stringify(rule.body === undefined ? {} : rule.body),
+        });
+        entry.count++;
+      } finally {
+        entry.pending--;
+      }
       return;
     }
     await route.continue();
@@ -964,18 +996,19 @@ export class BrowserCollector {
     const deadlineMs = this.options.planTimeoutMs ?? 90_000;
     const execution = (async () => {
       this.setMockRules(plan.mocks);
-      // R5: reuse the current page when it already shows the plan route; a
-      // full re-navigation costs a Vite rebuild + settle (seconds per plan)
-      // and consecutive anchors on the same route were the largest Agent
-      // throughput waste measured in the research.
-      // A leading goto is already an explicit navigation (possibly a reset).
+      // Keep fast route reuse for ordinary plans. A leading navigation
+      // already initializes the document and must not consume a once rule twice.
       const first = plan.steps[0];
       const startsOnRoute = first?.type === "goto" && first.path === plan.route;
-      if (plan.route && !startsOnRoute && !sameRouteUrl(this.activePage.url(), plan.route, this.options)) {
+      let opened = false;
+      if (plan.route && !startsOnRoute &&
+          (this.refreshOnNextOpen || !sameRouteUrl(executingPage.url(), plan.route, this.options))) {
         await this.open(plan.route);
+        opened = true;
       }
 
       for (const step of plan.steps) {
+        if (opened && step === first && step.type === "reload") continue;
         this.assertSameOrigin();
         switch (step.type) {
           case "goto": await this.open(step.path); break;
@@ -987,13 +1020,27 @@ export class BrowserCollector {
           case "wait": await this.activePage.waitForTimeout(step.milliseconds); break;
           case "waitForKey": await this.waitForKey(step.key, step.timeoutMs); break;
           case "waitForText": await this.activePage.getByText(stripInlineMarkers(step.text)).first().waitFor({ state: "visible", timeout: step.timeoutMs }); break;
-          case "capture": await onCheckpoint?.(); break;
-          case "reload": await this.open(this.activePage.url()); break;
+          case "capture":
+            // An intermediate checkpoint can precede a later, required API call.
+            if (this.rules.every(entry => entry.count > 0)) await onCheckpoint?.();
+            break;
+          case "reload":
+            this.refreshOnNextOpen = true;
+            await this.open(this.activePage.url());
+            break;
         }
         this.assertSameOrigin();
       }
 
       const target = await this.waitForKey(plan.targetKey, 10_000);
+      // A visible marker may predate the response (e.g. an empty-state
+      // placeholder). Wait for delayed responses, then re-read the live DOM.
+      if (this.rules.some(entry => !entry.count)) {
+        const grace = Date.now() + 1_000;
+        while (this.rules.some(entry => !entry.count && (entry.pending || Date.now() < grace))) {
+          await executingPage.waitForTimeout(50);
+        }
+      }
       return this.capture(target, source, plan);
     })();
     // When the deadline wins the race the losing execution keeps running in
@@ -1016,8 +1063,16 @@ export class BrowserCollector {
           }, deadlineMs);
         }),
       ]);
+    } catch (error) {
+      if (this.rules.length && error instanceof Error &&
+          (collectorErrorCode(error) === "key_not_found" ||
+           (error.name === "TimeoutError" && this.rules.some(entry => !entry.count)))) {
+        throw this.mockFailure(error);
+      }
+      throw error;
     } finally {
       if (timer) clearTimeout(timer);
+      this.setMockRules([]);
       if (this.context && (!this.page || this.page.isClosed())) {
         try { await this.createFreshPage(); }
         catch { /* browser died while recovering; the next operation heals via ensureHealthy */ }
@@ -1138,7 +1193,9 @@ export class BrowserCollector {
     page.on("pageerror", onPageError);
     page.on("console", onConsole);
     try {
-      await this.navigateAndWait(path, page, diagnostic);
+      const fresh = page === this.page && this.refreshOnNextOpen;
+      await this.navigateAndWait(path, page, diagnostic, fresh);
+      if (fresh) this.refreshOnNextOpen = false;
       if (this.options.sourceTexts) {
         const probe = await this.probeLocale(page, true);
         if (localeIssue(this.options.sourceTexts, probe)) {
@@ -1190,9 +1247,10 @@ export class BrowserCollector {
     }
   }
 
-  private async navigateAndWait(path: string, page: Page, diagnostic: { error?: string }): Promise<void> {
+  private async navigateAndWait(path: string, page: Page, diagnostic: { error?: string }, fresh = false): Promise<void> {
     const navigationTimeout = Math.max(90_000, (this.options.defaultTimeoutMs ?? 15_000) * 6);
-    await page.goto(this.sameOriginUrl(path), {
+    const destination = this.sameOriginUrl(path);
+    const options = {
       // `domcontentloaded` is allowed to remain pending when a transformed
       // module stalls. Commit first, then perform our own bounded readiness
       // probe so failures are actionable and cannot wedge the service.
@@ -1201,7 +1259,17 @@ export class BrowserCollector {
       // than subsequent locator operations. Keep navigation bounded, but do
       // not reuse the short per-action timeout for the initial compilation.
       timeout: navigationTimeout,
-    });
+    } as const;
+    if (fresh && page.url() === destination) {
+      await page.reload(options);
+    } else {
+      // Playwright goto on a different fragment of the same document only
+      // fires hashchange. Leave it first so mount-time requests run once.
+      if (fresh && page.url().split("#")[0] === destination.split("#")[0]) {
+        await page.goto("about:blank", options);
+      }
+      await page.goto(destination, options);
+    }
     const startedAt = Date.now();
     let setup: RuntimeWindow["__COLLECT_I18N_SETUP__"];
     while (Date.now() - startedAt < navigationTimeout) {
@@ -1669,7 +1737,10 @@ export class BrowserCollector {
     source: CollectedEvidence["source"] = "deterministic",
     plan?: ParsedTriggerPlan,
   ): Promise<CollectedEvidence> {
-    return this.screenshotEvidence(await this.liveTarget(target.key), source, plan);
+    if (this.rules.some(entry => !entry.count)) throw this.mockFailure();
+    const evidence = await this.screenshotEvidence(await this.liveTarget(target.key), source, plan);
+    if (this.rules.length) evidence.mockHits = this.mockHits();
+    return evidence;
   }
 
   async captureDeterministic(key: string): Promise<CollectedEvidence> {

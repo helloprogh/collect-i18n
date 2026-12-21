@@ -71,6 +71,11 @@ describe('real browser Key-only collection', () => {
         ${batch ? 'span { display:block; height:6px; line-height:6px; font-size:4px; }' : ''}
         #dialog { margin-top:24px; padding:20px; border:1px solid #ccc; }
       </style></head><body>${body}<script>${runtimeScript}</script><script>
+        if (location.hash === '#/data') {
+          fetch('/api/flags?tab=orders').then(r => r.json()).then(data => {
+            if (data.enabled) document.querySelector('#dialog').hidden = false;
+          }).catch(() => {});
+        }
         document.querySelector('[data-testid="open-dialog"]')?.addEventListener('click', () => {
           document.querySelector('#dialog').hidden = false;
         });
@@ -166,6 +171,67 @@ describe('real browser Key-only collection', () => {
     expect(await collector.activePage.getByRole('button', { name: '打开', exact: true }).count()).toBe(1)
     for (const legacy of ['occurrenceId', 'evidenceGrade', 'evidenceProof']) expect(evidence).not.toHaveProperty(legacy)
     expect(await collector.activePage.locator('[data-collect-i18n-capture-marker]').count()).toBe(0)
+  })
+
+  it('loads a different hash document and drops the scenario before ordinary route reuse', async () => {
+    const route = '/#/data'
+    await collector.open('/#/start')
+    const evidence = await collector.executePlan({
+      version: 1, targetKey: 'smoke.dialog.title', route,
+      mocks: [{ id: 'tab', method: 'GET', url: '**/api/flags?tab=orders', body: { enabled: true }, once: true }],
+      steps: [{ type: 'reload' }, { type: 'waitForKey', key: 'smoke.dialog.title', timeoutMs: 1_500 }],
+    }, 'manual')
+    expect(evidence.mockHits).toEqual([{ id: 'tab', count: 1 }])
+    await expect(collector.executePlan({
+      version: 1, targetKey: 'smoke.dialog.title', route,
+      steps: [{ type: 'waitForKey', key: 'smoke.dialog.title', timeoutMs: 200 }],
+    })).rejects.toMatchObject({ code: 'key_not_found' })
+    expect(await collector.activePage.locator('#dialog').isVisible()).toBe(false)
+  })
+
+  it('retains key_not_found when API data fails the rendering condition and clears rules on failure', async () => {
+    const route = '/#/data'
+    await expect(collector.executePlan({
+      version: 1, targetKey: 'smoke.dialog.title', route,
+      mocks: [{ id: 'disabled', url: '/api/flags', body: { enabled: false } }],
+      steps: [{ type: 'waitForKey', key: 'smoke.dialog.title', timeoutMs: 250 }],
+    })).rejects.toMatchObject({
+      code: 'key_not_found', details: { mockHits: [{ id: 'disabled', count: 1 }] },
+    })
+    const type = await collector.activePage.evaluate(async () => (await fetch('/api/flags')).headers.get('content-type'))
+    expect(type).toContain('text/html')
+  })
+
+  it('reserves once rules before a delayed response and records manual hits separately', async () => {
+    await collector.open('/')
+    collector.setMockRules([
+      { id: 'first', method: 'get', url: '/api/status', body: 'waiting', delayMs: 100, once: true },
+      { id: 'next', method: 'GET', url: '/api/status', body: 'done' },
+    ])
+    try {
+      const statuses = await collector.activePage.evaluate(async () => Promise.all(
+        ['first', 'second'].map(async name => (await fetch('/api/status?request=' + name)).text()),
+      ))
+      expect(statuses.sort()).toEqual(['done', 'waiting'])
+      const evidence = await collector.capture({ key: 'smoke.open' }, 'manual')
+      expect(evidence.mockHits).toEqual([{ id: 'first', count: 1 }, { id: 'next', count: 1 }])
+    } finally {
+      collector.setMockRules([])
+    }
+  })
+
+  it('reissues the initial request for an explicit reload on the same hash URL', async () => {
+    const route = '/#/data'
+    const evidence = await collector.executePlan({
+      version: 1, targetKey: 'smoke.dialog.title', route,
+      mocks: [{ id: 'load', method: 'GET', url: '/api/flags', body: { enabled: true } }],
+      steps: [
+        { type: 'waitForKey', key: 'smoke.dialog.title', timeoutMs: 1_500 },
+        { type: 'reload' },
+        { type: 'waitForKey', key: 'smoke.dialog.title', timeoutMs: 1_500 },
+      ],
+    })
+    expect(evidence.mockHits).toEqual([{ id: 'load', count: 2 }])
   })
 
   it('never falls back to equal text, legacy data attributes, hidden or offscreen markers', async () => {

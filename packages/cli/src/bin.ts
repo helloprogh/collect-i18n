@@ -4,7 +4,7 @@ import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command } from "commander";
-import { analyzeProject, discoverLocaleFiles } from "@collect-i18n/analyzer";
+import { analyzeProject, discoverLocaleFiles, discoverScenarioSources } from "@collect-i18n/analyzer";
 import { commandFailure, commandSuccess, type LocaleSettings, type ProjectConfig } from "@collect-i18n/core";
 import { exportTranslationWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
 import { parseTriggerPlan } from "@collect-i18n/runner";
@@ -692,6 +692,11 @@ agent.command("next")
     const requiresInteraction = !!task && saturatedRoutes.includes(preferredAgentRoute(task) ?? "/");
     const routeBatch = task ? store.agentRouteBatch(options.session, task) : undefined;
     const status = store.status(options.session); store.close();
+    if (routeBatch) {
+      const hints = await discoverScenarioSources(projectOf(command), routeBatch.tasks.map(item => item.keyPath));
+      for (const item of routeBatch.tasks) item.locations = hints.get(item.keyPath) ?? [];
+      routeBatch.sourceFiles = [...new Set([...hints.values()].flat().map(hit => hit.file))];
+    }
     output(command, "agent.next", {
       done: !task,
       reason: deadlineReached ? "deadline_reached" : !task ? "queue_empty" : undefined,
@@ -699,7 +704,7 @@ agent.command("next")
       remainingSeconds,
       saturatedRoutes,
       requiresInteraction,
-      guidance: requiresInteraction ? "该路由重复导航未能采集。请通过 agent execute --hover/--click 或 --plan-file 打开弹窗，或用 manual capture 采集当前页面。" : undefined,
+      guidance: requiresInteraction ? "该路由重复导航未能采集。请结合 locations 分析渲染条件。交互场景用 agent execute --hover/--click，数据场景按接口响应结构在 --plan-file 中构造 mocks，也可用 manual capture 采集当前页面。源码仅供定位，命中以运行时 Marker 为准。" : undefined,
       task,
       routeBatch,
       status,

@@ -5,6 +5,7 @@ import type { ProjectAnalysis } from './types.js'
 export * from './locale.js'
 export * from './locale-settings.js'
 export * from './router.js'
+export * from './scenario-sources.js'
 export * from './types.js'
 
 /**

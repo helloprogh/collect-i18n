@@ -255,6 +255,17 @@ export const MockRuleSchema = z
   })
   .strict()
 
+export const MockRulesSchema = z.array(MockRuleSchema).max(30).refine(
+  rules => new Set(rules.map(rule => rule.id)).size === rules.length,
+  'Mock rule IDs must be unique',
+)
+
+const MockHitSchema = z.object({
+  id: MockRuleSchema.shape.id,
+  count: z.number().int().nonnegative(),
+}).strict()
+
+export type MockHit = z.infer<typeof MockHitSchema>
 export type MockRule = z.infer<typeof MockRuleSchema>
 export type MockRuleInput = z.input<typeof MockRuleSchema>
 
@@ -336,7 +347,7 @@ export const TriggerPlanSchema = z.object({
   version: z.literal(1),
   targetKey: z.string().min(1).max(500),
   route: z.string().min(1).max(1_000).optional(),
-  mocks: z.array(MockRuleSchema).max(30).default([]),
+  mocks: MockRulesSchema.default([]),
   steps: z.array(PlanStepSchema).min(1).max(40),
   rationale: z.string().max(1_000).optional(),
 }).strict()
@@ -401,6 +412,7 @@ export const EvidenceSchema = z
     capturedAt: z.string().datetime({ offset: true }),
     source: z.enum(['deterministic', 'agent', 'manual']),
     plan: z.unknown().optional(),
+    mockHits: z.array(MockHitSchema).max(30).optional(),
   })
   .strict()
 

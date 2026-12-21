@@ -42,6 +42,11 @@ const LANGUAGE_GUIDANCE = [
   "Validate the file with doctor --locale-file <absolute-json>, check the names and areas, then pass the same path as collect_i18n_run.localeFile or to start --locale-file. Resume via collect_i18n_cli start --session <id> with saved settings. To correct your stopped session, add --locale-file with the validated replacement. Never replace live settings, start a duplicate or stop another service.",
   "The collector checks locale and text before and after capture. Inspect real screenshots for fallback text. Check status.localeMismatchCount even when status.lastFailure is unrelated. Inspect interactions for locale_mismatch. Use a verified UI switcher TriggerPlan if needed or report a source-backed correction for the next session.",
 ].join(" ");
+const MOCK_GUIDANCE = [
+  "For data-dependent Keys use agent next. Treat routeBatch.sourceFiles and tasks[].locations as search hints. Trace the Key or dynamic prefix through render conditions, computed fields, enums, client transforms, types and fixtures.",
+  "Use real controls for input. For remote state build minimal synthetic TriggerPlan v1 mocks with unique IDs, exact methods, URLs and raw response envelopes. Match IDs, totals and field types across requests. Combine compatible rows and separate empty, populated and error states. Never inject copy, modify the app, forge access or cause real writes. Unmatched requests reach the network.",
+  "Set route or lead with goto to load initial data under mocks. Replay controls that initiate later requests. End with waitForKey. Use collect_i18n_cli for agent submit --plan-file then agent execute. Check every evidence.mockHits count, the exact visible Marker and the Chinese screenshot. For [mock_not_matched] check routing and triggers. If all rules hit, recheck the data conditions before one bounded retry.",
+].join(" ");
 
 /**
  * Spawn the bundled CLI synchronously and capture stdout/stderr in full.
@@ -144,7 +149,7 @@ function registerCollectI18nTools(ctx, config) {
   ctx.tools.register(defineTool({
     name: "collect_i18n_run",
     description: "Collect Vue translation screenshots and export Excel and offline HTML. " + LANGUAGE_GUIDANCE +
-      " This initializes or refreshes the project index, starts or reuses the collector, then waits for deterministic capture. The tool timeout is deadlineMinutes plus one minute (default 121 minutes). Read workbook.outputPath and workbook.htmlPath. Use collect_i18n_status and collect_i18n_cli (agent next/submit/execute) for unresolved keys, then finalize and collect_i18n_export.",
+      " This initializes or refreshes the project index, starts or reuses the collector, then waits for deterministic capture. The tool timeout is deadlineMinutes plus one minute (default 121 minutes). Read workbook.outputPath and workbook.htmlPath. Use collect_i18n_status and collect_i18n_cli (agent next/submit/execute) for unresolved keys, then finalize and collect_i18n_export. " + MOCK_GUIDANCE,
     parameters: {
       project: {
         type: "string",
@@ -285,6 +290,7 @@ function usageSectionText() {
     "collect-i18n: use the collect_i18n_* tools to collect Chinese-to-English translation evidence (runtime screenshots) from Vue projects and produce four-column workbooks and matching offline HTML tables (中文/英文/截图/Key Path).",
     "The bundled CLI is the truth layer: every tool prints one JSON envelope (ok/data or ok/error) and returns the process exit code; trust only that, never console text.",
     LANGUAGE_GUIDANCE,
+    MOCK_GUIDANCE,
     "Playwright always captures headlessly, even with legacy browser.headless=false. Loading the config leaves it unchanged. --foreground only controls the service process. manual open listens only on the collector page. Never ask users to trigger a capture in a desktop window. Use manual capture with ordered --hover and --click steps or a single --plan-file for interactions.",
     "Rules: (1) always pass --project <absolute-project-root>; the plugin does it for the dedicated tools. (2) Never edit the target project. (3) A Key is complete only after a valid Key Marker is found in visible DOM and its screenshot is saved; no source occurrences, evidence grades or canary probes are used. Unresolved Keys stay in the agent/manual queue; execute bounded TriggerPlan v1 plans (40 steps max, plan file under .collect-i18n/plans/). (4) Do not operate the project browser while the CLI is running a session; single session per project. (5) studioUrl/appUrl returned by run/start are session secrets - do not share or leak them. (6) finalize is only valid after pending and running counts reach zero; then export and let the user review.",
   ].join("\n");

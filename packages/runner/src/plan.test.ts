@@ -29,6 +29,14 @@ describe("TriggerPlan", () => {
     expect(plan.steps[0]).toMatchObject({ locator: { index: 0 } });
   });
 
+  it("rejects duplicate Mock IDs instead of silently replacing a required response", () => {
+    expect(() => parseTriggerPlan({
+      version: 1, targetKey: "orders.warning",
+      mocks: [{ id: "orders", url: "/orders" }, { id: "orders", url: "/policy" }],
+      steps: [{ type: "capture" }],
+    })).toThrow(/IDs must be unique/);
+  });
+
   it("rejects arbitrary script execution and excessive waits", () => {
     expect(() => parseTriggerPlan({ version: 1, targetKey: "a", steps: [{ type: "evaluate", script: "fetch('/secret')" }] })).toThrow();
     expect(() => parseTriggerPlan({ version: 1, targetKey: "a", steps: [{ type: "wait", milliseconds: 60_000 }] })).toThrow();
