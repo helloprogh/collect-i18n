@@ -2,7 +2,7 @@
 
 Collect I18n 面向 Vue 3 + Vite + Vue I18n 项目。它通过运行时标记在真实页面中定位 i18n Key，高亮词条并截图，同时生成翻译用的 Excel 和便于查看、复制的离线 HTML。
 
-当前版本为 `v0.15.0`。可下载 [`collect-i18n-skill-v0.15.0.zip`](https://github.com/helloprogh/collect-i18n/releases/download/v0.15.0/collect-i18n-skill-v0.15.0.zip)。
+当前版本为 `v0.16.0`。可下载 [`collect-i18n-skill-v0.16.0.zip`](https://github.com/helloprogh/collect-i18n/releases/download/v0.16.0/collect-i18n-skill-v0.16.0.zip)。
 
 ## 核心原则
 
@@ -71,6 +71,7 @@ collect-i18n export --session "$SESSION_ID" --output /tmp/form.xlsx
 ## 文档
 
 - [v0.9 架构设计](docs/architecture-v0.9.md)
+- [v0.16.0 发布说明](docs/release-notes-v0.16.0.md)
 - [v0.15.0 发布说明](docs/release-notes-v0.15.0.md)
 - [v0.14.0 发布说明](docs/release-notes-v0.14.0.md)
 - [v0.13.0 发布说明](docs/release-notes-v0.13.0.md)
