@@ -1,56 +1,90 @@
-import { createWriteStream } from "node:fs";
-import { pipeline } from "node:stream/promises";
-import type ExcelJS from "exceljs";
-import JSZip from "jszip";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { extname, resolve } from "node:path";
+import type { HtmlRow } from "./html/export.js";
+import type { WorkbookExportRow } from "./types.js";
 
-const EMU_PER_PIXEL = 9525;
-const POINTS_PER_PIXEL = 72 / 96;
-const MARGIN = 8;
-const MAX_COLUMN_WIDTH = 255;
-const MAX_ROW_POINTS = 409;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-export function addScreenshot(
-  sheet: ExcelJS.Worksheet, row: ExcelJS.Row, imageId: number,
-  size: { width: number; height: number }, keyPath: string,
-): void {
-  // Excel's default font uses ~7 pixels per column character. Leave a little
-  // extra space for rounding. For ultra-wide images keep the key ABOVE the
-  // picture, which is allowed to extend past the maximum column width.
-  const width = Math.ceil((size.width + MARGIN * 2) / 7);
-  const column = sheet.getColumn(3);
-  column.width = Math.max(column.width ?? 0, Math.min(width, MAX_COLUMN_WIDTH));
-  const overflow = width > MAX_COLUMN_WIDTH;
-  row.alignment = { vertical: "top", wrapText: true };
-  if (overflow) row.getCell(4).alignment = { vertical: "top", shrinkToFit: true };
-  const top = overflow ? 32 : MARGIN;
-
-  // Reserve height without merging or duplicating translation cells. A single
-  // one-cell anchor spans these rows and keeps the source size when copied.
-  const points = Math.ceil((top + size.height + MARGIN) * POINTS_PER_PIXEL);
-  const count = Math.ceil(points / MAX_ROW_POINTS);
-  if (row.number + count - 1 > 1_048_576) throw new Error(`截图超出 Excel 行数限制，请分批导出：${keyPath}`);
-  const height = Math.max(sheet.properties.defaultRowHeight, Math.ceil(points / count));
-  for (let i = 0; i < count; i++) sheet.getRow(row.number + i).height = height;
-
-  sheet.addImage(imageId, {
-    tl: {
-      nativeCol: 2, nativeRow: row.number - 1,
-      nativeColOff: MARGIN * EMU_PER_PIXEL, nativeRowOff: top * EMU_PER_PIXEL,
-    },
-    ext: size,
-  } as unknown as Parameters<typeof sheet.addImage>[1]);
+function imageExtension(file: string): "png" | "jpeg" | undefined {
+  const extension = extname(file).toLowerCase();
+  if (extension === ".png") return "png";
+  if (extension === ".jpg" || extension === ".jpeg") return "jpeg";
+  return undefined;
 }
 
-// ExcelJS 4 hard-codes print compression and writes editAs on oneCellAnchor,
-// where it is invalid. Change only OOXML metadata, never decode the image data.
-export async function writeWorkbook(workbook: ExcelJS.Workbook, file: string, imageCount: number): Promise<void> {
-  if (!imageCount) return workbook.xlsx.writeFile(file);
-  const zip = await JSZip.loadAsync(await workbook.xlsx.writeBuffer());
-  const book = await zip.file("xl/workbook.xml")!.async("string");
-  zip.file("xl/workbook.xml", book.replace("<workbookPr ", '<workbookPr autoCompressPictures="0" '));
-  const drawing = "xl/drawings/drawing1.xml";
-  const xml = await zip.file(drawing)!.async("string");
-  zip.file(drawing, xml.replaceAll('cstate="print"', 'cstate="none"')
-    .replaceAll('<xdr:oneCellAnchor editAs="oneCell">', '<xdr:oneCellAnchor>'));
-  await pipeline(zip.generateNodeStream({ compression: "DEFLATE" }), createWriteStream(file));
+function imageMatchesExtension(buffer: Buffer, extension: "png" | "jpeg"): boolean {
+  if (extension === "png") {
+    return buffer.length >= 8
+      && buffer.subarray(0, 8).equals(PNG_SIGNATURE);
+  }
+  return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+}
+
+function pngDimensions(buffer: Buffer): { width: number; height: number } | undefined {
+  if (buffer.length < 24) return undefined;
+  if (!buffer.subarray(0, 8).equals(PNG_SIGNATURE)) return undefined;
+  return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+}
+
+function jpegDimensions(buffer: Buffer): { width: number; height: number } | undefined {
+  if (buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8) return undefined;
+  let offset = 2;
+  while (offset + 4 <= buffer.length) {
+    if (buffer[offset] !== 0xff) {
+      offset += 1;
+      continue;
+    }
+    const marker = buffer[offset + 1];
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      offset += 2;
+      continue;
+    }
+    const segmentLength = buffer.readUInt16BE(offset + 2);
+    if (segmentLength < 2) return undefined;
+    if (
+      marker >= 0xc0 && marker <= 0xcf
+      && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc
+    ) {
+      if (offset + 9 > buffer.length) return undefined;
+      return { height: buffer.readUInt16BE(offset + 5), width: buffer.readUInt16BE(offset + 7) };
+    }
+    offset += 2 + segmentLength;
+  }
+  return undefined;
+}
+
+function imageDimensions(
+  buffer: Buffer,
+  extension: "png" | "jpeg",
+): { width: number; height: number } | undefined {
+  return extension === "png" ? pngDimensions(buffer) : jpegDimensions(buffer);
+}
+
+/** Only the offline HTML receives image data. Validate the bytes before embedding. */
+export async function readScreenshot(source: WorkbookExportRow): Promise<HtmlRow["image"]> {
+  const file = source.screenshotPath;
+  if (!file) return undefined;
+  const extension = imageExtension(file);
+  if (!extension) throw new Error(`Unsupported screenshot format: ${file}`);
+
+  let buffer: Buffer;
+  try {
+    buffer = await readFile(resolve(file));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
+    console.warn(`[collect-i18n] screenshot missing on disk, leaving HTML cell empty: ${file}`);
+    return undefined;
+  }
+  if (!imageMatchesExtension(buffer, extension)) {
+    throw new Error(`Screenshot content does not match its extension: ${file}`);
+  }
+  if (source.screenshotSha256 && createHash("sha256").update(buffer).digest("hex") !== source.screenshotSha256) {
+    throw new Error(`Screenshot integrity check failed for Key Path: ${source.keyPath}`);
+  }
+  const dimensions = imageDimensions(buffer, extension);
+  if (!dimensions?.width || !dimensions.height) {
+    throw new Error(`Unable to read screenshot dimensions: ${file}`);
+  }
+  return { base64: buffer.toString("base64"), extension, ...dimensions };
 }

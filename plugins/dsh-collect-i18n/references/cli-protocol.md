@@ -160,8 +160,8 @@ Both `run` and `export` write the requested `.xlsx` and a matching `.html` besid
 | `run` | `data.workbook.outputPath` | `data.workbook.htmlPath` |
 | `export` | `data.outputPath` | `data.htmlPath` |
 
-Both files use the same Key order, screenshot statuses and four columns (`中文`, `英文`, `截图`, `Key Path`). Missing files leave blank screenshot cells. Manual tasks may display `人工`. Review screenshots for sensitive information before sharing either file.
+Both files use the same Key order with one row per Key. The English column starts with the Chinese source. Check `rowCount`, `htmlImageCount` for embedded HTML screenshots and `stats.captured` for captured Keys. The workbook's `imageCount` is always zero. These fields are under `data.workbook` for `run` and `data` for `export`.
 
-**Excel** is the only format for importing translations. Its single worksheet embeds screenshots at native pixel dimensions. The 75% zoom changes only the view. Translate rows with a Key Path and keep the blank spacer rows for tall images in place.
+**Excel** contains one worksheet with `中文`, `英文` and `Key Path` and no screenshots. Edit only column B, preserving the header, Chinese source and Key Path. Save the translated `.xlsx` separately so a new export will not overwrite it. Import also accepts legacy workbooks with `截图` in column C and `Key Path` in column D.
 
-**Offline HTML** embeds the original images in one file with one row per Key. Click a cell to select it or double-click a screenshot to enlarge it. Shift-click the opposite corner to select a rectangle, or click a header to select a column. Use Ctrl+A and Ctrl+C (Cmd+A and Cmd+C on macOS) to select all and copy. Choose `复制截图列` for screenshots alone. The receiving app must support HTML paste with embedded images.
+**Offline HTML** keeps four columns (`中文`, `英文`, `截图`, `Key Path`) and embeds original screenshots. Missing files leave blank screenshot cells. Manual tasks may display `人工`. Review screenshots for sensitive information before sharing or copying them. Click a cell to select it or double-click a screenshot to enlarge it. Shift-click the opposite corner to select a rectangle, or click a header to select a column. Use Ctrl+A and Ctrl+C (Cmd+A and Cmd+C on macOS) to select all and copy. Choose `复制截图列` for screenshots alone. The receiving app must support HTML paste with embedded images.

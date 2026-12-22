@@ -1391,7 +1391,7 @@ export class LocalService {
         // Only downloaded files may run the offline viewer, never the authenticated Studio origin.
         ...(html && { "content-security-policy": "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'" }),
       });
-      // Stream both screenshot-heavy formats without buffering a second copy.
+      // Stream the requested file without buffering a second copy.
       const stream = createReadStream(html ? files.htmlPath : files.outputPath);
       stream.on("error", (error) => {
         if (!response.headersSent) {

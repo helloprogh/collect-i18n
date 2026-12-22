@@ -48,9 +48,12 @@ collect-i18n run --key form.save form.cancel --output /tmp/form.xlsx
 
 ## 查看截图与交付译文
 
-`run` 和 `export` 默认同时生成两个文件。上例中的 `form.xlsx` 用于填写和导入译文，`form.html` 内嵌原图，每个词条占一行。用浏览器打开 HTML，双击截图可放大，点「复制截图列」可批量复制到支持 HTML 和内嵌图片的应用。Studio 也可单独下载任一格式。
+`run` 和 `export` 同时生成两个文件，词条顺序一致。Studio 也可单独下载任一格式。
 
-两份文件都可能包含页面上的敏感信息，分享前请检查完整截图。详见[导出与复制](docs/cli-reference.md#export)。
+- **Excel 回稿**　`form.xlsx` 只含 `中文`、`英文`、`Key Path` 三列，每个词条一行，不含截图。英文初始值与中文相同。只修改英文列，保留表头、中文和 Key Path，交回 `.xlsx` 即可校验和写入英文语言包。旧版含截图列的四列回稿仍可导入。
+- **HTML 看图**　`form.html` 内嵌原图。用浏览器离线打开，双击截图可放大，点「复制截图列」可批量复制到支持 HTML 和内嵌图片的应用。分享或粘贴前请检查截图中的敏感内容。
+
+详见[导出与回稿](docs/cli-reference.md#导出与回稿)。
 
 ## 弹窗与悬停提示采集
 

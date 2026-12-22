@@ -302,7 +302,7 @@ async function waitForDeterministicQueue(
 const program = new Command();
 program
   .name("collect-i18n")
-  .description("Vue 国际化词条运行时证据采集、截图与四列 Excel 往返工具")
+  .description("Vue 国际化词条运行时证据采集、截图与英文回稿工具")
   .version("0.16.0")
   .option("--project <path>", "Vue 项目根目录", process.cwd())
   .option("--json", "输出稳定的 JSON 协议")
@@ -783,7 +783,7 @@ withInteractions(manual.command("capture"))
   });
 
 program.command("export")
-  .description("导出中文、英文、截图、Key Path 四列 Excel 和离线 HTML")
+  .description("导出中文、英文、Key Path 三列回稿 Excel 和带原图的离线 HTML")
   .requiredOption("--session <id>")
   .requiredOption("--output <file>", "Excel 输出路径，同目录同时生成同名 HTML")
   .option("--key <keyPath...>", "只导出指定的完整 Key Path，可重复")

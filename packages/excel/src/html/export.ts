@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { lstat, open } from "node:fs/promises";
-import { WORKBOOK_HEADERS } from "../types.js";
 import { viewerScript } from "./interactions.js";
 import { styles } from "./styles.js";
 
@@ -12,6 +11,7 @@ export interface HtmlRow {
   image?: { width: number; height: number; extension: "png" | "jpeg"; base64: string };
 }
 
+const HTML_HEADERS = ["中文", "英文", "截图", "Key Path"] as const;
 const signature = "<!doctype html>\n<!-- collect-i18n:translation-table -->";
 const scriptHash = createHash("sha256").update(viewerScript).digest("base64");
 
@@ -64,7 +64,7 @@ export function* translationHtml(rows: HtmlRow[]): Generator<string> {
     }
   }
   const resolution = resolutions.size === 1 ? `原图 ${[...resolutions][0]} px` : "保留原始尺寸";
-  const columnHeaders = WORKBOOK_HEADERS.map((name, c) =>
+  const columnHeaders = HTML_HEADERS.map((name, c) =>
     `<th data-r="0" data-c="${c}" scope="col" tabindex="0" title="选择${name}列"><span class="heading"><i>${"ABCD"[c]}</i><span>${name}</span>${c === 2 ? '<svg><use href="#imageIcon"/></svg>' : ""}</span></th>`,
   ).join("\n");
 

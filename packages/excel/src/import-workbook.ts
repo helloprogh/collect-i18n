@@ -4,6 +4,7 @@ import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path"
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import {
+  LEGACY_WORKBOOK_HEADERS,
   WORKBOOK_HEADERS,
   type ImportIssue,
   type ImportWorkbookOptions,
@@ -298,18 +299,23 @@ export async function importTranslationWorkbook(
     };
   }
 
-  const actualHeaders = [1, 2, 3, 4].map((column) => text(worksheet.getCell(1, column).value));
+  // Only the original screenshot layout has a fourth column. Determine the
+  // format once per sheet so misplaced cells cannot override a row's Key Path.
+  const headers = text(worksheet.getCell(1, 3).value) === LEGACY_WORKBOOK_HEADERS[2]
+    ? LEGACY_WORKBOOK_HEADERS : WORKBOOK_HEADERS;
+  const keyColumn = headers.length;
+  const validHeaders = headers.every((header, index) => text(worksheet.getCell(1, index + 1).value) === header);
   let hasExtraColumnContent = false;
   worksheet.eachRow((row) => {
     row.eachCell((cell, column) => {
-      if (column > 4 && text(cell.value) !== "") hasExtraColumnContent = true;
+      if (column > keyColumn && cell.value != null && cell.value !== "") hasExtraColumnContent = true;
     });
   });
-  if (actualHeaders.some((header, index) => header !== WORKBOOK_HEADERS[index]) || hasExtraColumnContent) {
+  if (!validHeaders || hasExtraColumnContent) {
     issues.push({
       code: "invalid_headers",
       row: 1,
-      message: `表头必须严格为：${WORKBOOK_HEADERS.join("、")}`,
+      message: `仅支持按顺序排列的三列（${WORKBOOK_HEADERS.join("、")}）或旧版四列（${LEGACY_WORKBOOK_HEADERS.join("、")}），不能添加其他列`,
       fatal: true,
     });
   }
@@ -319,12 +325,12 @@ export async function importTranslationWorkbook(
   let unchangedRows = 0;
   let totalRows = 0;
 
-  // Tall screenshots have blank continuation rows. actualRowCount excludes
+  // Legacy screenshots can span blank continuation rows. actualRowCount excludes
   // those rows and therefore is not the last physical row of the worksheet.
   for (let rowNumber = 2; rowNumber <= worksheet.rowCount; rowNumber += 1) {
     const chinese = text(worksheet.getCell(rowNumber, 1).value);
     const english = text(worksheet.getCell(rowNumber, 2).value);
-    const keyPath = text(worksheet.getCell(rowNumber, 4).value).trim();
+    const keyPath = text(worksheet.getCell(rowNumber, keyColumn).value).trim();
     if (!chinese && !english.trim() && !keyPath) continue;
     totalRows += 1;
 

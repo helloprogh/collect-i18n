@@ -131,7 +131,7 @@ it("replays first-render API mocks on an open hash route and rejects unmatched s
       { keyPath: "form.empty", status: "needs_agent", error: expect.stringContaining("[mock_not_matched]") },
     ]);
     expect(result.interactions[2].error).toContain("empty=1, typo=0");
-    expect(result.workbook).toMatchObject({ rowCount: 3, imageCount: 2 });
+    expect(result.workbook).toMatchObject({ rowCount: 3, imageCount: 0, htmlImageCount: 2, stats: { captured: 2 } });
     const projects = join(state, "projects");
     const db = new DatabaseSync(join(projects, (await readdir(projects))[0], "state.sqlite"), { readOnly: true });
     try {
@@ -155,6 +155,38 @@ it("replays first-render API mocks on an open hash route and rejects unmatched s
     const line = files["src/panel.js"].split("\n").findIndex(text => text.includes("t('form.empty')")) + 1;
     expect(routeBatch.tasks[0]).toMatchObject({
       keyPath: "form.empty", locations: [{ file: "src/panel.js", line, match: "literal" }],
+    });
+
+    // Send the exported spreadsheet back without its companion HTML. Both
+    // captured and uncaptured keys can be translated independently.
+    const ExcelJS = createRequire(join(repo, "packages/excel/package.json"))("exceljs");
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(result.workbook.outputPath);
+    const sheet = workbook.worksheets[0];
+    expect(sheet.getRow(1).values.slice(1)).toEqual(["中文", "英文", "Key Path"]);
+    expect(sheet.columnCount).toBe(3);
+    expect(sheet.rowCount).toBe(4);
+    expect(sheet.hasMerges).toBe(false);
+    expect(sheet.getImages()).toHaveLength(0);
+    expect(workbook.model.media ?? []).toHaveLength(0);
+    const translations = new Map([["form.empty", "No orders"], ["form.overdue", "Over 30 days overdue"]]);
+    for (let index = 2; index <= sheet.rowCount; index++) {
+      const row = sheet.getRow(index);
+      expect(row.getCell(2).value).toBe(row.getCell(1).value);
+      const translation = translations.get(row.getCell(3).text);
+      if (translation) row.getCell(2).value = translation;
+    }
+    const returned = join(root, "returned.xlsx");
+    await workbook.xlsx.writeFile(returned);
+    const args = ["import", "--session", result.sessionId, "--file", returned];
+    const englishFile = join(project, "src/locales/en-us/form.json");
+    expect(await run(...args, "--dry-run")).toMatchObject({
+      totalRows: 3, translatedRows: 2, unchangedRows: 1, canApply: true, applied: false, writtenFiles: [],
+    });
+    await expect(readFile(englishFile)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await run(...args, "--apply")).toMatchObject({ applied: true, translatedRows: 2 });
+    expect(JSON.parse(await readFile(englishFile, "utf8"))).toEqual({
+      empty: "No orders", overdue: "Over 30 days overdue",
     });
     for (const [file, content] of Object.entries(files)) {
       expect(await readFile(join(project, file), "utf8")).toBe(content);

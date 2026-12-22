@@ -11,7 +11,7 @@ import { defineTool } from "@deepseek-ai/dsh-tools";
  *   collect_i18n_cli     - raw passthrough: node <plugin>/cli/bootstrap.mjs <args...>
  *   collect_i18n_run     - end-to-end collection run (start/reuse + deterministic queue + export)
  *   collect_i18n_status  - session status with authoritative evidence counts
- *   collect_i18n_export  - Excel + offline HTML export (中文/英文/截图/Key Path)
+ *   collect_i18n_export  - English translation workbook + offline HTML with screenshots
  *   collect_i18n_import  - translated workbook import (dry-run validation or apply)
  *
  * The plugin is self-contained: cli/bin.js is the fully bundled engine,
@@ -148,8 +148,8 @@ function registerCollectI18nTools(ctx, config) {
 
   ctx.tools.register(defineTool({
     name: "collect_i18n_run",
-    description: "Collect Vue translation screenshots and export Excel and offline HTML. " + LANGUAGE_GUIDANCE +
-      " This initializes or refreshes the project index, starts or reuses the collector, then waits for deterministic capture. The tool timeout is deadlineMinutes plus one minute (default 121 minutes). Read workbook.outputPath and workbook.htmlPath. Use collect_i18n_status and collect_i18n_cli (agent next/submit/execute) for unresolved keys, then finalize and collect_i18n_export. " + MOCK_GUIDANCE,
+    description: "Collect Vue translation screenshots and export a text-only Excel workbook and offline HTML with screenshots. " + LANGUAGE_GUIDANCE +
+      " This initializes or refreshes the project index, starts or reuses the collector, then waits for deterministic capture. The tool timeout is deadlineMinutes plus one minute (default 121 minutes). Read workbook.outputPath, workbook.htmlPath and workbook.htmlImageCount. Use collect_i18n_status and collect_i18n_cli (agent next/submit/execute) for unresolved keys, then finalize and collect_i18n_export. " + MOCK_GUIDANCE,
     parameters: {
       project: {
         type: "string",
@@ -218,7 +218,7 @@ function registerCollectI18nTools(ctx, config) {
 
   ctx.tools.register(defineTool({
     name: "collect_i18n_export",
-    description: "Export the session to a four-column Excel workbook (中文/英文/截图/Key Path) and a matching standalone HTML table with original screenshots. Both use Chinese as the initial English value. Report outputPath, htmlPath, rowCount and imageCount.",
+    description: "Export one row per Key to Excel (中文/英文/Key Path) for translation and offline HTML (中文/英文/截图/Key Path) for viewing and copying screenshots. Both start the English column with the Chinese source. Report outputPath, htmlPath, rowCount and htmlImageCount. Excel contains no images, so imageCount is always zero.",
     parameters: {
       project: {
         type: "string",
@@ -249,7 +249,7 @@ function registerCollectI18nTools(ctx, config) {
 
   ctx.tools.register(defineTool({
     name: "collect_i18n_import",
-    description: "Return a translated workbook into a session. Only rows with a non-empty English column differing from the Chinese source form changes. Dry-run (default) never writes files and reports canApply/issues/changes; use apply=true to write the translations back into the locale files. Fatal issues (duplicates, unknown/missing keys, Chinese edits, illegal directories) block application.",
+    description: "Import a translated .xlsx in the three-column layout or the legacy layout with 截图 in column C. Only non-empty English values that differ from the Chinese source count as changes. Dry-run (default) reports canApply/issues/changes without writing files. Use apply=true to write the translations. Duplicate or unknown Keys, Chinese edits and invalid directories block import. Missing Keys alone are warnings.",
     parameters: {
       project: {
         type: "string",
@@ -287,7 +287,7 @@ function registerCollectI18nTools(ctx, config) {
 /** Condensed operating rules mirrored from SKILL.md for the global prompt. */
 function usageSectionText() {
   return [
-    "collect-i18n: use the collect_i18n_* tools to collect Chinese-to-English translation evidence (runtime screenshots) from Vue projects and produce four-column workbooks and matching offline HTML tables (中文/英文/截图/Key Path).",
+    "collect-i18n: use the collect_i18n_* tools to collect Chinese-to-English translation evidence (runtime screenshots) from Vue projects and deliver a three-column Excel workbook (中文/英文/Key Path) for translation and an offline HTML table (中文/英文/截图/Key Path) for screenshots. Check htmlImageCount for embedded images. Excel imageCount is always zero.",
     "The bundled CLI is the truth layer: every tool prints one JSON envelope (ok/data or ok/error) and returns the process exit code; trust only that, never console text.",
     LANGUAGE_GUIDANCE,
     MOCK_GUIDANCE,

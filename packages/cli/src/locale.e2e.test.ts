@@ -124,13 +124,13 @@ it.each([
     if (planned) expect(await readFile(configFile, "utf8")).toBe(JSON.stringify(config));
     if (catalog !== "full" && !cookie) {
       expect(result.status).toMatchObject({ counts: { total: 1, captured: 0 }, evidenceCount: 0 });
-      expect(result.workbook.imageCount).toBe(0);
+      expect(result.workbook).toMatchObject({ imageCount: 0, htmlImageCount: 0, stats: { captured: 0 } });
       expect(result.status.lastFailure.message).toContain("locale_mismatch");
       expect(result.status.localeMismatchCount).toBe(1);
       if (catalog === "partial") expect(result.interactions[0].error).toContain("locale_mismatch");
       return;
     }
-    expect(result.workbook).toMatchObject({ rowCount: 1, imageCount: 1 });
+    expect(result.workbook).toMatchObject({ rowCount: 1, imageCount: 0, htmlImageCount: 1, stats: { captured: 1 } });
     const projects = join(state, "projects");
     const db = new DatabaseSync(join(projects, (await readdir(projects))[0], "state.sqlite"), { readOnly: true });
     try {

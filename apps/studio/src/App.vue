@@ -464,19 +464,19 @@ onBeforeUnmount(() => timer && clearInterval(timer));
           <article class="panel delivery-card export-card">
             <span class="big-icon"><Download /></span>
             <h2>导出翻译任务</h2>
-            <p>用 Excel 填写译文并回稿。HTML 可离线浏览，支持框选或整列复制截图，双击截图查看原图。</p>
+            <p>Excel 用于填写英文和回稿，不含截图。用 HTML 离线查看原图，可双击放大、框选或整列复制。</p>
             <ul>
               <li>共 {{ status?.counts.total ?? 0 }} 个词条，其中 {{ status?.capturedKeyCount ?? status?.counts.captured ?? 0 }} 个有截图</li>
-              <li>Excel 仅包含中文、英文、截图和 Key Path 四列，英文初始值与中文相同</li>
-              <li v-if="status?.historicalEvidenceCount">已保留 {{ status.historicalEvidenceCount }} 份不同界面状态的历史证据，导出时每个词条只使用最新截图</li>
+              <li>Excel 每个词条一行，只有中文、英文和 Key Path 三列。英文初始值与中文相同</li>
+              <li v-if="status?.historicalEvidenceCount">已保留 {{ status.historicalEvidenceCount }} 份不同界面状态的历史证据，HTML 中每个词条只使用最新截图</li>
               <li v-if="status?.duplicateHashCount">检测到 {{ status.duplicateHashCount }} 份重复哈希证据，请运行数据库维护</li>
             </ul>
             <div class="downloads">
-              <el-button tag="a" download :href="exportUrl" type="primary" size="large" :icon="Download">下载四列 Excel</el-button>
-              <el-button tag="a" download :href="`${exportUrl}&format=html`" size="large" :icon="Download">下载 HTML</el-button>
+              <el-button tag="a" download :href="exportUrl" type="primary" size="large" :icon="Download">下载回稿 Excel</el-button>
+              <el-button tag="a" download :href="`${exportUrl}&format=html`" size="large" :icon="Download">下载截图 HTML</el-button>
             </div>
           </article>
-          <article class="panel delivery-card"><span class="big-icon green"><UploadFilled /></span><h2>导入翻译回稿</h2><p>先校验 Key Path、重复项与中文修改。只有英文与中文不同时才写入 en-us。</p><label class="file-drop"><UploadFilled /><strong>{{ importFile?.name || '选择 .xlsx 回稿' }}</strong><span>文件只在本机服务中处理</span><input type="file" accept=".xlsx" @change="pickFile" /></label><div class="button-row"><el-button :loading="applying" @click="runImport(false)">仅校验</el-button><el-button type="primary" :disabled="!importReport?.canApply" :loading="applying" @click="runImport(true)">写入英文语言包</el-button></div></article>
+          <article class="panel delivery-card"><span class="big-icon green"><UploadFilled /></span><h2>导入翻译回稿</h2><p>支持三列 Excel 和旧版四列回稿。校验通过后，仅将非空且与中文不同的译文写入 en-us。</p><label class="file-drop"><UploadFilled /><strong>{{ importFile?.name || '选择 .xlsx 回稿' }}</strong><span>文件只在本机服务中处理</span><input type="file" accept=".xlsx" @change="pickFile" /></label><div class="button-row"><el-button :loading="applying" @click="runImport(false)">仅校验</el-button><el-button type="primary" :disabled="!importReport?.canApply" :loading="applying" @click="runImport(true)">写入英文语言包</el-button></div></article>
         </section>
         <section v-if="importReport" class="panel import-report"><div class="panel-title"><div><span class="section-kicker">回稿检查结果</span><h3>{{ importReport.canApply ? '可以安全导入' : '需要先修正问题' }}</h3></div><el-tag :type="importReport.canApply ? 'success' : 'danger'">{{ importReport.translatedRows }} 条新翻译</el-tag></div><div class="report-metrics"><span>总行数<strong>{{ importReport.totalRows }}</strong></span><span>未翻译<strong>{{ importReport.unchangedRows }}</strong></span><span>问题<strong>{{ importReport.issues.length }}</strong></span></div><el-table v-if="importReport.issues.length" :data="importReport.issues"><el-table-column prop="row" label="行" width="80" /><el-table-column prop="keyPath" label="Key Path" min-width="240" /><el-table-column prop="message" label="问题" min-width="360" /><el-table-column label="影响" width="110"><template #default="scope"><el-tag :type="scope.row.fatal ? 'danger' : 'warning'">{{ scope.row.fatal ? '阻止导入' : '提醒' }}</el-tag></template></el-table-column></el-table></section>
       </template>

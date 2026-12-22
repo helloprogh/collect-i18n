@@ -140,10 +140,10 @@ it("captures 34 dialog-only keys after hover + click in a JS hash SPA and re-exp
     const result = await run("run", "--foreground", "--key", ...keys, "--hover", "#menu", "--click", "#create");
     expect(result.interactions).toEqual([{ keyPath: keys[0], status: "captured" }]);
     expect(result.status).toMatchObject({ status: "stopped", counts: { captured: 34, total: 34 } });
-    expect(result.workbook).toMatchObject({ rowCount: 34, imageCount: 34 });
+    expect(result.workbook).toMatchObject({ rowCount: 34, imageCount: 0, htmlImageCount: 34, stats: { captured: 34 } });
     expect(result.workbook.htmlPath).toBe(result.workbook.outputPath.replace(/\.xlsx$/i, ".html"));
     const again = await run("export", "--session", result.sessionId, "--output", join(root, "again.xlsx"));
-    expect(again).toMatchObject({ scope: "session", rowCount: 34, imageCount: 34, htmlPath: join(root, "again.html") });
+    expect(again).toMatchObject({ scope: "session", rowCount: 34, imageCount: 0, htmlImageCount: 34, stats: { captured: 34 }, htmlPath: join(root, "again.html") });
     const projects = join(root, "state", "projects");
     const db = new DatabaseSync(join(projects, (await readdir(projects))[0], "state.sqlite"), { readOnly: true });
     const hashes = new Map<string, string>();

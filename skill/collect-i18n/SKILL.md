@@ -1,6 +1,6 @@
 ---
 name: collect-i18n
-description: "Operate Collect I18n for real Vue 3/Vite/Vue I18n projects: diagnose and initialize a project, start the persistent local collector, process remaining UI translation keys with bounded Agent TriggerPlans and source-based mock data, hand irreducible tasks to the assisted manual queue, export a four-column translation workbook and an offline HTML copy with embedded screenshots, and validate or apply translated workbook returns. Use when the user asks to collect i18n screenshots, prepare translation Excel, process zh-cn/en-us locale JSON, capture data-dependent states, form validation or Element Plus messages, or import translated en-us copy."
+description: "Operate Collect I18n for real Vue 3/Vite/Vue I18n projects: diagnose and initialize a project, start the persistent local collector, process remaining UI translation keys with bounded Agent TriggerPlans and source-based mock data, hand irreducible tasks to the assisted manual queue, export a three-column Excel workbook for English translations and an offline HTML table with embedded screenshots, and validate or apply translated workbook returns. Use when the user asks to collect i18n screenshots, prepare translation Excel, process zh-cn/en-us locale JSON, capture data-dependent states, form validation or Element Plus messages, or import translated en-us copy."
 ---
 
 # Collect I18n
@@ -94,7 +94,7 @@ For each returned task:
 
 Poll `status` between tasks. When `deadlineAt` is reached, or when `agent next` returns `done`, first require `pending` and `running` to be zero, then run `finalize --session <id>` exactly once. Do not classify keys from prose or coverage targets. Do not classify a Key as dead because static source scanning did not find it. Only a valid Marker in a real DOM node can establish that the Key rendered; unresolved Keys remain available for Agent or manual handling.
 
-After finalization, run `export` immediately even if manual items remain. Confirm finalized category counts, unique screenshot count, duplicate evidence count, coverage, manual percentage, row count, and embedded image count.
+After finalization, run `export` immediately even if manual items remain. Confirm finalized category counts, unique screenshot count, duplicate evidence count, coverage, manual percentage, row count, and HTML screenshot count (`htmlImageCount`).
 
 Confirm that both exports exist. Report screenshot collection as complete only when no manual items remain.
 
@@ -106,9 +106,9 @@ Repeat `manual open` only after the previous target is captured or the user asks
 
 ### 4. Export or import
 
-For export, run `export --session <id> --output <absolute-xlsx-path>`. Confirm the returned row and image counts. Deliver the Excel workbook at `data.outputPath` for translation and the offline copy at `data.htmlPath` for viewing and copying original screenshots. Both exports contain all selected Keys and the same four columns (`中文`, `英文`, `截图`, `Key Path`). Full screenshots can contain sensitive data. Remind the user to review them before sharing either file or pasting images elsewhere.
+For export, run `export --session <id> --output <absolute-xlsx-path>`. Deliver the three-column Excel workbook (`中文`, `英文`, `Key Path`) at `data.outputPath` for English translations. It has one row per Key and no screenshots, so `data.imageCount` is always zero. Deliver `data.htmlPath` for offline viewing and copying of original screenshots. The HTML table includes the same Keys in the same order, with a `截图` column before `Key Path`. Confirm `data.rowCount` and `data.htmlImageCount`. Remind the user to review screenshots for sensitive information before sharing HTML or pasting images.
 
-Use only the returned `.xlsx` for import. Run `import --file <absolute-xlsx-path> --session <id> --dry-run` first. Report duplicate, unknown, missing, or modified-Chinese issues from the JSON response. Run the same command with `--apply` only when validation has no fatal issues and the user's request authorizes importing the return.
+Import only the translated `.xlsx`. Both the new three-column layout and the legacy four-column layout with `截图` are accepted. Run `import --file <absolute-xlsx-path> --session <id> --dry-run` first. Report duplicate, unknown, missing, or modified-Chinese issues from the JSON response. Run the same command with `--apply` only when validation has no fatal issues and the user's request authorizes importing the return.
 
 ## Completion
 

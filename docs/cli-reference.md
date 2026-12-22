@@ -277,19 +277,26 @@ collect-i18n manual capture --session "$SESSION_ID" --key users.edit.title --pla
 collect-i18n export --session <session-id> --output <absolute-xlsx-path>
 ```
 
-`--output` 指定 Excel 路径。命令同时在同一目录生成同名 HTML。JSON 结果中的 `data.outputPath` 指向 Excel，`data.htmlPath` 指向 HTML，另有 `sessionId`、`rowCount`、`imageCount` 与 `stats`。Studio 可单独下载任一格式。
+`--output` 指定 Excel 路径，命令同时在该目录生成同名 HTML。Studio 可单独下载任一格式。两份文件包含相同的词条，每个词条一行，顺序一致。英文初始值与中文相同。
 
-两个文件都包含 `中文`、`英文`、`截图`、`Key Path` 四列，英文初始值与中文相同。省略 `--key` 时 `scope` 为 `session`，包含本会话全部词条。指定 `--key` 时 `scope` 为 `subset`，只导出会话内的所选词条，原会话保持不变。
+| 文件 | 列顺序 | 用途 |
+| --- | --- | --- |
+| Excel | 中文、英文、Key Path | 填写英文和导入回稿，不含截图 |
+| 离线 HTML | 中文、英文、截图、Key Path | 查看界面上下文、复制表格和截图原图 |
+
+`export` 在 `data` 中返回导出信息，`run` 在 `data.workbook` 中返回。用 `outputPath` 和 `htmlPath` 定位文件，用 `rowCount` 核对词条数。Excel 的 `imageCount` 始终为 0。查看 `htmlImageCount` 获取 HTML 中的截图数，`stats.captured` 记录已采集的词条数。
+
+省略 `--key` 时 `scope` 为 `session`，包含本会话全部词条。指定 `--key` 时 `scope` 为 `subset`，只导出会话内的所选词条，原会话保持不变。
 
 ```bash
 collect-i18n export --session "$SESSION_ID" --key form.save form.cancel --output /tmp/form.xlsx
 ```
 
-上例生成 `/tmp/form.xlsx` 和 `/tmp/form.html`。重新导出会更新这两个文件。如果同名 HTML 属于其他应用，导出会停止，换一个 Excel 文件名即可。两份文件都含完整截图，分享或粘贴前请检查其中的敏感信息。
+上例生成 `/tmp/form.xlsx` 和 `/tmp/form.html`。重新导出会更新这两个文件。如果同名 HTML 属于其他应用，导出会停止，换一个 Excel 文件名即可。请先另存已填写的回稿，避免重新导出时覆盖译文。分享 HTML 或粘贴图片前请检查截图中的敏感信息。
 
 #### 用 HTML 查看和复制
 
-用浏览器即可离线打开 HTML 文件。原图已嵌入文件，每个词条占一行，词条之间没有占位空行。
+用浏览器即可离线打开 HTML 文件，原图已嵌入文件。缺少截图文件时对应单元格留空，等待人工处理的词条可显示「人工」。
 
 - 单击选中单元格，双击截图放大查看原图。
 - 先选一个角，再按住 Shift 单击对角，选中矩形区域。单击表头可选整列。
@@ -299,13 +306,9 @@ collect-i18n export --session "$SESSION_ID" --key form.save form.cancel --output
 
 #### 用 Excel 填写译文
 
-Excel 只有一张可见工作表。请在英文列填写译文，回稿导入只接受 `.xlsx`。
+在唯一的工作表中，仅编辑 B 列「英文」，保留 A 列「中文」、C 列「Key Path」和表头。翻译时可在同名 HTML 中按 Key Path 查找对应截图。完成后将回稿另存为 `.xlsx`。
 
-截图按原始像素宽高直接嵌入 C 列，带图工作表的默认视图缩放为 75%。切换到 100% 可按原尺寸查看。复制时点选图片对象，再按 Ctrl+C 或 ⌘C。若需要逐字节一致的源文件，可解压工作簿副本，从 `xl/media/` 提取。接收应用可能会重新压缩粘贴的图片。
-
-Excel 单行最高约 409 磅。大图跨越的空白行只用于留出显示空间，翻译填写在有 Key Path 的行。此时工作表不启用自动筛选，避免排序或隐藏空行导致图片重叠。图片超出 Excel 最大列宽时，Key Path 位于图片上边缘的上方。
-
-HTML 与 Excel 的截图状态一致。缺少截图文件时对应单元格留空，等待人工处理的词条可显示「人工」。
+导入也支持旧版 `中文`、`英文`、`截图`、`Key Path` 四列回稿。可保留原有截图和图片占用的空白行。
 
 ### `import`
 

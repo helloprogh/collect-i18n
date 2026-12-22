@@ -1,9 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { extname, dirname, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import ExcelJS from "exceljs";
 import { checkHtmlDestination, translationHtml, type HtmlRow } from "./html/export.js";
-import { addScreenshot, writeWorkbook } from "./screenshots.js";
+import { readScreenshot } from "./screenshots.js";
 import {
   WORKBOOK_HEADERS,
   WORKSHEET_NAME,
@@ -16,80 +16,6 @@ const THIN_BORDER = {
   bottom: { style: "thin" },
   right: { style: "thin" },
 } as const;
-const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-
-function applyCellBorders(
-  worksheet: ExcelJS.Worksheet,
-  firstRow: number,
-  lastRow: number,
-  columnCount: number,
-): void {
-  for (let row = firstRow; row <= lastRow; row += 1) {
-    for (let column = 1; column <= columnCount; column += 1) {
-      worksheet.getCell(row, column).border = {
-        left: THIN_BORDER.left,
-        right: THIN_BORDER.right,
-        ...(row === firstRow && { top: THIN_BORDER.top }),
-        ...(row === lastRow && { bottom: THIN_BORDER.bottom }),
-      };
-    }
-  }
-}
-
-function imageExtension(file: string): "png" | "jpeg" | undefined {
-  const extension = extname(file).toLowerCase();
-  if (extension === ".png") return "png";
-  if (extension === ".jpg" || extension === ".jpeg") return "jpeg";
-  return undefined;
-}
-
-function imageMatchesExtension(buffer: Buffer, extension: "png" | "jpeg"): boolean {
-  if (extension === "png") {
-    return buffer.length >= 8
-      && buffer.subarray(0, 8).equals(PNG_SIGNATURE);
-  }
-  return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
-}
-
-function pngDimensions(buffer: Buffer): { width: number; height: number } | undefined {
-  if (buffer.length < 24) return undefined;
-  if (!buffer.subarray(0, 8).equals(PNG_SIGNATURE)) return undefined;
-  return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
-}
-
-function jpegDimensions(buffer: Buffer): { width: number; height: number } | undefined {
-  if (buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8) return undefined;
-  let offset = 2;
-  while (offset + 4 <= buffer.length) {
-    if (buffer[offset] !== 0xff) {
-      offset += 1;
-      continue;
-    }
-    const marker = buffer[offset + 1];
-    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
-      offset += 2;
-      continue;
-    }
-    const segmentLength = buffer.readUInt16BE(offset + 2);
-    if (segmentLength < 2) return undefined;
-    if (
-      marker >= 0xc0 && marker <= 0xcf
-      && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc
-    ) {
-      if (offset + 9 > buffer.length) return undefined;
-      return { height: buffer.readUInt16BE(offset + 5), width: buffer.readUInt16BE(offset + 7) };
-    }
-    offset += 2 + segmentLength;
-  }
-  return undefined;
-}
-
-function imageDimensions(
-  buffer: Buffer,
-  extension: "png" | "jpeg",
-): { width: number; height: number } | undefined {
-  return extension === "png" ? pngDimensions(buffer) : jpegDimensions(buffer);
-}
 
 function validateRows(rows: WorkbookExportRow[]): void {
   const seen = new Set<string>();
@@ -123,7 +49,7 @@ export function htmlPathForWorkbook(outputPath: string): string {
 export async function exportTranslationWorkbook(
   rows: WorkbookExportRow[],
   outputPath: string,
-): Promise<{ outputPath: string; htmlPath: string; rowCount: number; imageCount: number; stats: WorkbookStats }> {
+): Promise<{ outputPath: string; htmlPath: string; rowCount: number; imageCount: 0; htmlImageCount: number; stats: WorkbookStats }> {
   validateRows(rows);
   const resolvedOutput = resolve(outputPath);
   if (/\.html?$/i.test(resolvedOutput)) throw new Error("请指定 Excel 输出路径（.xlsx），HTML 会同步生成");
@@ -142,14 +68,13 @@ export async function exportTranslationWorkbook(
   });
 
   worksheet.columns = [
-    { header: WORKBOOK_HEADERS[0], key: "chinese", width: 36 },
-    { header: WORKBOOK_HEADERS[1], key: "english", width: 36 },
-    { header: WORKBOOK_HEADERS[2], key: "screenshot", width: 30 },
-    { header: WORKBOOK_HEADERS[3], key: "keyPath", width: 48 },
+    { header: WORKBOOK_HEADERS[0], key: "chinese", width: 40 },
+    { header: WORKBOOK_HEADERS[1], key: "english", width: 50 },
+    { header: WORKBOOK_HEADERS[2], key: "keyPath", width: 48 },
   ];
 
   const header = worksheet.getRow(1);
-  applyCellBorders(worksheet, 1, 1, 4);
+  header.eachCell(cell => { cell.border = THIN_BORDER; });
   header.height = 28;
   header.font = { bold: true, color: { argb: "FFFFFFFF" } };
   header.fill = {
@@ -173,7 +98,6 @@ export async function exportTranslationWorkbook(
     .filter((row) => row.deprecated)
     .sort((a, b) => a.keyPath.localeCompare(b.keyPath, "en"));
   const orderedRows = [...normalRows, ...deadKeyRows, ...deprecatedRows];
-  let imageCount = 0;
   const stats: WorkbookStats = {
     total: orderedRows.length,
     captured: 0,
@@ -185,109 +109,44 @@ export async function exportTranslationWorkbook(
   };
 
   for (const source of orderedRows) {
-    let image: HtmlRow["image"];
-    const row = worksheet.addRow([
-      source.chinese,
-      // Every export is a clean translation task. Existing en-us values are
-      // deliberately ignored; the reviewer starts from the Chinese source.
-      source.chinese,
-    ]);
-    row.getCell(4).value = source.keyPath;
+    // Both exports start from the same text. An unchanged English cell
+    // is ignored on import, preserving any existing en-us translation.
+    const { chinese, keyPath } = source;
+    const row = worksheet.addRow([chinese, chinese, keyPath]);
     row.alignment = { vertical: "middle", wrapText: true };
-    row.getCell(4).numFmt = "@";
+    row.numFmt = "@";
+    row.eachCell(cell => { cell.border = THIN_BORDER; });
 
-    if (source.screenshotPath) {
-      const extension = imageExtension(source.screenshotPath);
-      if (!extension) {
-        throw new Error(`Unsupported screenshot format: ${source.screenshotPath}`);
+    const image = await readScreenshot(source);
+    let annotation = "";
+    if (image) {
+      stats.captured += 1;
+    } else if (!source.screenshotPath) {
+      if (source.deprecated) {
+        annotation = "词条废弃";
+      } else if (source.nonVisual) {
+        stats.nonVisual += 1;
+        annotation = "非可视";
+      } else if (source.deadKey) {
+        annotation = "死键";
+      } else if (source.manualReason === "unresolved_dynamic_source") {
+        stats.dynamic += 1;
+        annotation = "动态键";
+      } else if (source.manualReason) {
+        stats.manual += 1;
+        annotation = "人工";
       }
-      // An evidence file recorded in the catalog can disappear from disk
-      // (state-root pruning, manual cleanup). A missing file must degrade to
-      // an empty screenshot cell — the deliverable promise — instead of
-      // failing the entire export. Corruption (wrong magic / hash mismatch)
-      // still aborts: silently exporting unverified pixels would be worse.
-      const buffer = await readFile(resolve(source.screenshotPath))
-        .catch((error: unknown) => {
-          if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
-            console.warn(`[collect-i18n] screenshot missing on disk, exporting an empty cell: ${source.screenshotPath}`);
-            return undefined;
-          }
-          throw error;
-        });
-      if (buffer) {
-        if (!imageMatchesExtension(buffer, extension)) {
-          throw new Error(`Screenshot content does not match its extension: ${source.screenshotPath}`);
-        }
-        if (
-          source.screenshotSha256 &&
-          createHash("sha256").update(buffer).digest("hex") !== source.screenshotSha256
-        ) {
-          throw new Error(`Screenshot integrity check failed for Key Path: ${source.keyPath}`);
-        }
-        const dimensions = imageDimensions(buffer, extension);
-        if (!dimensions || !dimensions.width || !dimensions.height) {
-          throw new Error(`Unable to read screenshot dimensions: ${source.screenshotPath}`);
-        }
-        // Share the validated bytes. A concurrent re-capture cannot change
-        // one deliverable while the other is still being written.
-        image = { base64: buffer.toString("base64"), extension, ...dimensions };
-        const imageId = workbook.addImage({ base64: image.base64, extension });
-        addScreenshot(worksheet, row, imageId, dimensions, source.keyPath);
-        imageCount += 1;
-        stats.captured += 1;
-      }
-    } else if (source.deprecated) {
-      // No screenshot can exist for a deprecated key; annotate the cell
-      // instead of leaving it empty so the reviewer knows why.
-      const cell = row.getCell(3);
-      cell.value = "词条废弃";
-      cell.alignment = { vertical: "middle", horizontal: "center" };
-      cell.font = { italic: true, color: { argb: "FF6B7280" } };
-    } else if (source.nonVisual) {
-      stats.nonVisual += 1;
-      // Non-visual keys (aria-*/native title only) cannot be screenshotted;
-      // annotate in place with the same visual style as deprecated rows.
-      const cell = row.getCell(3);
-      cell.value = "非可视";
-      cell.alignment = { vertical: "middle", horizontal: "center" };
-      cell.font = { italic: true, color: { argb: "FF6B7280" } };
-    } else if (source.deadKey) {
-      // Dead keys carry no source occurrence, so no screenshot can exist;
-      // annotate with the same visual style as deprecated rows.
-      const cell = row.getCell(3);
-      cell.value = "死键";
-      cell.alignment = { vertical: "middle", horizontal: "center" };
-      cell.font = { italic: true, color: { argb: "FF6B7280" } };
-    } else if (source.manualReason) {
-      if (source.manualReason === "unresolved_dynamic_source") stats.dynamic += 1;
-      else stats.manual += 1;
-      // Remaining manual rows: annotate the cause group (dynamic source,
-      // manual fallback...) in the same style so reviewers can batch them.
-      const cell = row.getCell(3);
-      cell.value = source.manualReason === "unresolved_dynamic_source" ? "动态键" : "人工";
-      cell.alignment = { vertical: "middle", horizontal: "center" };
-      cell.font = { italic: true, color: { argb: "FF6B7280" } };
     }
-    htmlRows.push({
-      chinese: row.getCell(1).text, english: row.getCell(2).text,
-      annotation: row.getCell(3).text, keyPath: source.keyPath, image,
-    });
-    applyCellBorders(worksheet, row.number, worksheet.rowCount, 4);
+    htmlRows.push({ chinese, english: chinese, keyPath, annotation, image });
   }
-
-  if (imageCount) {
-    // Zoom the view only. Image objects keep their original pixel dimensions.
-    worksheet.views = [{ state: "frozen", ySplit: 1, showGridLines: false, zoomScale: 75, zoomScaleNormal: 100 }];
-  }
-  // Sorting or filtering individual spacer rows would detach screenshots from their keys.
-  if (worksheet.rowCount === orderedRows.length + 1) worksheet.autoFilter = { from: "A1", to: "D1" };
+  worksheet.autoFilter = { from: "A1", to: `C${worksheet.rowCount}` };
   await mkdir(dirname(resolvedOutput), { recursive: true });
   const suffix = `.${process.pid}.${randomUUID()}.tmp`;
   const temporary = resolvedOutput + suffix;
   const temporaryHtml = htmlPath + suffix;
   const previousHtml = temporaryHtml + ".previous";
   try {
-    await writeWorkbook(workbook, temporary, imageCount);
+    await workbook.xlsx.writeFile(temporary);
     await writeFile(temporaryHtml, translationHtml(htmlRows), { flag: "wx", mode: 0o600 });
     // Stage both files first. If Excel has the workbook locked, restore the
     // previous HTML too, so a failed re-export cannot mix two sessions.
@@ -307,5 +166,5 @@ export async function exportTranslationWorkbook(
   } finally {
     await Promise.all([rm(temporary, { force: true }), rm(temporaryHtml, { force: true })]);
   }
-  return { outputPath: resolvedOutput, htmlPath, rowCount: orderedRows.length, imageCount, stats };
+  return { outputPath: resolvedOutput, htmlPath, rowCount: orderedRows.length, imageCount: 0, htmlImageCount: stats.captured, stats };
 }

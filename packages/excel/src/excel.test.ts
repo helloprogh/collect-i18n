@@ -13,11 +13,6 @@ const ONE_PIXEL_PNG = Buffer.from(
   "base64",
 );
 
-const LANDSCAPE_PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAADklEQVR4nGP4jwQYkDkANvEX6SAXxcIAAAAASUVORK5CYII=",
-  "base64",
-);
-
 function sha256(buffer: Buffer): string {
   return createHash("sha256").update(buffer).digest("hex");
 }
@@ -43,12 +38,12 @@ async function workbookRows(workbookPath: string): Promise<{
   const sheet = workbook.worksheets[0]!;
   const rows = new Map<string, number>();
   for (let index = 2; index <= sheet.rowCount; index += 1) {
-    if (sheet.getCell(index, 4).text) rows.set(sheet.getCell(index, 4).text, index);
+    if (sheet.getCell(index, 3).text) rows.set(sheet.getCell(index, 3).text, index);
   }
   return { workbook, sheet, rows };
 }
 
-describe("four-column translation workbook export", () => {
+describe("translation workbook export", () => {
   it("exports exactly one visible sheet and always initializes English from Chinese", async () => {
     const item = await fixture();
     const exported = await exportTranslationWorkbook([
@@ -69,77 +64,39 @@ describe("four-column translation workbook export", () => {
     const { workbook, sheet, rows } = await workbookRows(item.workbookPath);
     expect(workbook.worksheets).toHaveLength(1);
     expect(sheet.state).toBe("visible");
-    expect(sheet.actualColumnCount).toBe(4);
-    expect([1, 2, 3, 4].map((column) => sheet.getCell(1, column).text)).toEqual(WORKBOOK_HEADERS);
-    expect(sheet.getCell(1, 5).text).toBe("");
+    expect(sheet.actualColumnCount).toBe(3);
+    expect([1, 2, 3].map((column) => sheet.getCell(1, column).text)).toEqual(WORKBOOK_HEADERS);
+    expect(sheet.getCell(1, 4).text).toBe("");
     expect(sheet.getCell(rows.get("users.create.title")!, 2).text).toBe("新建用户");
     expect(sheet.getCell(rows.get("users.create.save")!, 2).text).toBe("保存");
   });
 
-  it("groups deprecated rows at the end and annotates the screenshot column", async () => {
-    const item = await fixture();
-    await exportTranslationWorkbook([
-      { ...item.catalog[0]!, english: "" },
-      { ...item.catalog[1]!, english: "" },
-      { keyPath: "users.old.banner", chinese: "旧横幅", targetFile: item.targetFile, jsonPath: ["users", "old", "banner"], deprecated: true },
-      { keyPath: "users.old.notice", chinese: "旧通知", targetFile: item.targetFile, jsonPath: ["users", "old", "notice"], deprecated: true },
-    ], item.workbookPath);
+  it("keeps every Key in column C, with screenshot annotations confined to the matching HTML row", async () => {
+    const { catalog, workbookPath } = await fixture();
+    const extra = (keyPath: string) => ({ ...catalog[0]!, keyPath });
+    const exported = await exportTranslationWorkbook([
+      { ...extra("a.old"), deprecated: true },
+      { ...extra("a.ghost"), deadKey: true },
+      { ...extra("a.aria"), nonVisual: true },
+      { ...extra("a.dynamic"), manualReason: "unresolved_dynamic_source" },
+      { ...extra("a.review"), manualReason: "needs_manual" },
+      ...catalog,
+    ], workbookPath);
 
-    const { sheet } = await workbookRows(item.workbookPath);
-    expect(sheet.getRow(2).getCell(4).text).toBe("users.create.save");
-    expect(sheet.getRow(3).getCell(4).text).toBe("users.create.title");
-    expect(sheet.getRow(4).getCell(4).text).toBe("users.old.banner");
-    expect(sheet.getRow(5).getCell(4).text).toBe("users.old.notice");
-    expect(sheet.getRow(4).getCell(3).text).toBe("词条废弃");
-    expect(sheet.getRow(5).getCell(3).text).toBe("词条废弃");
-    expect(sheet.getRow(3).getCell(3).text).toBe("");
+    const { sheet, rows } = await workbookRows(workbookPath);
+    expect([...rows.keys()]).toEqual([
+      "a.aria", "a.dynamic", "a.review", "users.create.save", "users.create.title", "a.ghost", "a.old",
+    ]);
+    expect(sheet.actualColumnCount).toBe(3);
+    expect(exported.stats).toEqual({
+      total: 7, captured: 0, deprecated: 1, deadKey: 1, nonVisual: 1, dynamic: 1, manual: 1,
+    });
+    const html = await readFile(exported.htmlPath, "utf8");
+    for (const label of ["词条废弃", "死键", "非可视", "动态键", "人工"]) {
+      expect(html).toContain(`>${label}</td>`);
+    }
   });
 
-
-  it("keeps non-visual rows in alphabetical order with 非可视 in the screenshot column", async () => {
-    const item = await fixture();
-    await exportTranslationWorkbook([
-      { ...item.catalog[0]!, english: "" },
-      { ...item.catalog[1]!, english: "" },
-      { keyPath: "users.aria.label", chinese: "无障碍标签", targetFile: item.targetFile, jsonPath: ["users", "aria", "label"], nonVisual: true },
-      { keyPath: "users.old.banner", chinese: "旧横幅", targetFile: item.targetFile, jsonPath: ["users", "old", "banner"], deprecated: true },
-      { keyPath: "users.old.notice", chinese: "旧通知", targetFile: item.targetFile, jsonPath: ["users", "old", "notice"], deprecated: true },
-    ], item.workbookPath);
-
-    const { sheet } = await workbookRows(item.workbookPath);
-    // The non-visual row keeps its alphabetical position among normal rows.
-    expect(sheet.getRow(2).getCell(4).text).toBe("users.aria.label");
-    expect(sheet.getRow(3).getCell(4).text).toBe("users.create.save");
-    expect(sheet.getRow(4).getCell(4).text).toBe("users.create.title");
-    // Deprecated rows are still grouped at the end of the sheet.
-    expect(sheet.getRow(5).getCell(4).text).toBe("users.old.banner");
-    expect(sheet.getRow(6).getCell(4).text).toBe("users.old.notice");
-    expect(sheet.getRow(2).getCell(3).text).toBe("非可视");
-    expect(sheet.getRow(3).getCell(3).text).toBe("");
-    expect(sheet.getRow(5).getCell(3).text).toBe("词条废弃");
-  });
-  it("groups dead-key rows after normal rows with 死键 in the screenshot column", async () => {
-    const item = await fixture();
-    await exportTranslationWorkbook([
-      { ...item.catalog[0]!, english: "" },
-      { ...item.catalog[1]!, english: "" },
-      { keyPath: "users.ghost.cancel", chinese: "幽灵取消", targetFile: item.targetFile, jsonPath: ["users", "ghost", "cancel"], deadKey: true },
-      { keyPath: "users.ghost.retry", chinese: "幽灵重试", targetFile: item.targetFile, jsonPath: ["users", "ghost", "retry"], deadKey: true },
-      { keyPath: "users.old.banner", chinese: "旧横幅", targetFile: item.targetFile, jsonPath: ["users", "old", "banner"], deprecated: true },
-    ], item.workbookPath);
-
-    const { sheet } = await workbookRows(item.workbookPath);
-    // Normal rows keep the alphabetical order first.
-    expect(sheet.getRow(2).getCell(4).text).toBe("users.create.save");
-    expect(sheet.getRow(3).getCell(4).text).toBe("users.create.title");
-    // Dead keys come next, before deprecated rows.
-    expect(sheet.getRow(4).getCell(4).text).toBe("users.ghost.cancel");
-    expect(sheet.getRow(5).getCell(4).text).toBe("users.ghost.retry");
-    expect(sheet.getRow(6).getCell(4).text).toBe("users.old.banner");
-    expect(sheet.getRow(4).getCell(3).text).toBe("死键");
-    expect(sheet.getRow(5).getCell(3).text).toBe("死键");
-    expect(sheet.getRow(6).getCell(3).text).toBe("词条废弃");
-  });
   it("draws thin borders on the header and every data cell", async () => {
     const item = await fixture();
     await exportTranslationWorkbook(
@@ -154,76 +111,30 @@ describe("four-column translation workbook export", () => {
       bottom: { style: "thin" },
       right: { style: "thin" },
     };
-    for (let column = 1; column <= 4; column += 1) {
+    for (let column = 1; column <= WORKBOOK_HEADERS.length; column += 1) {
       expect(sheet.getCell(1, column).border).toMatchObject(expectedBorders);
     }
     for (const rowNumber of rows.values()) {
-      for (let column = 1; column <= 4; column += 1) {
+      for (let column = 1; column <= WORKBOOK_HEADERS.length; column += 1) {
         expect(sheet.getCell(rowNumber, column).border).toMatchObject(expectedBorders);
       }
     }
   });
 
-  it("embeds a real PNG in the screenshot column and can replace an existing output atomically", async () => {
+  it("replaces the pair on re-export, keeping the original PNG only in HTML", async () => {
     const item = await fixture();
     const screenshotPath = join(item.root, "title.png");
     await writeFile(screenshotPath, ONE_PIXEL_PNG);
-    const rows = [{ ...item.catalog[0]!, screenshotPath }];
-    await exportTranslationWorkbook(rows, item.workbookPath);
-    await exportTranslationWorkbook(rows, item.workbookPath);
-
-    const { workbook, sheet } = await workbookRows(item.workbookPath);
-    expect(sheet.getImages()).toHaveLength(1);
-    expect((workbook as unknown as { model: { media: unknown[] } }).model.media).toHaveLength(1);
-    expect(sheet.getCell(2, 3).text).toBe("");
-  });
-
-  it("keeps one-cell screenshot anchors aspect-matched to their keys after sorting and leaves missing screenshots blank", async () => {
-    const item = await fixture();
-    const middleScreenshot = join(item.root, "middle.png");
-    const lastScreenshot = join(item.root, "last.png");
-    await Promise.all([
-      writeFile(middleScreenshot, ONE_PIXEL_PNG),
-      writeFile(lastScreenshot, LANDSCAPE_PNG),
-    ]);
-
-    await exportTranslationWorkbook([
-      { keyPath: "z.last", chinese: "Last", targetFile: item.targetFile, jsonPath: ["last"], screenshotPath: lastScreenshot },
-      { keyPath: "a.empty", chinese: "No screenshot", targetFile: item.targetFile, jsonPath: ["empty"] },
-      { keyPath: "m.middle", chinese: "Middle", targetFile: item.targetFile, jsonPath: ["middle"], screenshotPath: middleScreenshot },
+    await exportTranslationWorkbook(item.catalog, item.workbookPath);
+    const exported = await exportTranslationWorkbook([
+      { ...item.catalog[0]!, screenshotPath, screenshotSha256: sha256(ONE_PIXEL_PNG) },
     ], item.workbookPath);
-
-    const { workbook, sheet, rows } = await workbookRows(item.workbookPath);
-    const anchoredHashes = new Map<string, string>();
-    expect(sheet.getImages()).toHaveLength(2);
-
-    for (const drawing of sheet.getImages()) {
-      const rowNumber = drawing.range.tl.nativeRow + 1;
-      const keyPath = sheet.getCell(rowNumber, 4).text;
-      const image = workbook.getImage(Number(drawing.imageId));
-      if (!image.buffer) throw new Error(`Missing embedded image bytes for ${keyPath}`);
-
-      anchoredHashes.set(keyPath, sha256(Buffer.from(image.buffer)));
-      expect(drawing.range.tl.nativeCol).toBe(2);
-      expect(drawing.range.tl.nativeRow + 1).toBe(rowNumber);
-      expect(drawing.range.br).toBeUndefined();
-      const ext = (drawing.range as typeof drawing.range & { ext?: { width: number; height: number } }).ext;
-      expect(ext).toBeDefined();
-      expect(ext!.width).toBeGreaterThan(0);
-      expect(ext!.height).toBeGreaterThan(0);
-      const sourceRatio = keyPath === "m.middle" ? 1 : 2;
-      expect(ext!.width / ext!.height).toBeCloseTo(sourceRatio, 1);
-      expect(ext).toEqual(keyPath === "m.middle" ? { width: 1, height: 1 } : { width: 4, height: 2 });
-      expect(sheet.getRow(rowNumber).height).toBeGreaterThanOrEqual(ext!.height * 0.75);
-    }
-
-    expect([...anchoredHashes.keys()].sort()).toEqual(["m.middle", "z.last"]);
-    expect(anchoredHashes.get("m.middle")).toBe(sha256(ONE_PIXEL_PNG));
-    expect(anchoredHashes.get("z.last")).toBe(sha256(LANDSCAPE_PNG));
-    expect(anchoredHashes.has("a.empty")).toBe(false);
-    const emptyRowNumber = rows.get("a.empty")!;
-    expect(sheet.getCell(emptyRowNumber, 3).text).toBe("");
-    expect(sheet.getCell(emptyRowNumber, 3).value).toBeNull();
+    const { sheet } = await workbookRows(item.workbookPath);
+    expect(exported).toMatchObject({ imageCount: 0, htmlImageCount: 1, rowCount: 1 });
+    expect(sheet.getImages()).toHaveLength(0);
+    expect(sheet.rowCount).toBe(2);
+    expect(sheet.getCell("C2").text).toBe("users.create.title");
+    expect(await readFile(exported.htmlPath, "utf8")).toContain(ONE_PIXEL_PNG.toString("base64"));
   });
 
   it("rejects duplicate keys and screenshots whose bytes do not match the extension", async () => {
@@ -256,7 +167,7 @@ describe("four-column translation workbook export", () => {
     )).rejects.toThrow("Screenshot integrity check failed");
   });
 
-  it("exports an empty screenshot cell when the evidence file is missing on disk", async () => {
+  it("keeps the translation row and leaves the HTML screenshot blank when the evidence file is missing on disk", async () => {
     const item = await fixture();
     // The catalog references evidence the disk no longer holds (state-root
     // pruning, manual cleanup). The export must stay deliverable: empty
@@ -266,14 +177,14 @@ describe("four-column translation workbook export", () => {
       item.catalog[1]!,
     ], item.workbookPath);
 
-    expect(exported.imageCount).toBe(0);
-    expect(exported.stats.captured).toBe(0);
+    expect(exported).toMatchObject({ imageCount: 0, htmlImageCount: 0, stats: { captured: 0 } });
     const { sheet, rows } = await workbookRows(item.workbookPath);
-    expect(sheet.getCell(rows.get("users.create.title")!, 3).text).toBe("");
+    expect(sheet.getCell(rows.get("users.create.title")!, 3).text).toBe("users.create.title");
+    expect(await readFile(exported.htmlPath, "utf8")).not.toContain("data:image/png;base64,");
   });
 });
 
-describe("four-column translation workbook import", () => {
+describe("translation workbook import", () => {
   it("writes only non-empty English values that differ from Chinese", async () => {
     const item = await fixture();
     await exportTranslationWorkbook(item.catalog, item.workbookPath);
@@ -293,14 +204,14 @@ describe("four-column translation workbook import", () => {
     expect(saved.users.create.save).toBeUndefined();
   });
 
-  it("blocks duplicate, unknown, changed-Chinese and fifth-column content", async () => {
+  it("blocks duplicate, unknown, changed-Chinese and extra column content", async () => {
     const item = await fixture();
     await exportTranslationWorkbook(item.catalog, item.workbookPath);
     const { workbook, sheet } = await workbookRows(item.workbookPath);
     sheet.getCell(2, 1).value = "被修改";
     sheet.getCell(2, 5).value = "不允许的状态列";
-    sheet.addRow(["未知", "Unknown", "", "unknown.key"]);
-    sheet.addRow(["新建用户", "Create", "", "users.create.title"]);
+    sheet.addRow(["未知", "Unknown", "unknown.key"]);
+    sheet.addRow(["新建用户", "Create", "users.create.title"]);
     await workbook.xlsx.writeFile(item.workbookPath);
 
     const result = await importTranslationWorkbook({ ...item, apply: true });

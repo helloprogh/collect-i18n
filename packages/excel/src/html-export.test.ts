@@ -16,7 +16,7 @@ let root: string;
 beforeEach(async () => { root = await mkdtemp(join(tmpdir(), "collect-table-")); });
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
-it("matches workbook order, annotations, source text and image bytes without blank layout rows", async () => {
+it("keeps the three workbook columns in sync with HTML while retaining annotations and images in HTML only", async () => {
   const pending = join(root, "missing.png");
   const path = join(root, "first.png");
   const tall = Buffer.from(png);
@@ -46,10 +46,13 @@ it("matches workbook order, annotations, source text and image bytes without bla
   await book.xlsx.readFile(output.outputPath);
   const records: string[][] = [];
   book.worksheets[0]!.eachRow((r, i) => {
-    if (i > 1 && r.getCell(4).text) records.push([1, 2, 3, 4].map(c => r.getCell(c).text));
+    if (i > 1) records.push([1, 2, 3].map(c => r.getCell(c).text));
   });
-  expect(records.map(fields => fields[2])).toEqual(["非可视", "", "", "人工", "动态键", "死键", "词条废弃"]);
-  expect(lines.map(line => [...line.matchAll(/<td [^>]+>(.*?)<\/td>/g)].map(m => m[1]!.replace(/<[^>]+>/g, "")))).toEqual(records);
+  const htmlCells = lines.map(line => [...line.matchAll(/<td [^>]+>(.*?)<\/td>/g)].map(m => m[1]!.replace(/<[^>]+>/g, "")));
+  expect(htmlCells.map(fields => fields[2])).toEqual(["非可视", "", "", "人工", "动态键", "死键", "词条废弃"]);
+  expect(htmlCells.map(([chinese, english, , key]) => [chinese, english, key])).toEqual(records);
+  expect([...html.matchAll(/class="heading"><i>.<\/i><span>(.*?)<\/span>/g)].map(match => match[1]))
+    .toEqual(["中文", "英文", "截图", "Key Path"]);
 });
 
 it("escapes HTML in text, key and image attributes and allows only the embedded viewer script", async () => {

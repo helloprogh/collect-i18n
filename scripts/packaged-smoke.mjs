@@ -3,7 +3,7 @@
 // the in-repo e2e cannot cover — install the PACKAGED skill zip the way a
 // user does, drive a real workflow against a real project (background
 // daemon, Vite, headless Chrome), and validate the JSON protocol and the
-// delivered workbook. Also packs the DSH plugin tarball and smoke-tests its
+// text-only workbook and illustrated HTML. Also tests the DSH tarball and its
 // bundled engine from the extracted package.
 //
 // This chain caught the v0.5.0-v0.6.0 background-daemon regression (node
@@ -186,17 +186,38 @@ try {
   const ExcelJS = requireFromExcel("exceljs");
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.readFile(data.workbook.outputPath);
-  const sheet = workbook.worksheets[0];
-  const header = [1, 2, 3, 4].map((column) => sheet.getCell(1, column).text);
   if (workbook.worksheets.length !== 1) fail(`workbook has ${workbook.worksheets.length} worksheets`);
-  if (header.join("|") !== "中文|英文|截图|Key Path") fail(`workbook header drifted: ${header.join(" | ")}`);
-  if (sheet.actualRowCount !== Number(counts.total) + 1) fail(`workbook rows ${sheet.actualRowCount} != keys+1 (${Number(counts.total) + 1})`);
-  const embeddedImages = workbook.model.media?.length ?? 0;
-  if (!embeddedImages) fail("workbook contains no embedded screenshots");
-  if (embeddedImages !== Number(data.workbook.stats?.captured ?? -1)) {
-    fail(`embedded images ${embeddedImages} != export stats.captured ${data.workbook.stats?.captured}`);
+  const sheet = workbook.worksheets[0];
+  const header = sheet.getRow(1).values.slice(1);
+  if (sheet.columnCount !== 3 || header.join("|") !== "中文|英文|Key Path") {
+    fail(`workbook header drifted: ${header.join(" | ")}`);
   }
-  console.log(`[5/6] workbook verified: 1 sheet, exact four-column header, ${embeddedImages} embedded screenshots`);
+  const total = Number(counts.total);
+  if (sheet.rowCount !== total + 1 || sheet.actualRowCount !== total + 1 || sheet.hasMerges) {
+    fail(`expected one unmerged worksheet row per key (${total} keys)`);
+  }
+  const keys = new Set();
+  for (let row = 2; row <= sheet.rowCount; row++) {
+    const [chinese, english, keyPath] = sheet.getRow(row).values.slice(1);
+    if (!keyPath || keys.has(keyPath) || chinese !== english) fail(`invalid translation row ${row}`);
+    keys.add(keyPath);
+  }
+  if (data.workbook.imageCount !== 0 || workbook.model.media?.length || sheet.getImages().length) {
+    fail("the translation workbook must not contain screenshots");
+  }
+
+  // Count the embedded screenshots in the delivered HTML without decoding
+  // potentially hundreds of megabytes of image data to a UTF-16 string.
+  const html = readFileSync(htmlPath);
+  const prefix = Buffer.from('src="data:image/');
+  let htmlImageCount = 0;
+  for (let pos = html.indexOf(prefix); pos >= 0; pos = html.indexOf(prefix, pos + prefix.length)) {
+    htmlImageCount++;
+  }
+  if (!htmlImageCount || htmlImageCount !== data.workbook.htmlImageCount || htmlImageCount !== data.workbook.stats?.captured) {
+    fail(`HTML images ${htmlImageCount} != export htmlImageCount ${data.workbook.htmlImageCount} or stats.captured ${data.workbook.stats?.captured}`);
+  }
+  console.log(`[5/6] verified ${total} three-column translation rows without images, ${htmlImageCount} screenshots in HTML`);
 
   // -------------------------------------------------------------------- stop
   const stop = bootstrap(zipCliDirectory, ["stop"]);
