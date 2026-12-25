@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { appendKeyMarker, decodeKeyMarkers, encodeKeyMarker, keyMarkerSpans } from './index.js'
+import { appendKeyMarker, decodeKeyMarkers, encodeKeyMarker, keyMarkerSpans, vnodeKeyMarkers } from './index.js'
 
 describe('key marker protocol', () => {
   it('appends markers without changing visible text', () => {
@@ -14,6 +14,13 @@ describe('key marker protocol', () => {
     expect(spans).toMatchObject([{ kind: 'htmlStart', key: 'body' }, { kind: 'htmlEnd', key: 'body' }])
     expect(marked.slice(spans[0]!.end, spans[1]!.start)).toBe(html)
     expect(decodeKeyMarkers(marked)).toEqual({ text: html, keys: ['body'] })
+  })
+
+  it('distinguishes live Vue boundaries from static HTML and still decodes one key', () => {
+    const [first, last] = vnodeKeyMarkers('panel.title')
+    const marked = first + '查看详情' + last
+    expect([...keyMarkerSpans(marked)].map(span => span.kind)).toEqual(['vnodeStart', 'vnodeEnd'])
+    expect(decodeKeyMarkers(marked)).toEqual({ keys: ['panel.title'], text: '查看详情' })
   })
 
   it('preserves a BOM key and rejects lossy lone surrogate keys', () => {

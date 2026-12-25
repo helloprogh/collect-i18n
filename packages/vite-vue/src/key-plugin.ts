@@ -60,7 +60,7 @@ export function collectI18nKeyPlugin(options: CollectI18nKeyPluginOptions): Plug
       order: 'pre',
       handler(id, importer, resolveOptions) {
         if (runtimeFile && id === RUNTIME) return '\0' + RUNTIME
-        if (!automatic) return id === BOOTSTRAP_ID ? RESOLVED_BOOTSTRAP_ID : undefined
+        if (!automatic && id === BOOTSTRAP_ID) return RESOLVED_BOOTSTRAP_ID
         // Let Vite resolve/optimize the original dependency from the facade.
         // Don't alter SSR, dependency scans or config loading.
         if (id !== 'vue-i18n' || !importer || importer === FACADE || resolveOptions.ssr) return
@@ -74,10 +74,27 @@ export function collectI18nKeyPlugin(options: CollectI18nKeyPluginOptions): Plug
       if (runtimeFile && id === '\0' + RUNTIME) {
         return readFileSync(runtimeFile, 'utf8').replace(/^\/\/# sourceMappingURL=.*$/m, '')
       }
-      if (automatic && id === FACADE) {
-        return [
-          'import { createI18n as original } from "vue-i18n";',
+      if (id === FACADE) {
+        // Local composers returned to setup() are independent from the
+        // global instance. Preserve the project's Vue and original composable.
+        const scoped = [
+          'import { useI18n as originalUseI18n } from "vue-i18n";',
+          'import { onScopeDispose, getCurrentScope } from "vue";',
           'export * from "vue-i18n";',
+          `import { attachScopedComposer } from ${runtime};`,
+          'export function useI18n(...args) {',
+          '  const composer = originalUseI18n(...args);',
+          '  if (typeof window !== "undefined" && getCurrentScope()) {',
+          '    const release = attachScopedComposer(composer);',
+          '    if (release) onScopeDispose(release);',
+          '  }',
+          '  return composer;',
+          '}',
+        ]
+        if (!automatic) return scoped.join('\n')
+        return [
+          ...scoped,
+          'import { createI18n as original } from "vue-i18n";',
           `import { attachI18nInstance } from ${runtime};`,
           setupDiagnostics,
           'if (typeof window !== "undefined") window.__COLLECT_I18N_SETUP__ = "factory-loaded";',

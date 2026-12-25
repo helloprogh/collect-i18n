@@ -5,6 +5,9 @@ export const MARKER_CODES = {
   text: MARKER_VERSION,
   htmlStart: MARKER_VERSION | 0x40,
   htmlEnd: MARKER_VERSION | 0x80,
+  // Vue keeps these separate anchors mounted across reactive slot updates.
+  vnodeStart: MARKER_VERSION | 0x60,
+  vnodeEnd: MARKER_VERSION | 0xa0,
 } as const
 export type MarkerKind = keyof typeof MARKER_CODES
 export const MARKER_BOUNDARY = '\u2064'

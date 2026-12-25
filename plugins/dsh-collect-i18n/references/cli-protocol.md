@@ -70,6 +70,8 @@ The file replaces the session's full set of language preferences. Include all re
 
 For a Key bound to an accessible text attribute (such as `aria-label`, `aria-description`, `aria-placeholder`, `aria-valuetext` or `alt`) or a native HTML `title`, the screenshot includes the live text beside the control, labeled with `evidence.attribute`. Each screenshot shows only the requested attribute. The annotation is hidden from assistive technology and removed after capture. Verify the source attribute and control in the screenshot. Do not recreate a tooltip or copy text into the application. For component tooltips, use the actual hover trigger and wait for the Key. Visible DOM text takes priority over an attribute for the same Key.
 
+For Vue I18n `<i18n-t>` or `<I18nT>`, target the resolved `keypath` to capture the whole sentence, including named and list slots. Check any independently translated link or label as a separate Key. For dynamic keypaths or plural branches, set up the relevant data and verify the rendered sentence. Do not replace the component with plain text or HTML.
+
 When the app already renders an entire HTML translation through `v-html` or `ElMessageBox` with `dangerouslyUseHTMLString`, run `waitForKey` then `capture` while the body is visible. The rendered body must retain a valid Key marker. Matching text alone cannot identify the Key. Never enable HTML rendering for collection or click a confirmation that would trigger a real business action.
 
 Playwright always captures headlessly. The collector ignores legacy `browser.headless: false` on load and leaves the file unchanged. `--foreground` only controls the service process.

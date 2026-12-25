@@ -84,6 +84,8 @@ describe('vue-i18n post translation capture adapter', () => {
     expect(current!(value, 'common.object')).toBe(value)
     const vnodes = [{ __v_isVNode: true, children: 'not instrumented' }]
     expect(current!(vnodes, 'common.rich')).toBe(vnodes)
+    const data = [{ type: 'data', children: 'application data' }]
+    expect(current!(data, 'common.data')).toBe(data)
   })
 
   it('restores the previous handler', () => {

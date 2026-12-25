@@ -3,7 +3,10 @@ var MARKER_VERSION = 1;
 var MARKER_CODES = {
   text: MARKER_VERSION,
   htmlStart: MARKER_VERSION | 64,
-  htmlEnd: MARKER_VERSION | 128
+  htmlEnd: MARKER_VERSION | 128,
+  // Vue keeps these separate anchors mounted across reactive slot updates.
+  vnodeStart: MARKER_VERSION | 96,
+  vnodeEnd: MARKER_VERSION | 160
 };
 var MARKER_BOUNDARY = "\u2064";
 var MARKER_DIGITS = ["\u2060", "\u2061", "\u2062", "\u2063"];
@@ -43,12 +46,18 @@ function encode(key, kind) {
 function encodeKeyMarker(key) {
   return encode(key, "text");
 }
+function vnodeKeyMarkers(key) {
+  return [encode(key, "vnodeStart"), encode(key, "vnodeEnd")];
+}
 function appendKeyMarker(text, key) {
   if (/<[a-zA-Z][\w:.-]*(?=[\s/>])/u.test(text)) {
     return encode(key, "htmlStart") + text + encode(key, "htmlEnd");
   }
   return text + encodeKeyMarker(key);
 }
+var markerKinds = new Map(
+  Object.keys(MARKER_CODES).map((kind) => [MARKER_CODES[kind], kind])
+);
 var digitValues = new Map(MARKER_DIGITS.map((digit, index) => [digit, index]));
 var markerPattern = /(?=\u2064([\u2060-\u2063]+)\u2064)/gu;
 function decodeByte(digits) {
@@ -80,7 +89,7 @@ function decodePayload(encoded) {
     if (byte === void 0) return void 0;
     bytes.push(byte);
   }
-  const kind = bytes[0] === MARKER_CODES.text ? "text" : bytes[0] === MARKER_CODES.htmlStart ? "htmlStart" : bytes[0] === MARKER_CODES.htmlEnd ? "htmlEnd" : void 0;
+  const kind = markerKinds.get(bytes[0]);
   if (!kind) return void 0;
   const length = bytes[1] << 8 | bytes[2];
   if (length < 1 || length > MAX_KEY_BYTES || bytes.length !== 3 + length + 4) return void 0;
@@ -150,10 +159,10 @@ function capturePriority(binding) {
   if (binding.source !== "attribute") return 0;
   return binding.attribute === "title" ? 1 : 2;
 }
-function htmlSnapshot(key, html) {
+function fragmentSnapshot(key, fragment) {
   let text = "";
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
-  for (const { node, start, end = node.length } of html.parts) {
+  for (const { node, start, end = node.length } of fragment.parts) {
     const parent = node.parentElement;
     if (start >= end || !parent || parent.closest("script,style,noscript,template") || !allowsText(parent)) continue;
     const range = node.ownerDocument.createRange();
@@ -180,7 +189,7 @@ function htmlSnapshot(key, html) {
   };
 }
 function snapshot(binding) {
-  if (binding.html) return htmlSnapshot(binding.key, binding.html);
+  if (binding.fragment) return fragmentSnapshot(binding.key, binding.fragment);
   const rect = binding.element.getBoundingClientRect();
   return {
     key: binding.key,
@@ -202,7 +211,7 @@ var KeyRegistry = class {
   #byElement = /* @__PURE__ */ new WeakMap();
   #connectedElements = /* @__PURE__ */ new Set();
   #captured = /* @__PURE__ */ new Set();
-  #isCurrent = (binding) => binding.element.isConnected && !binding.element.closest("script,style,noscript,template") && (this.hasOrigin?.(binding) || !binding.html && decodeKeyMarkers(valueFor(binding)).keys.includes(binding.key));
+  #isCurrent = (binding) => binding.element.isConnected && !binding.element.closest("script,style,noscript,template") && (this.hasOrigin?.(binding) || !binding.fragment && decodeKeyMarkers(valueFor(binding)).keys.includes(binding.key));
   #currentBindings(bindings) {
     return [...bindings ?? []].filter(this.#isCurrent).sort((a, b) => capturePriority(a) - capturePriority(b));
   }
@@ -210,7 +219,7 @@ var KeyRegistry = class {
     let entries = this.#bindings.get(binding.key);
     if (!entries) this.#bindings.set(binding.key, entries = /* @__PURE__ */ new Set());
     for (const current2 of entries) {
-      if (current2.element === binding.element && current2.source === binding.source && current2.attribute === binding.attribute && current2.html === binding.html) return;
+      if (current2.element === binding.element && current2.source === binding.source && current2.attribute === binding.attribute && current2.fragment === binding.fragment) return;
     }
     entries.add(binding);
     let elementEntries = this.#byElement.get(binding.element);
@@ -257,7 +266,7 @@ var KeyRegistry = class {
         if (++visited > 96 || result.length >= 12) return result;
         const view = binding.element.ownerDocument.defaultView;
         if (!view || !this.#isCurrent(binding)) continue;
-        const fragment = binding.html ? htmlSnapshot(binding.key, binding.html) : void 0;
+        const fragment = binding.fragment ? fragmentSnapshot(binding.key, binding.fragment) : void 0;
         const rect = fragment?.rect ?? binding.element.getBoundingClientRect();
         if (rect.x + rect.width <= 0 || rect.y + rect.height <= 0 || rect.x >= view.innerWidth || rect.y >= view.innerHeight) continue;
         if (fragment ? !fragment.visible : !isVisible(binding.element)) continue;
@@ -364,8 +373,8 @@ var RenderedMarkers = class {
   #current(origin) {
     return origin.nodes.every((node, index) => this.#origins.get(node)?.includes(origin) && this.#clean.get(node) === node.nodeValue && (index === 0 || node.previousSibling === origin.nodes[index - 1]));
   }
-  has({ key, source, element, attribute, html }) {
-    if (html) return html.current();
+  has({ key, source, element, attribute, fragment }) {
+    if (fragment) return fragment.current();
     const matches = (node) => !!node && !!this.#origins.get(node)?.some((origin) => origin.key === key && this.#current(origin) && (source === "attribute" || origin.kind === "text"));
     if (source === "attribute" && attribute) return matches(element.getAttributeNode(attribute));
     return source === "text" && [...element.childNodes].some(matches);
@@ -384,6 +393,14 @@ var RenderedMarkers = class {
   #fragment(element, start, end) {
     const first = start.nodes[0];
     const last = end.nodes[0];
+    if (start.kind === "vnodeStart") {
+      return {
+        get parts() {
+          return textBetween(element, first, last).slice(1, -1).map((node) => ({ node, start: 0 }));
+        },
+        current: () => this.#current(start) && this.#current(end) && first.parentNode === element && last.parentNode === element && first.nodeValue === "" && last.nodeValue === "" && !!(first.compareDocumentPosition(last) & 4)
+      };
+    }
     const parts = textBetween(element, first, last).map((node) => {
       const revision = this.#revisions.get(node) ?? { value: node.data };
       this.#revisions.set(node, revision);
@@ -412,13 +429,21 @@ var RenderedMarkers = class {
       }
       for (const origin of this.read(run)) {
         const { key, kind } = origin;
-        if (kind === "text") yield { key, element, source: "text" };
-        else if (kind === "htmlStart") stack.push(origin);
+        if (kind === "text") {
+          if (stack.at(-1)?.kind === "vnodeStart" && origin.offset > 0) {
+            const node = origin.nodes[0];
+            const fragment = {
+              parts: [{ node, start: 0, end: origin.offset }],
+              current: () => node.parentNode === element && this.#current(origin)
+            };
+            yield { key, element, source: "text", fragment };
+          } else yield { key, element, source: "text" };
+        } else if (kind === "htmlStart" || kind === "vnodeStart") stack.push(origin);
         else {
           const start = stack.pop();
-          if (start?.key !== key) continue;
-          start.fragment ??= this.#fragment(element, start, origin);
-          yield { key, element, source: "text", html: start.fragment };
+          if (start?.key !== key || start.kind === "vnodeStart" !== (kind === "vnodeEnd")) continue;
+          const fragment = kind === "vnodeEnd" ? this.#fragment(element, start, origin) : start.fragment ??= this.#fragment(element, start, origin);
+          yield { key, element, source: "text", fragment };
         }
       }
     }
@@ -606,6 +631,19 @@ function inspectLocale(global, selectChinese) {
 }
 
 // src/key-capture.ts
+function isVNodeList(value) {
+  if (!Array.isArray(value)) return false;
+  let found = false;
+  const valid = (child) => {
+    if (child == null) return true;
+    if (Array.isArray(child)) return child.every(valid);
+    if (typeof child !== "object" || !("type" in child && "props" in child && "children" in child)) return false;
+    found = true;
+    return true;
+  };
+  return value.every(valid) && found;
+}
+var captureHandlers = /* @__PURE__ */ new WeakSet();
 var installed = /* @__PURE__ */ new WeakMap();
 function installI18nKeyCapture(composer) {
   const identity = composer;
@@ -614,15 +652,19 @@ function installI18nKeyCapture(composer) {
     const previous = composer.getPostTranslationHandler();
     const handler = (translated, key) => {
       const result = previous ? previous(translated, key) : translated;
-      if (typeof result !== "string" || typeof key !== "string") return result;
+      if (typeof key !== "string") return result;
       try {
-        return appendKeyMarker(result, key);
+        if (typeof result === "string") return appendKeyMarker(result, key);
+        if (!isVNodeList(result)) return result;
+        const [start, end] = vnodeKeyMarkers(key);
+        return [start, ...result, end];
       } catch (error) {
         if (error instanceof TypeError || error instanceof RangeError) return result;
         throw error;
       }
     };
     composer.setPostTranslationHandler(handler);
+    captureHandlers.add(handler);
     installation = {
       references: 0,
       restore: () => {
@@ -654,6 +696,19 @@ function installKeyCapture(composer, documentRef = document) {
 }
 var current;
 var releases = /* @__PURE__ */ new Map();
+var scopedReleases = /* @__PURE__ */ new Set();
+function attachScopedComposer(composer) {
+  if (!current || installed.has(composer) || typeof composer?.getPostTranslationHandler !== "function" || typeof composer.setPostTranslationHandler !== "function") return;
+  const previous = composer.getPostTranslationHandler();
+  if (previous && captureHandlers.has(previous)) return;
+  const detach = installI18nKeyCapture(composer);
+  const release = () => {
+    scopedReleases.delete(release);
+    detach();
+  };
+  scopedReleases.add(release);
+  return release;
+}
 function attachI18nInstance(instance) {
   const global = instance?.global;
   if (!global || typeof global !== "object") {
@@ -687,6 +742,7 @@ function attachI18nInstance(instance) {
         destroy() {
           if (current !== api) return;
           scanner.destroy();
+          for (const release2 of scopedReleases) release2();
           for (const restore of releases.values()) restore();
           releases.clear();
           if (host.__COLLECT_I18N_KEYS__ === api) delete host.__COLLECT_I18N_KEYS__;
@@ -705,6 +761,7 @@ function attachI18nInstance(instance) {
 export {
   KeyRegistry,
   attachI18nInstance,
+  attachScopedComposer,
   createKeyScanner,
   installI18nKeyCapture,
   installKeyCapture,

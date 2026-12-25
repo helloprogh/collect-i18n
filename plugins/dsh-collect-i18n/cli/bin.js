@@ -98039,13 +98039,36 @@ function property(node, key) {
 function isRouterFile(file2) {
   return /(?:^|[/\\])(?:routers?|routes?)(?:[/\\.]|$)/i.test(file2);
 }
+function vueTemplate(source, onScript) {
+  let depth = 0;
+  const blank = (block) => " ".repeat(block.length);
+  return source.replace(
+    /<!--[\s\S]*?-->|<\/?template(?=[\s/>])[^>]*>|<(script|style|i18n)(?=[\s/>])[^>]*?(?:\/\s*>|>([\s\S]*?)<\/\1\s*>)/gi,
+    (block, type, body, offset) => {
+      if (block.startsWith("<!--")) return blank(block);
+      if (!type) {
+        if (block.startsWith("</")) depth = Math.max(0, depth - 1);
+        else if (!block.endsWith("/>")) depth++;
+        return block;
+      }
+      if (type.toLowerCase() === "i18n" && depth) return block.replace(/<!--[\s\S]*?-->/g, blank);
+      if (type.toLowerCase() === "script" && body) onScript(body, offset + block.indexOf(">") + 1);
+      return blank(block);
+    }
+  );
+}
+function* templateValues(template) {
+  for (const match of template.matchAll(/\{\{([\s\S]*?)\}\}|\s([:@#\w.-]+)\s*=\s*(["'])([\s\S]*?)\3/g)) {
+    const text2 = match[1] ?? match[4];
+    const offset = match.index + (match[1] != null ? 2 : match[0].indexOf(match[3]) + 1);
+    const expression = match[1] != null || /^(?:[:@#]|v-)/.test(match[2]);
+    yield { text: text2, offset, expression };
+  }
+}
 function splitSource(file2, source) {
   if (!file2.endsWith(".vue")) return { script: source, template: "" };
   const scripts = [];
-  const template = source.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, (_2, type, body) => {
-    if (type.toLowerCase() === "script") scripts.push(body);
-    return "";
-  });
+  const template = vueTemplate(source, (body) => scripts.push(body));
   return { script: scripts.join("\n"), template };
 }
 function parseScript(file2, source) {
@@ -98265,8 +98288,13 @@ async function componentHints(pages, keys, resolve15) {
         const { script, template } = splitSource(file2, source);
         const { literals, imports } = componentScriptInfo(file2, script, keys);
         const children = /* @__PURE__ */ new Set();
-        for (const match of template.matchAll(/(['"`])([^'"`\r\n]+?)\1/g)) {
-          if (keys.has(match[2])) literals.add(match[2]);
+        for (const { text: text2, expression } of templateValues(template)) {
+          if (!expression) {
+            if (keys.has(text2)) literals.add(text2);
+          } else if (/['"`]/.test(text2)) {
+            const info = componentScriptInfo(file2, "(" + text2 + ")", keys);
+            for (const key of info.literals) literals.add(key);
+          }
         }
         for (const specifier of imports) {
           const child = resolve15(file2, specifier);
@@ -98528,18 +98556,13 @@ function inspect(file2, source, hints, relevant) {
     for (; cursor < index2; cursor++) if (source[cursor] === "\n") lineNumber++;
     return lineNumber;
   }
-  const template = source.replace(
-    /<!--[\s\S]*?-->|<(script|style)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi,
-    (block, type, body, index2) => {
-      if (type?.toLowerCase() === "script" && relevant(body)) script(body, lineAt(index2 + block.indexOf(">") + 1));
-      return " ".repeat(block.length);
-    }
-  );
-  for (const match of template.matchAll(/\{\{([\s\S]*?)\}\}|\s([:@#\w.-]+)\s*=\s*(["'])([\s\S]*?)\3/g)) {
-    const text2 = match[1] ?? match[4];
+  const template = vueTemplate(source, (body, offset) => {
+    if (relevant(body)) script(body, lineAt(offset));
+  });
+  for (const { text: text2, offset, expression } of templateValues(template)) {
     if (!relevant(text2)) continue;
-    const line = lineAt(match.index + (match[1] != null ? 2 : match[0].indexOf(match[3]) + 1));
-    if (match[1] != null || /^(?:[:@#]|v-)/.test(match[2])) script("(" + text2 + ")", line);
+    const line = lineAt(offset);
+    if (expression) script("(" + text2 + ")", line);
     else record2(text2, line, "literal");
   }
 }
@@ -102632,8 +102655,8 @@ function collectI18nKeyPlugin(options) {
       handler(id, importer, resolveOptions) {
         if (runtimeFile && id === RUNTIME)
           return "\0" + RUNTIME;
-        if (!automatic)
-          return id === BOOTSTRAP_ID ? RESOLVED_BOOTSTRAP_ID : void 0;
+        if (!automatic && id === BOOTSTRAP_ID)
+          return RESOLVED_BOOTSTRAP_ID;
         if (id !== "vue-i18n" || !importer || importer === FACADE || resolveOptions.ssr)
           return;
         if ("scan" in resolveOptions && resolveOptions.scan)
@@ -102645,10 +102668,26 @@ function collectI18nKeyPlugin(options) {
       if (runtimeFile && id === "\0" + RUNTIME) {
         return readFileSync(runtimeFile, "utf8").replace(/^\/\/# sourceMappingURL=.*$/m, "");
       }
-      if (automatic && id === FACADE) {
-        return [
-          'import { createI18n as original } from "vue-i18n";',
+      if (id === FACADE) {
+        const scoped = [
+          'import { useI18n as originalUseI18n } from "vue-i18n";',
+          'import { onScopeDispose, getCurrentScope } from "vue";',
           'export * from "vue-i18n";',
+          `import { attachScopedComposer } from ${runtime};`,
+          "export function useI18n(...args) {",
+          "  const composer = originalUseI18n(...args);",
+          '  if (typeof window !== "undefined" && getCurrentScope()) {',
+          "    const release = attachScopedComposer(composer);",
+          "    if (release) onScopeDispose(release);",
+          "  }",
+          "  return composer;",
+          "}"
+        ];
+        if (!automatic)
+          return scoped.join("\n");
+        return [
+          ...scoped,
+          'import { createI18n as original } from "vue-i18n";',
           `import { attachI18nInstance } from ${runtime};`,
           setupDiagnostics,
           'if (typeof window !== "undefined") window.__COLLECT_I18N_SETUP__ = "factory-loaded";',

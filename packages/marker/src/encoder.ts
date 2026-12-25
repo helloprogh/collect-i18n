@@ -50,6 +50,10 @@ export function encodeKeyMarker(key: string): string {
   return encode(key, 'text')
 }
 
+export function vnodeKeyMarkers(key: string): [string, string] {
+  return [encode(key, 'vnodeStart'), encode(key, 'vnodeEnd')]
+}
+
 export function appendKeyMarker(text: string, key: string): string {
   // innerHTML can put the suffix in an otherwise empty text node after a
   // closing tag. Bound the whole translation without introducing DOM wrappers.

@@ -1,4 +1,4 @@
-import type { HtmlFragment } from './rendered-markers.js'
+import type { RenderedFragment } from './rendered-markers.js'
 import { decodeKeyMarkers } from '@collect-i18n/marker'
 
 export interface KeyBinding {
@@ -6,7 +6,7 @@ export interface KeyBinding {
   readonly element: Element
   readonly source: 'text' | 'attribute' | 'value'
   readonly attribute?: string
-  readonly html?: HtmlFragment
+  readonly fragment?: RenderedFragment
 }
 
 export interface KeyTargetSnapshot {
@@ -66,10 +66,10 @@ function capturePriority(binding: KeyBinding): number {
 
 // Measure only visible text inside the marked fragment, excluding unrelated
 // siblings and non-rendered markup. Never parse the translation as HTML here.
-function htmlSnapshot(key: string, html: HtmlFragment): KeyTargetSnapshot {
+function fragmentSnapshot(key: string, fragment: RenderedFragment): KeyTargetSnapshot {
   let text = ''
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
-  for (const { node, start, end = node.length } of html.parts) {
+  for (const { node, start, end = node.length } of fragment.parts) {
     const parent = node.parentElement
     if (start >= end || !parent || parent.closest('script,style,noscript,template') || !allowsText(parent)) continue
     const range = node.ownerDocument.createRange()
@@ -94,7 +94,7 @@ function htmlSnapshot(key: string, html: HtmlFragment): KeyTargetSnapshot {
 }
 
 export function snapshot(binding: KeyBinding): KeyTargetSnapshot {
-  if (binding.html) return htmlSnapshot(binding.key, binding.html)
+  if (binding.fragment) return fragmentSnapshot(binding.key, binding.fragment)
   const rect = binding.element.getBoundingClientRect()
   return {
     key: binding.key,
@@ -119,7 +119,7 @@ export class KeyRegistry {
 
   readonly #isCurrent = (binding: KeyBinding): boolean =>
     binding.element.isConnected && !binding.element.closest('script,style,noscript,template')
-      && (this.hasOrigin?.(binding) || (!binding.html && decodeKeyMarkers(valueFor(binding)).keys.includes(binding.key)))
+      && (this.hasOrigin?.(binding) || (!binding.fragment && decodeKeyMarkers(valueFor(binding)).keys.includes(binding.key)))
 
   #currentBindings(bindings?: Set<KeyBinding>): KeyBinding[] {
     // Retain all candidates so the runner can skip offscreen elements.
@@ -131,7 +131,7 @@ export class KeyRegistry {
     if (!entries) this.#bindings.set(binding.key, entries = new Set())
     for (const current of entries) {
       if (current.element === binding.element && current.source === binding.source && current.attribute === binding.attribute
-        && current.html === binding.html) return
+        && current.fragment === binding.fragment) return
     }
     entries.add(binding)
     let elementEntries = this.#byElement.get(binding.element)
@@ -184,7 +184,7 @@ export class KeyRegistry {
         if (++visited > 96 || result.length >= 12) return result
         const view = binding.element.ownerDocument.defaultView
         if (!view || !this.#isCurrent(binding)) continue
-        const fragment = binding.html ? htmlSnapshot(binding.key, binding.html) : undefined
+        const fragment = binding.fragment ? fragmentSnapshot(binding.key, binding.fragment) : undefined
         const rect = fragment?.rect ?? binding.element.getBoundingClientRect()
         if (rect.x + rect.width <= 0 || rect.y + rect.height <= 0 || rect.x >= view.innerWidth || rect.y >= view.innerHeight) continue
         if (fragment ? !fragment.visible : !isVisible(binding.element)) continue

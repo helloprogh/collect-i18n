@@ -5,7 +5,7 @@ import type { RouteHint } from '@collect-i18n/core'
 import fg from 'fast-glob'
 
 import { extensions, resolveFile, sourceIgnores } from './source-files.js'
-import { collectRouteRecords, componentScriptInfo, concreteRoute, isRouterFile, splitSource } from './router-ast.js'
+import { collectRouteRecords, componentScriptInfo, concreteRoute, isRouterFile, splitSource, templateValues } from './router-ast.js'
 
 export interface RouterDiscoveryResult {
   routerMode?: 'hash' | 'history'
@@ -76,8 +76,13 @@ async function componentHints(
         const { script, template } = splitSource(file, source)
         const { literals, imports } = componentScriptInfo(file, script, keys)
         const children = new Set<string>()
-        for (const match of template.matchAll(/(['"`])([^'"`\r\n]+?)\1/g)) {
-          if (keys.has(match[2]!)) literals.add(match[2]!)
+        for (const { text, expression } of templateValues(template)) {
+          if (!expression) {
+            if (keys.has(text)) literals.add(text)
+          } else if (/['"`]/.test(text)) {
+            const info = componentScriptInfo(file, '(' + text + ')', keys)
+            for (const key of info.literals) literals.add(key)
+          }
         }
         for (const specifier of imports) {
           const child = resolve(file, specifier)

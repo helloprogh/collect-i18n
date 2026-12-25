@@ -29,7 +29,7 @@ Playwright 会在页面脚本执行前应用语言设置。采集器在每次截
 ## 技术链路
 
 ```text
-Vue I18n global Composer
+Vue I18n Composer
   -> postTranslation(translated, key)
   -> deterministic invisible marker
   -> DOM text / attributes / form values
@@ -60,6 +60,8 @@ collect-i18n run --key form.save form.cancel --output /tmp/form.xlsx
 ## 深层弹窗、画布和悬停提示
 
 默认采集会逐层尝试打开详情、切换页签、进入嵌套弹窗，并在支持抓手平移的画布上拖动查看其他区域。对于自定义画布，可通过 `browser.sweep.panSelector` 指定可安全平移的背景。自动平移时，采集器会在松手前检查可见词条。仅绘制在画布像素中的文字没有可定位的 Key 标记。
+
+**Vue I18n 组件**支持 `<i18n-t>` 和 `<I18nT>`。采集器按实际渲染的 `keypath` 高亮整句，包含命名插槽、列表插槽里的文字。插槽里的链接若也有独立 Key，可同时采集两条。切换动态 Key 或复数时，在需要的状态出现后截图。详见[插槽词条采集](docs/cli-reference.md#采集-i18n-t-插槽词条)。
 
 **HTML 正文**也可以采集。如果项目已通过 `v-html` 或开启了 `dangerouslyUseHTMLString` 的 `ElMessageBox` 渲染整条 HTML 译文，采集器会根据有效的 Key 标记定位可见正文，包括嵌套标签中的文字。仅凭相同文案无法认定命中。
 

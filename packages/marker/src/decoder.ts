@@ -6,6 +6,9 @@ import {
   type DecodedText,
 } from './protocol.js'
 
+const markerKinds = new Map<number, MarkerKind>(
+  (Object.keys(MARKER_CODES) as MarkerKind[]).map(kind => [MARKER_CODES[kind], kind]),
+)
 const digitValues = new Map<string, number>(MARKER_DIGITS.map((digit, index) => [digit, index]))
 // A malformed candidate must not consume the opening boundary of a valid one.
 const markerPattern = /(?=\u2064([\u2060-\u2063]+)\u2064)/gu
@@ -42,9 +45,7 @@ function decodePayload(encoded: string): { key: string; kind: MarkerKind } | und
     if (byte === undefined) return undefined
     bytes.push(byte)
   }
-  const kind = bytes[0] === MARKER_CODES.text ? 'text'
-    : bytes[0] === MARKER_CODES.htmlStart ? 'htmlStart'
-      : bytes[0] === MARKER_CODES.htmlEnd ? 'htmlEnd' : undefined
+  const kind = markerKinds.get(bytes[0]!)
   if (!kind) return undefined
   const length = (bytes[1]! << 8) | bytes[2]!
   if (length < 1 || length > MAX_KEY_BYTES || bytes.length !== 3 + length + 4) return undefined

@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, expect, it } from 'vitest'
 
-import { discoverScenarioSources } from './index.js'
+import { discoverRouterInfo, discoverScenarioSources } from './index.js'
 
 let root: string
 
@@ -72,6 +72,43 @@ it('labels dynamic prefixes, favors exact literals, and limits locations per key
     { file: 'src/state.ts', line: 1, match: 'dynamic' },
   ])
   expect(locations.get('items.other')).toEqual([])
+})
+
+it('links Vue translation component literals to their view, ignoring SFC locale blocks and runtime expressions', async () => {
+  const file = 'src/views/Message.vue'
+  await put('src/router.js', "export default [{ path: '/messages', component: () => import('./views/Message.vue') }]")
+  await put(file, [
+    '<i18n lang="yaml">',
+    'zh-CN:',
+    '  a: "panel.locale"',
+    '  b: <i18n-t keypath="panel.example"/>',
+    '  c: <router-link to="/dictionary" />',
+    '</i18n>',
+    '<template>',
+    '  <i18n-t keypath="panel.notice"><template #name>Vue</template></i18n-t>',
+    '  <I18nT :keypath="',
+    "    'panel.title'\" />",
+    '  <i18n-t v-bind:keypath="`panel.agreement`" />',
+    '  <i18n path="panel.legacy"><span>Vue</span></i18n>',
+    '  <i18n-t :keypath="panel.computed" />',
+    '  <i18n-t :keypath="`panel.state.${row.state}`" />',
+    '</template>',
+    '<i18n>{"zh-CN":{"panel.hidden":"{{ t(\'panel.ignored\') }}"}}</i18n>',
+    '<script setup>const label = t("panel.script")</script>',
+  ].join('\r\n'))
+  const lines = { 'panel.notice': 8, 'panel.title': 10, 'panel.agreement': 11, 'panel.legacy': 12, 'panel.script': 17 }
+  const ignored = ['panel.locale', 'panel.example', 'panel.computed', 'panel.hidden', 'panel.ignored']
+  const keys = [...Object.keys(lines), ...ignored, 'panel.state.ready']
+  const locations = await discoverScenarioSources(root, keys)
+  for (const [key, line] of Object.entries(lines)) {
+    expect(locations.get(key)).toEqual([{ file, line, match: 'literal' }])
+  }
+  for (const key of ignored) expect(locations.get(key)).toEqual([])
+  expect(locations.get('panel.state.ready')).toEqual([{ file, line: 14, match: 'dynamic' }])
+  const router = await discoverRouterInfo({ projectRoot: root, keys })
+  expect(router.routes).toEqual(['/messages'])
+  expect(router.keyRouteHints).toEqual(Object.fromEntries(Object.keys(lines).map(key =>
+    [key, [{ path: '/messages', source: 'router_config', confidence: 0.9 }]])))
 })
 
 it('skips config, tests, large files, locales, dependencies and symlinks', async () => {

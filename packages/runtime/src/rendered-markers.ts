@@ -8,10 +8,10 @@ interface Origin {
   kind: MarkerKind
   nodes: Node[]
   offset: number
-  fragment?: HtmlFragment
+  fragment?: RenderedFragment
 }
 
-export interface HtmlFragment {
+export interface RenderedFragment {
   parts: { node: Text; start: number; end?: number }[]
   current(): boolean
 }
@@ -100,8 +100,8 @@ export class RenderedMarkers {
       && (index === 0 || node.previousSibling === origin.nodes[index - 1]))
   }
 
-  has({ key, source, element, attribute, html }: KeyBinding): boolean {
-    if (html) return html.current()
+  has({ key, source, element, attribute, fragment }: KeyBinding): boolean {
+    if (fragment) return fragment.current()
     const matches = (node: Node | null): boolean => !!node &&
       !!this.#origins.get(node)?.some(origin => origin.key === key && this.#current(origin)
         && (source === 'attribute' || origin.kind === 'text'))
@@ -123,9 +123,23 @@ export class RenderedMarkers {
       .filter(origin => node === origin.nodes[0] && this.#current(origin)))
   }
 
-  #fragment(element: Element, start: Origin, end: Origin): HtmlFragment {
+  #fragment(element: Element, start: Origin, end: Origin): RenderedFragment {
     const first = start.nodes[0]!
     const last = end.nodes[0]!
+    // Unlike static innerHTML, a slot can update independently without Vue
+    // rewriting either marker. Both cleared Text anchors must still be the
+    // original siblings, in order. Read their live contents on every snapshot.
+    if (start.kind === 'vnodeStart') {
+      return {
+        get parts() {
+          return textBetween(element, first, last).slice(1, -1).map(node => ({ node, start: 0 }))
+        },
+        current: () => this.#current(start) && this.#current(end)
+          && first.parentNode === element && last.parentNode === element
+          && first.nodeValue === '' && last.nodeValue === ''
+          && !!(first.compareDocumentPosition(last) & 4 /* DOCUMENT_POSITION_FOLLOWING */),
+      }
+    }
     const parts = textBetween(element, first, last).map(node => {
       const revision = this.#revisions.get(node) ?? { value: node.data }
       this.#revisions.set(node, revision)
@@ -153,14 +167,26 @@ export class RenderedMarkers {
       }
       for (const origin of this.read(run)) {
         const { key, kind } = origin
-        if (kind === 'text') yield { key, element, source: 'text' }
-        else if (kind === 'htmlStart') stack.push(origin)
+        if (kind === 'text') {
+          // Vue also allows a slot containing just {{ t('link') }}. Its own
+          // Text node shares a parent with the sentence and other slots.
+          if (stack.at(-1)?.kind === 'vnodeStart' && origin.offset > 0) {
+            const node = origin.nodes[0]! as Text
+            const fragment = {
+              parts: [{ node, start: 0, end: origin.offset }],
+              current: () => node.parentNode === element && this.#current(origin),
+            }
+            yield { key, element, source: 'text', fragment }
+          } else yield { key, element, source: 'text' }
+        } else if (kind === 'htmlStart' || kind === 'vnodeStart') stack.push(origin)
         else {
           const start = stack.pop()
-          if (start?.key !== key) continue
-          // Rescans must not grant an old pair to new, unmarked descendants.
-          start.fragment ??= this.#fragment(element, start, origin)
-          yield { key, element, source: 'text', html: start.fragment }
+          if (start?.key !== key || (start.kind === 'vnodeStart') !== (kind === 'vnodeEnd')) continue
+          // Vue may reuse just one boundary when a plural branch changes
+          // the child count. Static HTML must never rebind stale descendants.
+          const fragment = kind === 'vnodeEnd' ? this.#fragment(element, start, origin)
+            : (start.fragment ??= this.#fragment(element, start, origin))
+          yield { key, element, source: 'text', fragment }
         }
       }
     }

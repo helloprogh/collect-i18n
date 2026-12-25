@@ -519,6 +519,24 @@ SQLite、截图、独立浏览器配置、日志和隔离缓存位于 `~/.collec
 | `missing-export` | 对照实际导出名，修正模块路径和 `exportName` |
 | `attach-failed` | 实例已创建，检查是否提供可用的全局翻译后处理接口 |
 
+### 采集 i18n-t 插槽词条
+
+Vue I18n 的 `<i18n-t>` 和 `<I18nT>` 使用实际渲染的 `keypath`。例如下面的组件使用译文 `我已阅读{policy}并同意。`，其中链接也有自己的 Key。
+
+```vue
+<i18n-t keypath="notice.agreement">
+  <template #policy><a href="/privacy">{{ t('notice.policy') }}</a></template>
+</i18n-t>
+```
+
+```bash
+collect-i18n run --key notice.agreement notice.policy
+```
+
+`notice.agreement` 高亮完整句子，`notice.policy` 单独高亮链接。采集器支持默认片段、指定 `tag`、命名插槽和列表插槽。动态 `:keypath` 或 `:plural` 依赖数据时，先构造对应状态，再等待目标 Key。仅插槽内的 Key 可见时，仍需核对外层句子是否成功采集。
+
+采集服务也会接入通过项目 `useI18n()` 创建的局部 Composer。目标 Key 仍需存在于采集配置指定的语言包中。组件内的 `<i18n>` 语言块不作为页面渲染证据。
+
 ### 中文界面检查
 
 **让模型先确认项目如何切换语言。** 启动浏览器前运行 `collect-i18n doctor --json`。查看 `data.localePreflight` 中的语言 Cookie 名、`localeCookieSources.read` 和 `.write` 项目相对路径以及 `localeStorage` 的存储区与键名。预检不执行应用代码，不回显偏好值。浏览器首选语言无法证明应用已经切换到中文。

@@ -43,14 +43,40 @@ export function isRouterFile(file: string): boolean {
   return /(?:^|[/\\])(?:routers?|routes?)(?:[/\\.]|$)/i.test(file)
 }
 
+// An SFC's top-level <i18n> holds locale data. Inside a template the same
+// name can be a legacy translation component, including nested slot content.
+export function vueTemplate(source: string, onScript: (body: string, offset: number) => void): string {
+  let depth = 0
+  const blank = (block: string) => ' '.repeat(block.length)
+  return source.replace(/<!--[\s\S]*?-->|<\/?template(?=[\s/>])[^>]*>|<(script|style|i18n)(?=[\s/>])[^>]*?(?:\/\s*>|>([\s\S]*?)<\/\1\s*>)/gi,
+    (block: string, type: string | undefined, body: string | undefined, offset: number) => {
+      if (block.startsWith('<!--')) return blank(block)
+      if (!type) {
+        if (block.startsWith('</')) depth = Math.max(0, depth - 1)
+        else if (!block.endsWith('/>')) depth++
+        return block
+      }
+      if (type.toLowerCase() === 'i18n' && depth) return block.replace(/<!--[\s\S]*?-->/g, blank)
+      if (type.toLowerCase() === 'script' && body) onScript(body, offset + block.indexOf('>') + 1)
+      return blank(block)
+    })
+}
+
+// A static keypath/path is already a string. Bound props are expressions,
+// so only embedded literals qualify as exact route hints.
+export function* templateValues(template: string) {
+  for (const match of template.matchAll(/\{\{([\s\S]*?)\}\}|\s([:@#\w.-]+)\s*=\s*(["'])([\s\S]*?)\3/g)) {
+    const text = match[1] ?? match[4]
+    const offset = match.index! + (match[1] != null ? 2 : match[0].indexOf(match[3]) + 1)
+    const expression = match[1] != null || /^(?:[:@#]|v-)/.test(match[2])
+    yield { text, offset, expression }
+  }
+}
+
 export function splitSource(file: string, source: string) {
   if (!file.endsWith('.vue')) return { script: source, template: '' }
   const scripts: string[] = []
-  const template = source.replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<(script|style)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, (_, type: string, body: string) => {
-      if (type.toLowerCase() === 'script') scripts.push(body)
-      return ''
-    })
+  const template = vueTemplate(source, body => scripts.push(body))
   return { script: scripts.join('\n'), template }
 }
 

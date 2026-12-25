@@ -50,7 +50,7 @@ describe('collectI18nKeyPlugin', () => {
     })
     const source = (plugin.load as (id: string) => string)('\0virtual:collect-i18n/vue-i18n')
     const facade = new Function('original', 'attachI18nInstance', 'window', 'console',
-      source.replace(/^(?:import .*;|export \* .*;)$/gm, '').replace('export function', 'function')
+      source.replace(/^(?:import .*;|export \* .*;)$/gm, '').replaceAll('export function', 'function')
         .replaceAll('import.meta.hot', 'undefined') + '\nreturn createI18n;')
     const page = {}
     const failed = facade(() => { throw new Error('bad locale') }, vi.fn(), page, console)
@@ -111,6 +111,26 @@ describe('collectI18nKeyPlugin', () => {
     expect(load(facade)).toContain('export * from "vue-i18n"')
     expect(load(facade)).not.toContain('/@fs/')
     expect((plugin.transformIndexHtml as { handler: Function }).handler()).toBeUndefined()
+  })
+
+  it.each(['auto', 'src/i18n.ts'])('attaches a scoped composer and restores it on disposal with %s', i18nModule => {
+    const plugin = collectI18nKeyPlugin({ projectRoot: '.', i18nModule, runtimeImport: '/@fs/runtime/index.js' })
+    const resolve = (plugin.resolveId as { handler: Function }).handler
+    const source = (plugin.load as (id: string) => string)(resolve('vue-i18n', '/src/Panel.vue', {}))
+    const load = new Function('originalUseI18n', 'attachScopedComposer', 'window', 'getCurrentScope', 'onScopeDispose',
+      source.replace(/^(?:import .*;|export \* .*;)$/gm, '').replaceAll('export function', 'function')
+        .replaceAll('import.meta.hot', 'undefined') + '\nreturn useI18n;')
+    const composer = {}
+    const original = vi.fn(() => composer)
+    const release = vi.fn()
+    const attach = vi.fn(() => release)
+    const dispose = vi.fn()
+    const use = load(original, attach, {}, () => ({}), dispose)
+    const options = { useScope: 'local' }
+    expect(use(options)).toBe(composer)
+    expect(original).toHaveBeenCalledWith(options)
+    expect(attach).toHaveBeenCalledWith(composer)
+    expect(dispose).toHaveBeenCalledWith(release)
   })
 
   it('only runs in Vite serve mode', () => {

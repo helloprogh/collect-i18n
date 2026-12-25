@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import fg from 'fast-glob'
 
-import { literal, parseScript, walk } from './router-ast.js'
+import { literal, parseScript, templateValues, vueTemplate, walk } from './router-ast.js'
 import { extensions, sourceIgnores } from './source-files.js'
 
 export interface ScenarioLocation {
@@ -56,16 +56,13 @@ function inspect(file: string, source: string, hints: Locations, relevant: (text
     for (; cursor < index; cursor++) if (source[cursor] === '\n') lineNumber++
     return lineNumber
   }
-  const template = source.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi,
-    (block: string, type: string | undefined, body: string, index: number) => {
-      if (type?.toLowerCase() === 'script' && relevant(body)) script(body, lineAt(index + block.indexOf('>') + 1))
-      return ' '.repeat(block.length)
-    })
-  for (const match of template.matchAll(/\{\{([\s\S]*?)\}\}|\s([:@#\w.-]+)\s*=\s*(["'])([\s\S]*?)\3/g)) {
-    const text = match[1] ?? match[4]
+  const template = vueTemplate(source, (body, offset) => {
+    if (relevant(body)) script(body, lineAt(offset))
+  })
+  for (const { text, offset, expression } of templateValues(template)) {
     if (!relevant(text)) continue
-    const line = lineAt(match.index! + (match[1] != null ? 2 : match[0].indexOf(match[3]) + 1))
-    if (match[1] != null || /^(?:[:@#]|v-)/.test(match[2])) script('(' + text + ')', line)
+    const line = lineAt(offset)
+    if (expression) script('(' + text + ')', line)
     else record(text, line, 'literal')
   }
 }
