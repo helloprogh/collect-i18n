@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
+import { StateStore } from "./store.js";
 
 const execute = promisify(execFile);
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
@@ -139,7 +140,8 @@ it("replays first-render API mocks on an open hash route and rejects unmatched s
     });
     expect(result.workbook).toMatchObject({ rowCount: 3, imageCount: 0, htmlImageCount: 2, stats: { captured: 2 } });
     const projects = join(state, "projects");
-    const db = new DatabaseSync(join(projects, (await readdir(projects))[0], "state.sqlite"), { readOnly: true });
+    const stateRoot = join(projects, (await readdir(projects))[0]);
+    const db = new DatabaseSync(join(stateRoot, "state.sqlite"), { readOnly: true });
     try {
       const rows = db.prepare("SELECT data_json FROM evidence WHERE session_id=?").all(result.sessionId);
       expect(rows).toHaveLength(2);
@@ -156,12 +158,32 @@ it("replays first-render API mocks on an open hash route and rejects unmatched s
       expect(new URL(evidence.route).hash).toBe("#/orders");
       expect((await readdir(dirname(evidence.screenshotPath))).filter(name => name.endsWith(".png"))).toHaveLength(2);
     } finally { db.close(); }
-    const { routeBatch } = await run("agent", "next", "--session", result.sessionId);
+    const next = () => run("agent", "next", "--session", result.sessionId);
+    const active = await next();
+    expect(active.done).toBe(false);
+    expect(active.remainingKeys).toBeUndefined();
+    expect(active.guidance).toContain("agent execute");
+    expect(active.guidance).toContain("mouseDown → mouseMove → waitForKey → capture → mouseUp");
+    const { routeBatch } = active;
     expect(routeBatch.sourceFiles).toContain("src/panel.js");
     const line = files["src/panel.js"].split("\n").findIndex(text => text.includes("t('form.empty')")) + 1;
     expect(routeBatch.tasks[0]).toMatchObject({
       keyPath: "form.empty", locations: [{ file: "src/panel.js", line, match: "literal" }],
     });
+
+    // The last failed mock still needs a screenshot after the Agent queue
+    // closes. Neither the captured keys nor the out-of-scope title belong here.
+    await run("finalize", "--session", result.sessionId);
+    const empty = await next();
+    expect(empty).toMatchObject({ done: true, reason: "queue_empty", remainingKeys: ["form.empty"] });
+    expect(empty.guidance).toContain("manual capture");
+    expect(empty.guidance).toContain("mockHits");
+    const store = await StateStore.open(project, { stateRoot });
+    try { store.setDeadline(result.sessionId, new Date(0).toISOString()); } finally { store.close(); }
+    const expired = await next();
+    expect(expired).toMatchObject({ done: true, reason: "deadline_reached", remainingSeconds: 0, remainingKeys: ["form.empty"] });
+    expect(expired.guidance).toContain("manual capture");
+    expect(expired.guidance).toContain("用户指定的截止时间");
 
     // Send the exported spreadsheet back without its companion HTML. Both
     // captured and uncaptured keys can be translated independently.

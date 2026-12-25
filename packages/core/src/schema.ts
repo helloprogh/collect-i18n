@@ -340,6 +340,8 @@ const PointSchema = z.object({
   y: z.number().min(0).max(100_000),
 }).strict()
 
+const HeldKeySchema = z.enum(['Shift', 'Control', 'Alt', 'Meta', 'Space'])
+
 export const PlanStepSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('goto'), path: z.string().min(1).max(1_000) }).strict(),
   z.object({ type: z.literal('click'), ...PlanTargetStepSchema.shape }).strict(),
@@ -347,10 +349,28 @@ export const PlanStepSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('press'), ...PlanTargetStepSchema.shape, key: z.string().min(1).max(50) }).strict(),
   z.object({ type: z.literal('select'), ...PlanTargetStepSchema.shape, value: z.string().max(1_000) }).strict(),
   z.object({ type: z.literal('hover'), ...PlanTargetStepSchema.shape }).strict(),
+  z.object({ type: z.literal('focus'), ...PlanTargetStepSchema.shape }).strict(),
+  z.object({ type: z.literal('blur'), ...PlanTargetStepSchema.shape }).strict(),
+  z.object({
+    type: z.literal('keyDown'), key: HeldKeySchema, locator: PlanLocatorSchema.optional(),
+    timeoutMs: PlanTargetStepSchema.shape.timeoutMs,
+  }).strict(),
+  z.object({ type: z.literal('keyUp'), key: HeldKeySchema }).strict(),
   z.object({ type: z.literal('hoverAt'), ...PlanTargetStepSchema.shape, position: PointSchema }).strict(),
   z.object({ type: z.literal('clickAt'), ...PlanTargetStepSchema.shape, position: PointSchema }).strict(),
   z.object({ type: z.literal('doubleClick'), ...PlanTargetStepSchema.shape, position: PointSchema.optional() }).strict(),
   z.object({ type: z.literal('rightClick'), ...PlanTargetStepSchema.shape, position: PointSchema.optional() }).strict(),
+  z.object({ type: z.literal('mouseDown'), ...PlanTargetStepSchema.shape, position: PointSchema.optional() }).strict(),
+  z.object({
+    type: z.literal('mouseMove'), locator: PlanLocatorSchema.optional(), position: PointSchema.optional(),
+    deltaX: z.number().min(-100_000).max(100_000).optional(),
+    deltaY: z.number().min(-100_000).max(100_000).optional(),
+    steps: z.number().int().min(1).max(100).optional(), timeoutMs: PlanTargetStepSchema.shape.timeoutMs,
+  }).strict().refine(step => step.locator
+    ? step.deltaX === undefined && step.deltaY === undefined
+    : !step.position && Boolean(step.deltaX || step.deltaY),
+  'mouseMove requires a locator with optional position or a nonzero relative delta'),
+  z.object({ type: z.literal('mouseUp') }).strict(),
   z.object({
     type: z.literal('drag'), ...PlanTargetStepSchema.shape, from: PointSchema.optional(),
     target: PlanLocatorSchema.optional(), to: PointSchema.optional(),
@@ -364,6 +384,9 @@ export const PlanStepSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('waitForMock'), id: MockRuleSchema.shape.id,
     count: z.number().int().min(1).max(100).optional(), timeoutMs: PlanTargetStepSchema.shape.timeoutMs,
+  }).strict(),
+  z.object({
+    type: z.literal('waitForMockPending'), id: MockRuleSchema.shape.id, timeoutMs: PlanTargetStepSchema.shape.timeoutMs,
   }).strict(),
   z.object({ type: z.literal('explore'), maxSteps: z.number().int().min(1).max(60).optional() }).strict(),
   z.object({ type: z.literal('wait'), milliseconds: z.number().int().min(0).max(5_000) }).strict(),
@@ -387,13 +410,40 @@ export const TriggerPlanSchema = z.object({
   }
   return { ...plan, steps: plan.steps ?? [{ type: 'explore' as const }] }
 }).superRefine((plan, ctx) => {
+  let pressedAt: number | undefined
+  let heldKey: { key: string; index: number } | undefined
   plan.steps.forEach((step, index) => {
-    if (step.type !== 'waitForMock') return
+    const checkpoint = step.type === 'capture' || step.type.startsWith('wait')
+    const issue = (message: string) => ctx.addIssue({ code: 'custom', path: ['steps', index], message })
+    if (pressedAt !== undefined) {
+      if (step.type === 'mouseUp') pressedAt = undefined
+      else if (!checkpoint && step.type !== 'mouseMove') issue(`${step.type} is not allowed while the mouse is held`)
+    } else if (step.type === 'mouseDown') {
+      pressedAt = index
+    } else if (step.type === 'mouseMove' || step.type === 'mouseUp') {
+      issue(`${step.type} requires a preceding mouseDown`)
+    } else if (step.type === 'keyUp') {
+      if (heldKey?.key !== step.key) issue('keyUp requires a matching keyDown')
+      heldKey = undefined
+    } else if (heldKey && !checkpoint && step.type !== 'hover' && step.type !== 'hoverAt') {
+      issue(`${step.type} is not allowed while a key is held`)
+    } else if (step.type === 'keyDown') {
+      heldKey = { key: step.key, index }
+    }
+    if (step.type !== 'waitForMock' && step.type !== 'waitForMockPending') return
     const rule = plan.mocks.find(mock => mock.id === step.id)
-    if (!rule || (rule.once && (step.count ?? 1) > 1)) {
-      ctx.addIssue({ code: 'custom', path: ['steps', index], message: 'waitForMock requires a known rule and reachable count' })
+    if (step.type === 'waitForMockPending') {
+      if (!rule?.delayMs || rule.optional) issue('waitForMockPending requires a non-optional mock with delayMs')
+    } else if (!rule || (rule.once && (step.count ?? 1) > 1)) {
+      issue('waitForMock requires a known rule and reachable count')
     }
   })
+  if (pressedAt !== undefined) {
+    ctx.addIssue({ code: 'custom', path: ['steps', pressedAt], message: 'mouseDown requires a matching mouseUp in the same plan' })
+  }
+  if (heldKey) {
+    ctx.addIssue({ code: 'custom', path: ['steps', heldKey.index], message: 'keyDown requires a matching keyUp in the same plan' })
+  }
 })
 
 export type TriggerPlan = z.input<typeof TriggerPlanSchema>

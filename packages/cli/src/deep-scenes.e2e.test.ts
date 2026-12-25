@@ -14,7 +14,7 @@ const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const cli = join(repo, "plugins/dsh-collect-i18n/cli/bootstrap.mjs");
 const runnerRequire = createRequire(join(repo, "packages/runner/package.json"));
 
-it("automatically reaches a nested dialog and pans its canvas without activating destructive controls", async () => {
+it("automatically captures a nested canvas hint while dragging, then the released state, without activating destructive controls", async () => {
   const root = await mkdtemp(join(tmpdir(), "collect-deep-scenes-"));
   const project = join(root, "app");
   const state = join(root, "state");
@@ -46,16 +46,18 @@ it("automatically reaches a nested dialog and pans its canvas without activating
       } }] }
     `);
     await writeFile(join(project, "index.html"), '<div id="app"></div><script type="module" src="/src/main.js"></script>');
-    const labels = { detail: "流程图详情", moved: "已平移画布" };
+    const labels = { detail: "流程图详情", during: "松开后移入此图层", moved: "已平移画布" };
     await writeFile(join(project, "src/locales/zh-cn/diagram.json"), JSON.stringify(labels));
     await writeFile(join(project, "src/main.js"), `
       import { createApp, h, ref } from 'vue'
       import { createI18n, useI18n } from 'vue-i18n'
       import diagram from './locales/zh-cn/diagram.json'
-      const log = event => fetch('/audit/' + event)
+      let logged = Promise.resolve()
+      const log = event => { logged = logged.then(() => fetch('/audit/' + event)) }
       const app = createApp({ setup() {
         const { t } = useI18n()
         const outer = ref(), inner = ref(), advanced = ref(false), opened = ref(false), moved = ref(false)
+        const moving = ref(false), hint = ref()
         let startX, distance = 0
         function unsafeButtons() {
           return ['保存', '删除', '确认', '提交'].map(label => h('button', {
@@ -89,18 +91,28 @@ it("automatically reaches a nested dialog and pans its canvas without activating
                 startX = e.clientX
                 distance = 0
                 e.target.setPointerCapture(e.pointerId)
+                log('down')
               },
               onPointermove(e) {
-                if (e.isTrusted && startX !== undefined && (e.buttons & 1)) distance = e.clientX - startX
+                if (!e.isTrusted || startX === undefined || !(e.buttons & 1)) return
+                distance = e.clientX - startX
+                if (!moving.value && Math.abs(distance) > 40) {
+                  moving.value = true
+                  log('moving')
+                }
               },
               onPointerup(e) {
-                if (e.isTrusted && startX !== undefined && Math.abs(distance) > 40) {
+                // Hide immediately, even before Vue flushes the unmount.
+                if (hint.value) hint.value.hidden = true
+                moving.value = false
+                if (e.isTrusted && e.button === 0 && startX !== undefined && Math.abs(distance) > 40) {
                   moved.value = true
                   log('pan')
                 }
                 startX = undefined
               }
             }),
+            moving.value && h('aside', { ref: hint }, t('diagram.during')),
             moved.value && h('p', t('diagram.moved'))
           ])
         ])
@@ -109,21 +121,25 @@ it("automatically reaches a nested dialog and pans its canvas without activating
     `);
     const { configFile } = await run("init");
     expect(JSON.parse(await readFile(configFile, "utf8")).browser.headless).toBe(true);
-    const result = await run("run", "--foreground", "--key", "diagram.detail", "diagram.moved");
+    const result = await run("run", "--foreground", "--key", "diagram.detail", "diagram.during", "diagram.moved");
     const events = (await readFile(audit, "utf8")).trim().split("\n");
     expect(events).not.toContain("/unsafe");
-    expect(events).toEqual(expect.arrayContaining(["/outer", "/tab", "/inner", "/pan"]));
-    expect(result.status.counts).toMatchObject({ total: 2, captured: 2 });
-    expect(result.workbook).toMatchObject({ rowCount: 2, imageCount: 0, htmlImageCount: 2 });
+    expect(events.slice(0, 6)).toEqual(["/outer", "/tab", "/inner", "/down", "/moving", "/pan"]);
+    expect(result.status.counts).toMatchObject({ total: 3, captured: 3 });
+    expect(result.workbook).toMatchObject({ rowCount: 3, imageCount: 0, htmlImageCount: 3 });
+    const next = await run("agent", "next", "--session", result.sessionId);
+    expect(next).toMatchObject({ done: true, reason: "queue_empty", remainingKeys: [] });
+    expect(next.guidance).toBeUndefined();
     const html = await readFile(result.workbook.htmlPath, "utf8");
     const projects = join(state, "projects");
     const db = new DatabaseSync(join(projects, (await readdir(projects))[0], "state.sqlite"), { readOnly: true });
     try {
       const rows = db.prepare("SELECT data_json FROM evidence WHERE session_id=? ORDER BY key_path").all(result.sessionId);
-      expect(rows).toHaveLength(2);
+      expect(rows).toHaveLength(3);
       const evidence = rows.map(row => JSON.parse(String(row.data_json)));
       expect(evidence).toMatchObject([
         { key: "diagram.detail", text: labels.detail, source: "deterministic", binding: "marker" },
+        { key: "diagram.during", text: labels.during, source: "deterministic", binding: "marker" },
         { key: "diagram.moved", text: labels.moved, source: "deterministic", binding: "marker" },
       ]);
       for (const item of evidence) {
@@ -132,7 +148,7 @@ it("automatically reaches a nested dialog and pans its canvas without activating
         expect(createHash("sha256").update(png).digest("hex")).toBe(item.screenshotSha256);
         expect(html).toContain(png.toString("base64"));
       }
-      expect(evidence[0].screenshotSha256).not.toBe(evidence[1].screenshotSha256);
+      expect(new Set(evidence.map(item => item.screenshotSha256)).size).toBe(3);
     } finally { db.close(); }
   } finally {
     await rm(root, { recursive: true, force: true });

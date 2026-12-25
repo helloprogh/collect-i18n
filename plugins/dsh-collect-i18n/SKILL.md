@@ -7,6 +7,8 @@ description: "Operate Collect I18n for real Vue 3/Vite/Vue I18n projects: diagno
 
 Use the `collect-i18n` CLI for scanning, browser state, request mocks, evidence, SQLite state and exports. Your job is to determine how the application selects Simplified Chinese before launch, prepare any required language settings and design bounded TriggerPlans for unresolved Keys. Identify tasks by Key alone. Never infer identity from source locations or similar translations.
 
+**Make every effort to capture and verify every requested Key.** Large mock datasets, deep interactions, a failed attempt, high coverage, `queue_empty` and `needs_manual` are never reasons to stop. Work through all safe paths within the user's authorization and time limit. When one Key is blocked, pursue the others. Never fabricate evidence, change the app, bypass access controls or write real business data to raise coverage.
+
 ## Resolve the CLI first
 
 Resolve one command prefix once and reuse it for the whole run. The Skill ships a fully bundled engine, so the bundled CLI below is the default and needs no separate install:
@@ -74,31 +76,34 @@ Present progress using only returned fields, for example:
 
 ### 2. Process the Agent queue
 
-Call `agent next --session <id>`. It returns the persisted end-to-end `deadlineAt` and `remainingSeconds`; do not estimate the budget from wall-clock memory. If `done` is true, leave the loop. `reason: deadline_reached` means finalize and export immediately. When `requiresInteraction` is true, choose a new interaction for the suggested route. Saturation alone never means the queue is empty. The response may include route-level hints and a small task sample. Treat each Key as the task identity; source locations and occurrence metadata are not part of the capture contract.
+Call `agent next --session <id>`. Use the returned `deadlineAt` and `remainingSeconds`. When `requiresInteraction` is true, choose a new interaction for the suggested route. Saturation alone never means the queue is empty. When `done` is true, save `remainingKeys` and proceed to step 3 for both `queue_empty` and `deadline_reached`. This ends Agent dispatch only.
 
 For each returned task:
 
-1. Plan for the `routeBatch` as a whole. Use `sourceFiles` and sample `locations` as lookup hints. If missing, search for the exact Key or dynamic prefix and follow its call site. Read each relevant file once per route. When `truncated` is true, let runtime checkpoints discover other Keys.
+1. Plan for the `routeBatch` as a whole. Use `sourceFiles` and sample `locations` as lookup hints. If missing, search for the exact Key or dynamic prefix and follow its call site. Reuse that analysis across the route. When `truncated` is true, let runtime checkpoints discover other Keys.
 2. Determine what makes each relevant branch render. Follow template conditions, computed properties and enum mappings back to form input, local state or response fields. For data-dependent Keys, **construct the scenario yourself** using [request mocks](references/trigger-plan.md#request-mocks). Trace response transformations, types and fixtures. Model the smallest consistent set of synthetic records across all required requests. Never inject translated text, change the application, forge permissions or cause real writes.
-3. Build one version-1 TriggerPlan within 40 steps. With nonempty `mocks`, omit `steps` to explore automatically. For a known path use `route` or a leading `goto` and replay its controls. Wait for each prerequisite with `waitForMock` or `waitForLocator`. For [nested UI and canvases](references/trigger-plan.md#nested-ui-and-canvases), use `explore` after opening the correct branch or plan precise gestures such as `drag`, `wheel` or `hoverAt`. Capture related states with `capture`. End explicit steps with `waitForKey` for the `targetKey`.
+3. Build one version-1 TriggerPlan within 40 steps. With nonempty `mocks`, omit `steps` to explore automatically. For a known path use `route` or a leading `goto` and replay its controls. Wait for each prerequisite with `waitForMock` or `waitForLocator`. For [nested UI and canvases](references/trigger-plan.md#nested-ui-and-canvases), use `explore` after opening the correct branch or plan precise gestures such as `drag`, `wheel` or `hoverAt`.
+   - Use `waitForKey → capture` before dismissing a toast or dialog, moving off a hover target, leaving a field or changing pages. The first successful target screenshot persists, so avoid earlier checkpoints showing that Key in the wrong state. Use `focus` and `blur` for field hints.
+   - For [hints that disappear on release](references/trigger-plan.md#capture-before-releasing-the-mouse), use `mouseDown → mouseMove → waitForKey → capture → mouseUp` on isolated, resettable data. If a key must stay down, pair `keyDown` and `keyUp` around the hover or drag in that same plan. Release the mouse first.
+   - For [loading indicators](references/trigger-plan.md#loading-indicators), trigger a required mock with `delayMs`, then use `waitForMockPending → waitForKey → capture → waitForMock`. Verify the response was fulfilled.
 4. Save the JSON below `.collect-i18n/plans/`.
 5. Run `agent submit`, then `agent execute`.
 6. Check every required rule has a positive count in `evidence.mockHits`. Require the actual target Key Marker, visible rectangle, route and screenshot path. Inspect the screenshot for the intended data state and Simplified Chinese UI. Count `additionalEvidence` as completed work.
-7. On failure, [inspect failedStep, requests and mockHits](references/trigger-plan.md#verify-the-scenario) before handing off. Find the first unmet prerequisite. Call `agent next` and use the remaining attempt when the task returns. Report any missing fixture, workflow step or authorized access for unresolved tasks.
+7. On failure, [inspect failedStep, requests and mockHits](references/trigger-plan.md#verify-the-scenario). Fix the earliest unmet prerequisite, then call `agent next` and use the remaining attempt when the task returns. Track tasks moved to `needs_manual` for step 3.
 
-`agent next` prioritizes the unresolved route with the largest fan-out, then an actionable anchor inside that route. Process one route plan at a time so browser state and failure evidence remain attributable. If the same route remains, make one focused follow-up plan only for states the first route plan missed; do not restart source analysis. Never alter source code to make an Agent plan succeed.
+`agent next` prioritizes the route with the most unresolved Keys. Process one plan at a time. Reuse verified routes, fixtures and controls. Split large datasets, mutually exclusive states and long paths into focused plans. Revisit the rendering code when evidence reveals a missed condition. Capture related Keys at each intermediate state.
 
 `agent execute` automatically restores its own stopped/interrupted session — both when no service is alive (resume + service boot re-drives the deterministic queue) and when the live service still owns that session in a stopped state (session resume through the service). If it reports that another session is active, stop and report the conflicting session ID; never create or switch to another session behind the user's back.
 
-### 3. Finalize, deliver on time, and hand off the irreducible remainder
+### 3. Finalize the Agent queue and pursue every missing screenshot
 
-Poll `status` between tasks. When `deadlineAt` is reached, or when `agent next` returns `done`, first require `pending` and `running` to be zero, then run `finalize --session <id>` exactly once. Do not classify keys from prose or coverage targets. Do not classify a Key as dead because static source scanning did not find it. Only a valid Marker in a real DOM node can establish that the Key rendered; unresolved Keys remain available for Agent or manual handling.
+Poll `status` between tasks. Once `agent next` returns `done`, require `pending` and `running` to be zero, then run `finalize --session <id>` exactly once and `export` immediately. Preserve both progress files. Respect a user-imposed deadline or stop request. If only the tool's default deadline expired, continue in the same session.
 
-After finalization, run `export` immediately even if manual items remain. Confirm finalized category counts, unique screenshot count, duplicate evidence count, coverage, manual percentage, row count, and HTML screenshot count (`htmlImageCount`).
+Reconcile `remainingKeys`, `status` and the exported HTML against the full requested scope. Include older manual items, failed tasks and rows missing images. The `finalize` result lists only newly settled Keys. A missing source match alone cannot establish that a Key is unused.
 
-Confirm that both exports exist. Report screenshot collection as complete only when no manual items remain.
+For each missing Key, trace its render condition, correct the data or interaction and run `manual capture --session <id> --key <key> --plan-file <absolute-json>` yourself. This executes a single TriggerPlan headlessly, including mocks and held gestures. Recheck `additionalEvidence` before targeting siblings. For a visible Key omit the plan, or supply `--route` and ordered `--hover` and `--click` steps for simple interactions. Continue with changed, evidence-based plans while safe paths remain.
 
-To capture a currently visible Key without Studio, run `manual capture --session <id> --key <key>`. For interactive targets, supply `--route` and ordered `--hover` and `--click` steps as needed, or use `--plan-file` with one TriggerPlan. If you need the user’s help, ask for the missing workflow steps. Summarize the exact target Key, Chinese text, route hints and any last error.
+Refresh both exports after each recovery batch. Verify the Chinese screenshot and highlighted target for each requested Key. Check category counts, unique screenshots, duplicate evidence, coverage, manual percentage, row count and `htmlImageCount`. Report complete only after every requested screenshot is verified. For each genuinely blocked Key, report its Chinese text, rendering condition, attempted data and steps, concrete failure evidence and the missing prerequisite. Only request help for a condition you cannot safely satisfy.
 
 Use `manual open --session <id>` only when the target can appear on the collector’s own headless page without further interaction. The tool listens for the exact Key Marker in real DOM text nodes, supported attributes and form values, including content rendered through slots, nested components and Teleport. When a visible marker appears, the tool highlights its DOM element and screenshots the whole viewport. The scanner keeps the key on the observed node and cleans the visible text and ARIA attribute so exact accessible-name locators can work. Repeated instances of the same Key share one task and one screenshot. Strings that never enter the DOM are outside the collector's scope. The human does not manually crop or label screenshots.
 
@@ -114,4 +119,4 @@ Import only the translated `.xlsx`. Both the new three-column layout and the leg
 
 Stop the collector only with `stop --session <id>` so a concurrent or newer workflow cannot be terminated accidentally.
 
-Finish with session totals, unique screenshot count, duplicate evidence count, coverage, skipped count and reasons, remaining manual count, deadline result, both export paths or written en-us files, and nonfatal diagnostics. If manual items remain, identify the outstanding screenshots and hand those Keys to the Studio queue.
+Finish with session totals, unique screenshot count, duplicate evidence count, coverage, skipped count and reasons, remaining manual count, deadline result, both export paths or written en-us files, and nonfatal diagnostics. Leave genuinely blocked items in the Studio queue and include the per-Key findings.

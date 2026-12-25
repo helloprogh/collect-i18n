@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { BrowserContext, ConsoleMessage, Locator, Page, Route } from "playwright-core";
 import { nextInteraction, type SweepOptions } from "./sweep.js";
-import { performGesture } from "./gestures.js";
+import { moveHeldMouse, performGesture } from "./gestures.js";
 import { matchMock } from "./mock-match.js";
 import { chineseRoute, localeIssue, type LocaleProbe } from "./locale.js";
 import { parseTriggerPlan, mockRulesSchema, type MockHit, type MockRule, type ParsedTriggerPlan, type PlanLocator, type TriggerPlan } from "./plan.js";
@@ -76,6 +76,16 @@ export interface CollectedEvidence extends RuntimeTargetSnapshot {
   source: "deterministic" | "agent" | "manual";
   plan?: ParsedTriggerPlan;
   mockHits?: MockHit[];
+}
+
+interface VerifiedFrame {
+  evidence: CollectedEvidence;
+  screenshot: Buffer;
+}
+
+interface MockRequest {
+  id: string;
+  state: "pending" | "fulfilled" | "failed";
 }
 
 /**
@@ -207,6 +217,7 @@ type RuntimeWindow = Window & {
   __COLLECT_I18N_SETUP_ERROR__?: string;
   __COLLECT_I18N__?: {
     targets?: (key?: string) => RuntimeMarkerTarget[];
+    containsTextTarget?: (root: Element, key: string, rect: RuntimeTargetSnapshot["rect"]) => boolean;
     getSnapshot?: () => Array<{
       key?: string;
       kind?: string;
@@ -659,7 +670,9 @@ export class BrowserCollector {
   // Short-lived diagnostics for an explicit plan only. Never retain request
   // values, full URLs, headers, cookies or request/response bodies.
   private requests?: Array<{ method: string; path: string; matched?: string; misses?: Array<{ id: string; reason: string }> }>;
-  private rules: Array<{ rule: ParsedTriggerPlan["mocks"][number]; count: number; pending: number }> = [];
+  private rules: Array<{
+    rule: ParsedTriggerPlan["mocks"][number]; count: number; pending: Set<MockRequest>; inspectPending: boolean;
+  }> = [];
   // The first navigation into or out of a simulated scenario must remount
   // the application, even if the only URL difference is the hash.
   private refreshOnNextOpen = false;
@@ -808,10 +821,10 @@ export class BrowserCollector {
     return !this.page || this.page.isClosed() || !this.page.url() || /^about:blank(?:[?#]|$)/.test(this.page.url());
   }
 
-  setMockRules(rules: MockRule[]): void {
+  setMockRules(rules: MockRule[], inspectPending: ReadonlySet<string> = new Set()): void {
     const parsed = mockRulesSchema.parse(rules);
     if (this.rules.length || parsed.length) this.refreshOnNextOpen = true;
-    this.rules = parsed.map(rule => ({ rule, count: 0, pending: 0 }));
+    this.rules = parsed.map(rule => ({ rule, count: 0, pending: new Set(), inspectPending: inspectPending.has(rule.id) }));
   }
 
   private mockHits(): MockHit[] {
@@ -848,7 +861,7 @@ export class BrowserCollector {
     }
     for (const entry of rules) {
       const { rule } = entry;
-      const reason = matchMock(rule, request) ?? (rule.once && (entry.pending || entry.count) ? "once" : undefined);
+      const reason = matchMock(rule, request) ?? (rule.once && (entry.pending.size || entry.count) ? "once" : undefined);
       if (reason) {
         if (trace && reason !== "url" && trace.misses.length < 6) trace.misses.push({ id: rule.id, reason });
         continue;
@@ -856,7 +869,8 @@ export class BrowserCollector {
       if (trace) trace.matched = rule.id;
       // Reserve a once-only response before awaiting, including for two
       // simultaneous requests. Only fulfilled responses count as hits.
-      entry.pending++;
+      const pending: MockRequest = { id: rule.id, state: "pending" };
+      entry.pending.add(pending);
       try {
         if (rule.delayMs) await new Promise((done) => setTimeout(done, rule.delayMs));
         if (rules !== this.rules) return await route.abort();
@@ -865,9 +879,18 @@ export class BrowserCollector {
           headers: { "content-type": "application/json; charset=utf-8", ...rule.headers },
           body: typeof rule.body === "string" ? rule.body : JSON.stringify(rule.body === undefined ? {} : rule.body),
         });
+        // Chromium can acknowledge fulfillment after the application has
+        // cancelled a delayed request. Require the browser's actual response
+        // before accepting a screenshot taken during that request.
+        if (entry.inspectPending) {
+          const response = await request.response().catch(() => null);
+          if (!response || request.failure() || response.status() !== rule.status) return;
+        }
         entry.count++;
+        pending.state = "fulfilled";
       } finally {
-        entry.pending--;
+        if (pending.state === "pending") pending.state = "failed";
+        entry.pending.delete(pending);
       }
       return;
     }
@@ -932,6 +955,18 @@ export class BrowserCollector {
 
   private stepTimeout(timeoutMs?: number): number {
     return timeoutMs ?? this.options.defaultTimeoutMs ?? 15_000;
+  }
+
+  private async focusControl(spec: PlanLocator, timeoutMs?: number): Promise<void> {
+    const locator = this.locator(spec);
+    const timeout = this.stepTimeout(timeoutMs);
+    await locator.waitFor({ state: "visible", timeout });
+    await locator.focus({ timeout });
+    // focus() silently succeeds for non-focusable nodes. Never send Space
+    // to the previously focused button if the requested canvas ignored it.
+    if (!await locator.evaluate(element => element.matches(":focus"), undefined, { timeout })) {
+      throw new Error("目标未获得焦点，请选择可聚焦的控件");
+    }
   }
 
   // Component libraries (Element Plus, Ant Design, ...) wrap the native control
@@ -1014,16 +1049,70 @@ export class BrowserCollector {
   async executePlan(
     rawPlan: TriggerPlan,
     source: CollectedEvidence["source"] = "agent",
-    onCheckpoint?: () => Promise<void>,
+    onCheckpoint?: (finishBy: number) => Promise<void>,
   ): Promise<CollectedEvidence> {
     const plan = parseTriggerPlan(rawPlan);
     const executingPage = this.activePage;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadlineMs = this.options.planTimeoutMs ?? 90_000;
+    // Leave time for releasing inputs and finishing the primary task.
+    // Siblings still visible after release get a second, unbudgeted pass.
+    const finishBy = Date.now() + deadlineMs - Math.min(this.stepTimeout(), deadlineMs / 4);
+    const collectSiblings = async () => {
+      if (onCheckpoint && Date.now() < finishBy) await onCheckpoint(finishBy);
+    };
     let failedStep = { index: 0, type: "open" };
+    let heldPoint: { x: number; y: number } | undefined;
+    let heldKey: string | undefined;
+    let primaryFrame: VerifiedFrame | undefined;
+    let pendingRequest: MockRequest | undefined;
+    let frameRequest: MockRequest | undefined;
+    let closingPage: Promise<void> | undefined;
+    // Explicit capture freezes the first matching frame. An implicit probe
+    // on release only qualifies for the terminal interaction.
+    const finalInteraction = plan.steps.findLastIndex(step =>
+      step.type !== "capture" && !(step.type === "waitForKey" && step.key === plan.targetKey));
+    const checkpoint = async (primary: boolean, pending?: MockRequest) => {
+      this.assertSameOrigin(executingPage);
+      // Normal checkpoints may precede a later required request. A loading
+      // checkpoint may defer verification only for its exact in-flight mock.
+      if (pending) {
+        if (pending.state !== "pending" || this.rules.some(({ rule, count }) =>
+          !rule.optional && !count && rule.id !== pending.id)) {
+          throw new CollectorError("mock_not_matched", `Mock ${pending.id} 已结束或其他必需 Mock 尚未命中，请检查请求顺序和 delayMs`);
+        }
+      } else if (!this.requiredMocksReady()) return;
+      if (primary && !primaryFrame) {
+        const [target] = await this.captureVisibleTargets([plan.targetKey], executingPage);
+        if (target) {
+          primaryFrame = await this.renderFrame(target, source, plan, !!pending);
+          if (pending && pending.state !== "pending") throw new CollectorError("mock_not_matched",
+            `Mock ${pending.id} 在截图完成前已结束，请增大 delayMs`);
+          frameRequest = pending;
+        } else if (pending) {
+          throw new CollectorError("key_not_found", `等待 Mock ${pending.id} 响应时没有可见的 ${plan.targetKey}`);
+        }
+      }
+      if (!pending) await collectSiblings();
+    };
+    const probe = async (primary: boolean) => {
+      try {
+        await checkpoint(primary);
+      } catch (error) {
+        // An animated hint may disappear or move during an automatic probe.
+        // Retain the regular post-interaction pass. Explicit capture still
+        // reports the exact error to the caller.
+        if (!["key_not_found", "target_changed"].includes(collectorErrorCode(error) ?? "")) throw error;
+      }
+    };
+    const beforeRelease = async (primary: boolean) => {
+      // Allow pointer handlers and the framework's next paint to finish.
+      await executingPage.waitForTimeout(50);
+      await probe(primary);
+    };
     this.requests = [];
     const execution = (async () => {
-      this.setMockRules(plan.mocks);
+      this.setMockRules(plan.mocks, new Set(plan.steps.flatMap(step => step.type === "waitForMockPending" ? [step.id] : [])));
       // Keep fast route reuse for ordinary plans. A leading navigation
       // already initializes the document and must not consume a once rule twice.
       const first = plan.steps[0];
@@ -1046,20 +1135,71 @@ export class BrowserCollector {
           case "press": await (await this.resolveEditable(this.locator(step.locator), this.stepTimeout(step.timeoutMs))).press(step.key, { timeout: step.timeoutMs }); break;
           case "select": await this.selectOption(this.locator(step.locator), step.value, step.timeoutMs); break;
           case "hover": await this.locator(step.locator).hover({ timeout: step.timeoutMs }); break;
-          case "drag": case "wheel": case "clickAt": case "hoverAt": case "doubleClick": case "rightClick":
+          case "focus": await this.focusControl(step.locator, step.timeoutMs); break;
+          case "blur": await this.locator(step.locator).blur({ timeout: this.stepTimeout(step.timeoutMs) }); break;
+          case "keyDown":
+            if (step.locator) await this.focusControl(step.locator, step.timeoutMs);
+            heldKey = step.key;
+            await executingPage.keyboard.down(step.key);
+            break;
+          case "keyUp":
+            if (plan.steps[index - 1]?.type !== "capture" || !primaryFrame) await beforeRelease(index === finalInteraction);
+            await executingPage.keyboard.up(step.key);
+            heldKey = undefined;
+            break;
+          case "mouseDown": {
+            const start = await performGesture(executingPage, step, spec => this.locator(spec), this.stepTimeout(step.timeoutMs));
+            if (!start) throw new Error("mouseDown did not return a pointer position");
+            heldPoint = start;
+            break;
+          }
+          case "mouseMove":
+            heldPoint = await moveHeldMouse(executingPage, step, spec => this.locator(spec), this.stepTimeout(step.timeoutMs), heldPoint!);
+            break;
+          case "mouseUp":
+            if (plan.steps[index - 1]?.type !== "capture" || !primaryFrame) {
+              const followedByKeyUp = index + 1 === finalInteraction && plan.steps[finalInteraction]?.type === "keyUp";
+              await beforeRelease(index === finalInteraction || followedByKeyUp);
+            }
+            await executingPage.mouse.up();
+            heldPoint = undefined;
+            break;
+          case "drag": {
+            // Prefer the normal post-drop frame for already visible keys.
+            const newlyVisible = index === finalInteraction && !(await this.captureVisibleTargets([plan.targetKey])).length;
+            await performGesture(executingPage, step, spec => this.locator(spec), this.stepTimeout(step.timeoutMs),
+              () => beforeRelease(newlyVisible));
+            break;
+          }
+          case "wheel": case "clickAt": case "hoverAt": case "doubleClick": case "rightClick":
             await performGesture(executingPage, step, spec => this.locator(spec), this.stepTimeout(step.timeoutMs));
             break;
           case "waitForLocator":
             await this.locator(step.locator).waitFor({ state: "visible", timeout: this.stepTimeout(step.timeoutMs) });
             break;
+          case "waitForMockPending": {
+            const entry = this.rules.find(item => item.rule.id === step.id)!;
+            const until = Date.now() + this.stepTimeout(step.timeoutMs);
+            while (!entry.pending.size) {
+              if (Date.now() >= until) throw new CollectorError("mock_not_matched",
+                `未发现等待响应的 Mock ${step.id}，请检查请求条件和 delayMs`);
+              await executingPage.waitForTimeout(25);
+            }
+            pendingRequest = entry.pending.values().next().value;
+            break;
+          }
           case "waitForMock": {
             const entry = this.rules.find(item => item.rule.id === step.id)!;
             const until = Date.now() + this.stepTimeout(step.timeoutMs);
-            while (entry.count < (step.count ?? 1)) {
+            while (entry.count < (step.count ?? 1) || (frameRequest?.id === step.id && frameRequest.state === "pending")) {
+              if (frameRequest?.id === step.id && frameRequest.state === "failed") {
+                throw new CollectorError("mock_not_matched", `截图时的 Mock ${step.id} 请求未完成`);
+              }
               if (Date.now() >= until) throw new CollectorError("mock_not_matched",
                 `等待 Mock ${step.id} 超时，已完成 ${entry.count}/${step.count ?? 1} 次`);
               await executingPage.waitForTimeout(50);
             }
+            if (pendingRequest?.id === step.id) pendingRequest = undefined;
             break;
           }
           case "explore": {
@@ -1070,25 +1210,31 @@ export class BrowserCollector {
               // can require clicking that very control.
               const until = Date.now() + 10_500;
               do {
-                while (this.rules.some(entry => !entry.rule.optional && entry.pending && !entry.count) && Date.now() < until) {
+                while (this.rules.some(entry => !entry.rule.optional && entry.pending.size && !entry.count) && Date.now() < until) {
                   await executingPage.waitForTimeout(50);
                 }
                 await this.inspectRuntimeSettled(2_000, 1_200, 250);
-              } while (this.rules.some(entry => !entry.rule.optional && entry.pending && !entry.count) && Date.now() < until);
+              } while (this.rules.some(entry => !entry.rule.optional && entry.pending.size && !entry.count) && Date.now() < until);
               if (this.requiredMocksReady()) {
                 if ((await this.captureVisibleTargets([plan.targetKey])).length) break;
-                await onCheckpoint?.();
+                await collectSiblings();
               }
-              if (round === max || !(await this.interactionSweepStep())) break;
+              if (round === max) break;
+              const advanced = await this.interactionSweepStep(undefined, () => probe(index === finalInteraction));
+              if (!advanced || primaryFrame) break;
             }
             break;
           }
           case "wait": await this.activePage.waitForTimeout(step.milliseconds); break;
-          case "waitForKey": await this.waitForKey(step.key, step.timeoutMs); break;
+          case "waitForKey":
+            if (!primaryFrame || index <= finalInteraction || step.key !== plan.targetKey) {
+              await this.waitForKey(step.key, step.timeoutMs, executingPage, !heldPoint && !heldKey);
+            }
+            break;
           case "waitForText": await this.activePage.getByText(stripInlineMarkers(step.text)).first().waitFor({ state: "visible", timeout: step.timeoutMs }); break;
           case "capture":
-            // An intermediate checkpoint can precede a later, required API call.
-            if (this.requiredMocksReady()) await onCheckpoint?.();
+            await checkpoint(true, pendingRequest);
+            pendingRequest = undefined;
             break;
           case "reload":
             this.refreshOnNextOpen = true;
@@ -1099,12 +1245,20 @@ export class BrowserCollector {
       }
 
       failedStep = { index: plan.steps.length + 1, type: "capture" };
+      if (primaryFrame) {
+        // The bytes stay in memory until this exact request has fulfilled,
+        // all required mock rules passed, and all cleanup steps succeeded.
+        while (frameRequest?.state === "pending") await executingPage.waitForTimeout(25);
+        if (frameRequest?.state === "failed") throw new CollectorError("mock_not_matched", `截图时的 Mock ${frameRequest.id} 请求未完成`);
+        if (!this.requiredMocksReady()) throw this.mockFailure();
+        return this.saveFrame(primaryFrame);
+      }
       const target = await this.waitForKey(plan.targetKey, 10_000);
       // A visible marker may predate the response (e.g. an empty-state
       // placeholder). Wait for delayed responses, then re-read the live DOM.
       if (!this.requiredMocksReady()) {
         const grace = Date.now() + 1_000;
-        while (this.rules.some(entry => !entry.rule.optional && !entry.count && (entry.pending || Date.now() < grace))) {
+        while (this.rules.some(entry => !entry.rule.optional && !entry.count && (entry.pending.size || Date.now() < grace))) {
           await executingPage.waitForTimeout(50);
         }
       }
@@ -1121,7 +1275,7 @@ export class BrowserCollector {
         execution,
         new Promise<CollectedEvidence>((_resolve, reject) => {
           timer = setTimeout(() => {
-            void executingPage.close().catch(() => undefined);
+            closingPage = executingPage.close().catch(() => undefined);
             reject(new CollectorError(
               "plan_deadline",
               `TriggerPlan exceeded its ${deadlineMs}ms execution deadline`,
@@ -1142,8 +1296,17 @@ export class BrowserCollector {
       const prefix = failedStep.index === 0 ? "打开页面" : `第 ${failedStep.index} 步 ${failedStep.type}`;
       throw new CollectorError(collectorErrorCode(cause) ?? "plan_step_failed", `${prefix}：${cause.message}`, details);
     } finally {
-      this.requests = undefined;
       if (timer) clearTimeout(timer);
+      // Release on the original page, with mocks still installed in case
+      // pointerup commits the drop. Never carry a press across plans.
+      if (closingPage) await closingPage;
+      if (heldPoint && !executingPage.isClosed()) {
+        await executingPage.mouse.up().catch(() => executingPage.close().catch(() => undefined));
+      }
+      if (heldKey && !executingPage.isClosed()) {
+        await executingPage.keyboard.up(heldKey).catch(() => executingPage.close().catch(() => undefined));
+      }
+      this.requests = undefined;
       this.setMockRules([]);
       if (this.context && (!this.page || this.page.isClosed())) {
         try { await this.createFreshPage(); }
@@ -1433,6 +1596,8 @@ export class BrowserCollector {
         await new Promise((done) => setTimeout(done, 150));
         continue;
       }
+      // A plan for the initial loading message must enter before it unmounts.
+      if (state.ready !== "loading" && this.rules.some(entry => entry.inspectPending && entry.pending.size)) return;
       if (state.resourceCount !== previousResourceCount) {
         previousResourceCount = state.resourceCount;
         resourceChangedAt = Date.now();
@@ -1497,8 +1662,8 @@ export class BrowserCollector {
    * (center plus the four corners) resolves to a loading overlay. Used to
    * avoid screenshots that show a spinner instead of the translated UI.
    */
-  private async targetBlockedByLoading(rect: { x: number; y: number; width: number; height: number }): Promise<boolean> {
-    const sample = await this.sampleTargetAndFrame(rect);
+  private async targetBlockedByLoading(rect: RuntimeTargetSnapshot["rect"], loadingKey?: string): Promise<boolean> {
+    const sample = await this.sampleTargetAndFrame(rect, loadingKey);
     return sample.targetBlocked;
   }
 
@@ -1508,19 +1673,20 @@ export class BrowserCollector {
    * viewport (frame gate) and how many sampled points inside the target
    * rectangle resolve to a loading overlay.
    */
-  private async sampleTargetAndFrame(rect: { x: number; y: number; width: number; height: number }): Promise<FrameLoadingSample> {
+  private async sampleTargetAndFrame(rect: RuntimeTargetSnapshot["rect"], loadingKey?: string): Promise<FrameLoadingSample> {
     const viewport = this.activePage.viewportSize();
     const points = viewport
       ? loadingSamplePoints(rect, viewport)
       : [{ x: Math.max(0, Math.round(rect.x + rect.width / 2)), y: Math.max(0, Math.round(rect.y + rect.height / 2)) }];
     const { loadingSelectorList, loadingSelectors } = this;
     const sample = await bounded(
-      this.activePage.evaluate(({ selectorsList, selectorsJoined, points }) => {
+      this.activePage.evaluate(({ selectorsList, selectorsJoined, points, loadingKey, rect }) => {
         const isLoadingAt = (element: Element | null): boolean => {
           if (!element) return false;
           const hit = element.matches(selectorsJoined)
             ? element
             : element.closest?.(selectorsJoined) ?? null;
+          if (hit && loadingKey && (window as RuntimeWindow).__COLLECT_I18N__?.containsTextTarget?.(hit, loadingKey, rect)) return false;
           return Boolean(hit && hit.getClientRects().length > 0);
         };
         let targetBlockedPoints = 0;
@@ -1548,7 +1714,7 @@ export class BrowserCollector {
           frameBlocked: overlayRects.length > 0,
           overlayRects: overlayRects.slice(0, 64),
         };
-      }, { selectorsList: loadingSelectorList, selectorsJoined: loadingSelectors, points }),
+      }, { selectorsList: loadingSelectorList, selectorsJoined: loadingSelectors, points, loadingKey, rect }),
       2_000,
       "Page became unresponsive while checking for a loading overlay",
     );
@@ -1569,6 +1735,7 @@ export class BrowserCollector {
   private async drawMarkerAndSample(
     target: RuntimeTargetSnapshot,
     marker: CaptureMarkerSpec,
+    loadingKey?: string,
   ): Promise<FrameLoadingSample> {
     const { rect } = target;
     const viewport = this.activePage.viewportSize();
@@ -1577,7 +1744,7 @@ export class BrowserCollector {
       : [{ x: Math.max(0, Math.round(rect.x + rect.width / 2)), y: Math.max(0, Math.round(rect.y + rect.height / 2)) }];
     const { loadingSelectorList, loadingSelectors } = this;
     const sample = await bounded(
-      this.activePage.evaluate(async ({ selectorsList, selectorsJoined, points, marker, target }) => {
+      this.activePage.evaluate(async ({ selectorsList, selectorsJoined, points, marker, target, loadingKey }) => {
         const runtimeWindow = window as RuntimeWindow;
         const collector = runtimeWindow.__COLLECT_I18N__;
         collector?.setTarget?.(null);
@@ -1686,6 +1853,7 @@ export class BrowserCollector {
           const hit = element.matches(selectorsJoined)
             ? element
             : element.closest?.(selectorsJoined) ?? null;
+          if (hit && loadingKey && collector?.containsTextTarget?.(hit, loadingKey, target.rect)) return false;
           return Boolean(hit && hit.getClientRects().length > 0);
         };
         let targetBlockedPoints = 0;
@@ -1713,7 +1881,7 @@ export class BrowserCollector {
           frameBlocked: overlayRects.length > 0,
           overlayRects: overlayRects.slice(0, 64),
         };
-      }, { selectorsList: loadingSelectorList, selectorsJoined: loadingSelectors, points, marker, target }),
+      }, { selectorsList: loadingSelectorList, selectorsJoined: loadingSelectors, points, marker, target, loadingKey }),
       3_000,
       "Page became unresponsive while highlighting the capture marker",
     );
@@ -1723,11 +1891,11 @@ export class BrowserCollector {
     };
   }
 
-  async inspectRuntime(limit = 200): Promise<RuntimeInspection> {
+  async inspectRuntime(limit = 200, settle = true): Promise<RuntimeInspection> {
     // A lazy route chunk or a late Teleport can keep the page navigating while
     // the service asks for a snapshot. Wait for the navigation to settle first
     // so the snapshot is not aborted by the evaluation timeout.
-    await this.settleNavigation();
+    if (settle) await this.settleNavigation();
     return bounded(this.activePage.evaluate((maximum) => {
       const runtimeWindow = window as RuntimeWindow & { __COLLECT_I18N_PENDING__?: unknown[] };
       const collector = runtimeWindow.__COLLECT_I18N__;
@@ -1792,6 +1960,7 @@ export class BrowserCollector {
     key: string,
     timeoutMs = 60_000,
     page: Page = this.activePage,
+    allowFocus = true,
   ): Promise<RuntimeTargetSnapshot> {
     const startedAt = Date.now()
     let first = true
@@ -1800,7 +1969,7 @@ export class BrowserCollector {
       this.assertSameOrigin(page)
       const currentUrl = page.url()
       if (currentUrl !== lastUrl) first = true
-      const evaluation = page.evaluate(({ targetKey, initialize }) => {
+      const evaluation = page.evaluate(({ targetKey, initialize, allowFocus }) => {
         const collector = (window as RuntimeWindow).__COLLECT_I18N__
         if (initialize) collector?.rescan?.(document)
         const intersectsViewport = (rect: { x: number; y: number; width: number; height: number }) =>
@@ -1811,7 +1980,7 @@ export class BrowserCollector {
         let candidate = visible()
         // Scrolling an already visible trigger can close hover-only UI or
         // displace the dialog an operator just opened in manual mode.
-        if (!candidate && initialize && collector?.focus) {
+        if (!candidate && initialize && allowFocus && collector?.focus) {
           collector.focus(targetKey)
           candidate = visible()
         }
@@ -1826,7 +1995,7 @@ export class BrowserCollector {
           }
         }
         return undefined
-      }, { targetKey: key, initialize: first })
+      }, { targetKey: key, initialize: first, allowFocus })
       let snapshot: RuntimeTargetSnapshot | undefined
       try {
         snapshot = await bounded(evaluation, 2_000, `Page became unresponsive while locating i18n key: ${key}`)
@@ -1886,9 +2055,7 @@ export class BrowserCollector {
     plan?: ParsedTriggerPlan,
   ): Promise<CollectedEvidence> {
     if (!this.requiredMocksReady()) throw this.mockFailure();
-    const evidence = await this.screenshotEvidence(await this.liveTarget(target.key), source, plan);
-    if (this.rules.length) evidence.mockHits = this.mockHits();
-    return evidence;
+    return this.saveFrame(await this.renderFrame(await this.liveTarget(target.key), source, plan));
   }
 
   async captureDeterministic(key: string): Promise<CollectedEvidence> {
@@ -1900,10 +2067,12 @@ export class BrowserCollector {
   async captureBatch(
     keys: readonly string[],
     source: CollectedEvidence["source"] = "deterministic",
+    finishBy = Infinity,
   ): Promise<Array<{ key: string; evidence: CollectedEvidence }>> {
     const targets = await this.captureVisibleTargets([...new Set(keys)].slice(0, 250));
     const results: Array<{ key: string; evidence: CollectedEvidence }> = [];
     for (const target of targets) {
+      if (Date.now() >= finishBy) break;
       try {
         results.push({ key: target.key, evidence: await this.capture(target, source) });
       } catch {
@@ -2051,7 +2220,7 @@ export class BrowserCollector {
 
   /** Explore one control in the current foreground layer. A layer stays
    * open across rounds until its safe controls have been exhausted. */
-  async interactionSweepStep(unsafeButtonPattern?: string): Promise<boolean> {
+  async interactionSweepStep(unsafeButtonPattern?: string, onTransient?: () => Promise<void>): Promise<boolean> {
     const config = this.options.sweep;
     if (config?.enabled === false || config?.interactionEnabled === false) return false;
     this.assertSameOrigin();
@@ -2066,6 +2235,16 @@ export class BrowserCollector {
     this.refreshOnNextOpen = true;
     this.assertSameOrigin();
     const target = page.locator(`[data-ci18n-ix-swept="${id}"]`);
+    let checkingFrame = false;
+    const inspectNow = async () => {
+      checkingFrame = true;
+      if (!onTransient) return;
+      // Sample before the normal navigation/quiet window: a toast or
+      // tooltip may have disappeared by the time that window closes.
+      await page.waitForTimeout(50);
+      this.assertSameOrigin(page);
+      await onTransient();
+    };
     try {
       switch (action.action) {
         case "back":
@@ -2078,12 +2257,13 @@ export class BrowserCollector {
           await performGesture(page, {
             type: "drag", locator: { kind: "css", value: `[data-ci18n-ix-swept="${id}"]` },
             from: action.from, to: action.to, steps: 12,
-          }, () => target, 1_500);
+          }, () => target, 1_500, inspectNow);
           break;
       }
+      if (action.action === "click" || action.action === "hover") await inspectNow();
     } catch (error) {
       // A transient layer may cover the control. Never force pointer events.
-      if (isBrowserGoneError(error) || !(error instanceof Error) ||
+      if (checkingFrame || isBrowserGoneError(error) || !(error instanceof Error) ||
           (error.name !== "TimeoutError" && action.action !== "pan")) throw error;
     }
     this.assertSameOrigin();
@@ -2146,11 +2326,12 @@ export class BrowserCollector {
     await this.activePage.waitForTimeout(100);
   }
 
-  private async screenshotEvidence(
+  private async renderFrame(
     resolvedTarget: RuntimeTargetSnapshot,
     source: CollectedEvidence["source"],
     plan?: ParsedTriggerPlan,
-  ): Promise<CollectedEvidence> {
+    duringRequest = false,
+  ): Promise<VerifiedFrame> {
     const page = this.activePage;
     const viewport = page.viewportSize();
     const { rect } = resolvedTarget;
@@ -2168,12 +2349,13 @@ export class BrowserCollector {
     // Never persist a spinner screenshot as evidence: wait a bounded window for
     // a covering overlay to clear, then skip the key entirely if it is still
     // loading so the task can be retried or handed to manual.
-    const loadingDeadline = Date.now() + this.loadingClearWaitMs;
+    const loadingKey = duringRequest && !resolvedTarget.attribute ? resolvedTarget.key : undefined;
+    const loadingDeadline = Date.now() + (duringRequest ? 0 : this.loadingClearWaitMs);
     while (Date.now() < loadingDeadline) {
       if (!(await this.targetBlockedByLoading(rect))) break;
       await page.waitForTimeout(150);
     }
-    if (await this.targetBlockedByLoading(rect)) {
+    if (await this.targetBlockedByLoading(rect, loadingKey)) {
       throw new CollectorError(
         "loading_overlay_timeout",
         `Loading overlay still covers target ${resolvedTarget.key}; skipping to avoid a spinner screenshot`,
@@ -2198,7 +2380,7 @@ export class BrowserCollector {
       let screenshot: Buffer;
       try {
         await this.liveTarget(resolvedTarget.key, resolvedTarget);
-        gate = await this.drawMarkerAndSample(resolvedTarget, marker);
+        gate = await this.drawMarkerAndSample(resolvedTarget, marker, loadingKey);
         if (gate.targetBlocked) {
           throw new CollectorError(
             "loading_overlay_persists",
@@ -2230,7 +2412,7 @@ export class BrowserCollector {
       }
 
       await this.verifyCaptureFrame(resolvedTarget);
-      const after = await this.sampleTargetAndFrame(rect);
+      const after = await this.sampleTargetAndFrame(rect, loadingKey);
       // Retry once if the target was covered or a new overlay appeared while
       // the screenshot was in flight. Stable unrelated loaders are allowed.
       if (after.targetBlocked || after.overlayRects.some(overlay => !sameRectIn(overlay, gate.overlayRects))) continue;
@@ -2240,24 +2422,9 @@ export class BrowserCollector {
         this.options.artifactDir,
         `${safeFilePart(resolvedTarget.key)}-${screenshotSha256}.png`,
       );
-      const temporaryPath = resolve(this.options.artifactDir, `${randomUUID()}.tmp.png`);
-      try {
-        await writeFile(temporaryPath, screenshot, { flag: "wx" });
-        await rename(temporaryPath, screenshotPath);
-      } catch (error) {
-        await rm(temporaryPath, { force: true }).catch(() => undefined);
-        // On Windows a concurrent identical capture may already occupy the
-        // content-addressed path. Only accept it if its bytes also match.
-        const existing = await readFile(screenshotPath).catch(() => undefined);
-        if (!existing?.equals(screenshot)) throw error;
-      }
       return {
-        ...resolvedTarget,
-        screenshotPath,
-        screenshotSha256,
-        capturedAt: new Date().toISOString(),
-        source,
-        plan,
+        screenshot,
+        evidence: { ...resolvedTarget, screenshotPath, screenshotSha256, capturedAt: new Date().toISOString(), source, plan },
       };
     }
     throw new CollectorError(
@@ -2265,6 +2432,22 @@ export class BrowserCollector {
       `Frame changed while capturing ${resolvedTarget.key}; evidence was discarded to avoid a spinner screenshot`,
       { key: resolvedTarget.key },
     );
+  }
+
+  private async saveFrame({ evidence, screenshot }: VerifiedFrame): Promise<CollectedEvidence> {
+    const temporaryPath = resolve(this.options.artifactDir, `${randomUUID()}.tmp.png`);
+    try {
+      await writeFile(temporaryPath, screenshot, { flag: "wx" });
+      await rename(temporaryPath, evidence.screenshotPath);
+    } catch (error) {
+      await rm(temporaryPath, { force: true }).catch(() => undefined);
+      // On Windows a concurrent identical capture may already occupy the
+      // content-addressed path. Only accept it if its bytes also match.
+      const existing = await readFile(evidence.screenshotPath).catch(() => undefined);
+      if (!existing?.equals(screenshot)) throw error;
+    }
+    if (this.rules.length) evidence.mockHits = this.mockHits();
+    return evidence;
   }
 
   async listenAndCapture(key: string, timeoutMs = 30 * 60_000): Promise<CollectedEvidence> {

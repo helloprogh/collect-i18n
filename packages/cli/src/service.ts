@@ -855,6 +855,7 @@ export class LocalService {
     group: readonly TaskPoolEntry[],
     handledKeys: Set<string>,
     visibleKeys: Set<string>,
+    transient = false,
   ): Promise<{ captured: number; candidates: number; aborted: boolean }> {
     const store = this.store!;
     const groupIds = new Set(group.map((task) => task.id));
@@ -868,6 +869,9 @@ export class LocalService {
       if (this.manualActive) return { captured, candidates: notYetHandled.length, aborted: true };
       const result = byKey.get(task.keyPath);
       if (!result) continue;
+      // A moving marker can still settle after the interaction. Keep it eligible
+      // for the regular pass if the intermediate frame failed validation.
+      if (transient && !result.evidence) continue;
       handledKeys.add(task.keyPath);
       if (result.evidence) {
         try { store.addEvidence(task.id, result.evidence); captured += 1; }
@@ -960,9 +964,16 @@ export class LocalService {
   ): Promise<number> {
     const maxRounds = this.options.config.browser.sweep?.maxInteractions ?? 16;
     let newlyCaptured = 0;
+    const captureTransient = async () => {
+      if (this.manualActive || this.stopping) return;
+      const visible = this.inspectionMountedKeys(await collector.inspectRuntime(2_000, false));
+      if (this.manualActive || this.stopping) return;
+      const outcome = await this.captureVisibleSummaries(sessionId, collector, group, handledKeys, new Set(visible), true);
+      newlyCaptured += outcome.captured;
+    };
     for (let round = 0; round < maxRounds; round++) {
       if (this.manualActive || this.stopping || goals.every(task => handledKeys.has(task.keyPath))) break;
-      if (!await collector.interactionSweepStep()) break;
+      if (!await collector.interactionSweepStep(undefined, captureTransient)) break;
       const visible = this.inspectionMountedKeys(await collector.inspectRuntimeSettled(2_000, 1_200, 250));
       if (this.manualActive || this.stopping) break;
       const outcome = await this.captureVisibleSummaries(sessionId, collector, group, handledKeys, new Set(visible));
@@ -985,7 +996,7 @@ export class LocalService {
     const additionalEvidence: Array<{ taskId: string; keyPath: string; evidenceId: string }> = [];
     try {
       const { evidence, evidenceId } = await this.exclusive(() => this.withBrowser(task.sessionId, async (collector) => {
-        const captureCheckpoint = async (mockHits?: MockHit[]) => {
+        const captureCheckpoint = async (finishBy?: number, mockHits?: MockHit[]) => {
           additionalEvidence.push(...await this.captureVisibleBatch(
             task.sessionId,
             task.keyPath,
@@ -993,11 +1004,15 @@ export class LocalService {
             () => true,
             collector,
             mockHits,
-          ));
+            finishBy,
+          ).catch(error => {
+            console.error("[collect-i18n] additional capture failed", describeFailure(error));
+            return [];
+          }));
         };
         const evidence = await collector.executePlan(plan, "agent", captureCheckpoint);
         const evidenceId = store.addEvidence(taskId, evidence);
-        await captureCheckpoint(evidence.mockHits).catch(error => console.error("[collect-i18n] final batch failed", describeFailure(error)));
+        await captureCheckpoint(undefined, evidence.mockHits);
         return { evidence, evidenceId };
       }, 0));
       this.recordRouteCapture(task.sessionId, task.keyPath, 1 + additionalEvidence.length);
@@ -1032,10 +1047,11 @@ export class LocalService {
     shouldContinue: () => boolean = () => true,
     collectorOverride?: BrowserCollector,
     mockHits?: MockHit[],
+    finishBy?: number,
   ): Promise<Array<{ taskId: string; keyPath: string; evidenceId: string }>> {
     const store = this.store!;
     const collector = collectorOverride ?? await this.collector(sessionId);
-    const inspection = await collector.inspectRuntime(2_000);
+    const inspection = await collector.inspectRuntime(2_000, false);
     const eligibleKeys = new Set(
       inspection.snapshots
         .filter((snapshot) =>
@@ -1061,7 +1077,7 @@ export class LocalService {
     const captured: Array<{ taskId: string; keyPath: string; evidenceId: string }> = [];
     // One batched visibility confirmation replaces the previous per-key
     // waitForKey polling loop, then each key is screenshotted individually.
-    const collected = await collector.captureBatch(batchKeys, source);
+    const collected = await collector.captureBatch(batchKeys, source, finishBy);
     for (const { key, evidence } of collected) {
       if (!shouldContinue()) break;
       const task = pendingByKey.get(key);
@@ -1100,18 +1116,21 @@ export class LocalService {
             // Install mocks before the first request on a fresh page.
             if (plan) manualPlan = { ...plan, route };
             else await collector.open(route);
-          } else if (plan?.mocks.length && ["waitForKey", "waitForMock", "waitForLocator", "explore"].includes(plan.steps[0]!.type)) {
+          } else if (plan?.mocks.length && ["waitForKey", "waitForMock", "waitForMockPending", "waitForLocator", "explore"].includes(plan.steps[0]!.type)) {
             // A data-only Studio plan with no route must re-fetch the current
             // page. Action-first manual plans may depend on an open dialog.
             manualPlan = { ...plan, route: collector.activePage.url() };
           }
         }
+        const additionalEvidence: Array<{ taskId: string; keyPath: string; evidenceId: string }> = [];
         const evidence = manualPlan
-          ? await collector.executePlan(manualPlan, "manual")
+          ? await collector.executePlan(manualPlan, "manual", async finishBy => {
+            additionalEvidence.push(...await this.manualBatch(sessionId, keyPath, generation, collector, undefined, finishBy));
+          })
           : await collector.listenAndCapture(keyPath, 5_000);
         if (generation !== this.manualGeneration) throw new Error("手动采集已切换到其他任务");
         const evidenceId = store.addEvidence(task.id, evidence);
-        const additionalEvidence = await this.manualBatch(sessionId, keyPath, generation, collector, evidence.mockHits);
+        additionalEvidence.push(...await this.manualBatch(sessionId, keyPath, generation, collector, evidence.mockHits));
         return { taskId: task.id, keyPath, captured: true, evidenceId, evidence, additionalEvidence };
       }, 0));
     } catch (error) {
@@ -1128,11 +1147,11 @@ export class LocalService {
     }
   }
 
-  private async manualBatch(sessionId: string, key: string, generation: number, collector: BrowserCollector, mockHits?: MockHit[]) {
+  private async manualBatch(sessionId: string, key: string, generation: number, collector: BrowserCollector, mockHits?: MockHit[], finishBy?: number) {
     // The primary evidence is committed. A transient sibling or dialog closing
     // during the optional batch must never demote it to needs_manual again.
     try {
-      return await this.captureVisibleBatch(sessionId, key, "manual", () => generation === this.manualGeneration, collector, mockHits);
+      return await this.captureVisibleBatch(sessionId, key, "manual", () => generation === this.manualGeneration, collector, mockHits, finishBy);
     } catch (error) {
       console.error("[collect-i18n] manual batch failed", describeFailure(error));
       return [];

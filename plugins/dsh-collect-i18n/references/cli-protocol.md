@@ -87,7 +87,7 @@ Status counts are authoritative:
 - `running`: an executor currently owns the task.
 - `captured`: tasks with validated runtime screenshot evidence.
 - `needs_agent`: tasks available to the Skill.
-- `needs_manual`: tasks handed to assisted human fallback.
+- `needs_manual` includes tasks still eligible for automated `manual capture --plan-file`.
 - `failed`: tasks that stopped with a recorded error.
 - `evidenceCount`: all persisted distinct-content evidence records.
 - `capturedKeyCount`: distinct keys with screenshot evidence; use this for user-visible progress.
@@ -107,11 +107,17 @@ Status counts are authoritative:
 <CLI> agent execute --session <id> --key <key-path> --hover "#menu" --click "#open"
 ```
 
-`agent next` returns `done`, `reason`, persisted `deadlineAt`, exact `remainingSeconds`, `task`, `routeBatch`, and current status. On `reason: deadline_reached` finalize and export immediately. When `requiresInteraction` is true, choose an action or data scenario that reveals a different UI state. Keep the returned task as the evidence anchor.
+`agent next` returns `done`, `reason`, persisted `deadlineAt`, exact `remainingSeconds`, `task`, `routeBatch`, and current status. When `requiresInteraction` is true, choose an action or data scenario that reveals a different UI state. Keep the returned task as the evidence anchor.
+
+When `done` is true, save `remainingKeys` for both `queue_empty` and `deadline_reached`. This lists Key paths in `pending`, `running`, `needs_agent`, `needs_manual` and `failed`. Finalize and export once deterministic work has settled. Respect a user-imposed cutoff. If only the tool deadline expired, keep working on missing screenshots in the same session with [manual capture](#assisted-manual-queue).
 
 `routeBatch` summarizes unresolved Keys sharing the preferred route. It samples up to 12 Keys. Use `sourceFiles` (distinct project-relative paths) and `tasks[].locations` (up to three `{file,line,match}` entries per Key, with `match` set to `literal` or `dynamic`) only to find source code. Inspect the actual branch and data flow even if hints are absent. When `truncated` is true, let runtime checkpoints discover additional Keys.
 
-`agent submit` performs schema and task/key correlation checks. `agent execute` owns the real browser interaction and automatically resumes the requested stopped/interrupted session when no service is alive. It refuses to hijack a different live session. Do not use a separate browser tool during execution. A task receives at most two Agent executions; after the second failure it enters `needs_manual`, and further Agent submissions or executions are rejected. A `capture` step records all currently visible unresolved Key Markers unless required mock responses are still missing at that checkpoint. The final target capture remains mandatory.
+`agent submit` performs schema and task/key correlation checks. `agent execute` owns the real browser interaction and automatically resumes the requested stopped/interrupted session when no service is alive. It refuses to hijack a different live session. Do not use a separate browser tool during execution. A task receives at most two Agent executions. After the second failure it enters `needs_manual`, and further Agent submissions or executions are rejected.
+
+Use `waitForKey → capture` before dismissing a toast or dialog, leaving a hover or focus state, or changing pages. The first verified target screenshot persists. Avoid early checkpoints that show the same Key in a different state. Use `focus` and `blur` for field hints. Pair `keyDown` and `keyUp` around hover or [`mouseDown → mouseMove → waitForKey → capture → mouseUp`](trigger-plan.md#capture-before-releasing-the-mouse) in the same plan. Release the mouse first. Without earlier evidence, the target must be visible in the final state.
+
+Wait for required responses before capture. For a [loading indicator](trigger-plan.md#loading-indicators), trigger a required delayed mock, then run `waitForMockPending → waitForKey → capture → waitForMock`. Verify fulfillment before counting the screenshot.
 
 The queue prioritizes the largest reliable route batch, then retryable/source-evidenced actions inside it. After a successful plan, `additionalEvidence` combines keys captured at explicit checkpoints and in the final browser state. Treat those keys as complete and continue with a fresh `agent next`; do not replay the same interaction once per key.
 
@@ -127,11 +133,9 @@ Check `data.evidence.mockHits` on capture or `data.interactions[].mockHits` on `
 <CLI> finalize --session <id>
 ```
 
-Run only after `pending` and `running` are both zero, and after Agent processing is exhausted or the deadline is reached. The command settles remaining `needs_agent` tasks without creating evidence:
+Run only after `pending` and `running` are both zero, and after Agent processing is exhausted or the deadline is reached. The command moves remaining `needs_agent` tasks to `needs_manual` without creating evidence.
 
-- `needsManual`: unresolved dynamic-source keys (`unresolved_dynamic_source`) and every other unresolved key (`assisted_manual_fallback`).
-
-The result contains `settled`, the exact `keys` in each category, and the latest `status`. Keep the screenshot statuses produced by the exporter. Do not add status columns or annotate cells.
+The result contains `settled`, the newly settled `keys` in each category, and the latest `status`. Cross-check `remainingKeys` and the latest HTML by Key Path for earlier manual items, failures and missing images. Keep the screenshot statuses produced by the exporter. Do not add status columns or annotate cells.
 
 ## Assisted manual queue
 
@@ -144,6 +148,8 @@ The result contains `settled`, the exact `keys` in each category, and the latest
 ```
 
 `manual open` listens only on the collector’s headless page. Opening `appUrl` in another browser cannot control that page. Use `manual capture` with ordered `--hover` and `--click` steps or a single `--plan-file` for interactive targets. It checks the live Key, saves the highlighted viewport and returns evidence directly. Omit the route to keep the current page. A captured Key returns `reused: true`. Neither command requires Studio.
+
+**Pursue every missing screenshot yourself.** Complex data setup, deep interactions, a failed plan or a manual status never justify abandoning a Key. Trace each rendering condition, split large fixtures into consistent scenarios, reuse verified paths and capture intermediate states in batches. Revise plans using actual failures and re-export after each batch. Verify each real Chinese screenshot against the requested Key. If a safe path is genuinely blocked, report the Key, condition, attempts, failure evidence and missing requirement. Continue with all other Keys.
 
 ## Export and import
 

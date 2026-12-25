@@ -62,6 +62,19 @@ it("saves the live page once, preserving an open dialog even when sibling collec
   } finally { log.mockRestore(); }
 });
 
+it("replays a mount request on the open route for manual loading-state capture", async () => {
+  const { collector, manual, sessionId, keyPath } = manualFixture();
+  collector.isBlank = () => false;
+  await manual.captureManual(sessionId, keyPath, {
+    version: 1, targetKey: keyPath, mocks: [{ id: "records", url: "/api/records", delayMs: 3000 }],
+    steps: [{ type: "waitForMockPending", id: "records" }, { type: "capture" }, { type: "waitForMock", id: "records" }],
+  });
+  expect(collector.open).not.toHaveBeenCalled();
+  expect(collector.executePlan).toHaveBeenCalledWith(expect.objectContaining({
+    route: "http://localhost/#/current",
+  }), "manual", expect.any(Function));
+});
+
 it.each([[true, "/models"], [false, "http://localhost/#/current"]] as const)(
   "installs a manual data-only plan before loading the route (blank=%s)", async (blank, route) => {
     const { collector, manual, sessionId, keyPath } = manualFixture();
@@ -73,6 +86,6 @@ it.each([[true, "/models"], [false, "http://localhost/#/current"]] as const)(
     expect(collector.open).not.toHaveBeenCalled();
     expect(collector.executePlan).toHaveBeenCalledWith(expect.objectContaining({
       route, mocks: [expect.objectContaining({ id: "records" })],
-    }), "manual");
+    }), "manual", expect.any(Function));
   },
 );

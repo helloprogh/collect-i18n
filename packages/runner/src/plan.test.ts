@@ -29,12 +29,66 @@ describe("TriggerPlan", () => {
     expect(plan.steps[0]).toMatchObject({ locator: { index: 0 } });
   });
 
+  it("allows only paired presses with bounded moves, waits and captures while held", () => {
+    const locator = { kind: "css", value: ".node" };
+    const down = { type: "mouseDown", locator, position: { x: 10, y: 5 } };
+    const move = { type: "mouseMove", deltaX: -40, deltaY: 80, steps: 12 };
+    const up = { type: "mouseUp" };
+    const plan = (steps: unknown[]) => parseTriggerPlan({ version: 1, targetKey: "hint", steps });
+    const steps = [
+      down, move, { type: "waitForLocator", locator }, { type: "mouseMove", locator },
+      { type: "waitForKey", key: "hint" }, { type: "capture" }, up, down, up,
+    ];
+    expect(plan(steps).steps).toEqual(steps);
+    for (const invalid of [
+      [move], [up], [down], [down, down, up], [down, up, move], [down, up, up],
+      [down, { type: "click", locator }, up], [down, { type: "reload" }, up],
+      [down, { type: "explore" }, up], [down, { type: "goto", path: "/" }, up],
+      [down, { type: "mouseMove" }, up], [down, { ...move, steps: 101 }, up],
+      [down, { ...move, locator }, up], [down, { ...move, deltaX: 0, deltaY: 0 }, up],
+      [down, { ...move, position: { x: 1, y: 2 } }, up], [down, { ...move, deltaY: -100_001 }, up],
+    ]) expect(() => plan(invalid)).toThrow();
+  });
+
   it("rejects duplicate Mock IDs instead of silently replacing a required response", () => {
     expect(() => parseTriggerPlan({
       version: 1, targetKey: "orders.warning",
       mocks: [{ id: "orders", url: "/orders" }, { id: "orders", url: "/policy" }],
       steps: [{ type: "capture" }],
     })).toThrow(/IDs must be unique/);
+  });
+
+  it("pairs keyboard holds and releases a combined gesture in reverse order", () => {
+    const locator = { kind: "css", value: "#board" };
+    const down = { type: "keyDown", key: "Shift", locator };
+    const up = { type: "keyUp", key: "Shift" };
+    const press = { type: "mouseDown", locator };
+    const release = { type: "mouseUp" };
+    const plan = (steps: unknown[]) => parseTriggerPlan({ version: 1, targetKey: "hint", steps });
+    const steps = [
+      { type: "focus", locator }, down, { type: "hover", locator },
+      press, { type: "mouseMove", deltaY: 80 }, { type: "capture" }, release, up, { type: "blur", locator },
+    ];
+    expect(plan(steps).steps).toEqual(steps);
+    for (const invalid of [
+      [down], [up], [down, down, up], [down, { ...up, key: "Alt" }],
+      [down, press, up, release], [press, down, release, up],
+      [down, { type: "click", locator }, up], [down, { type: "reload" }, up],
+      [{ ...down, key: "Enter" }, { ...up, key: "Enter" }],
+    ]) expect(() => plan(invalid)).toThrow();
+  });
+
+  it("only waits for in-flight mock requests with known, required delayed responses", () => {
+    const rule = { id: "list", url: "/list", delayMs: 4000 };
+    const plan = (mocks: unknown[]) => parseTriggerPlan({
+      version: 1, targetKey: "loading", mocks, steps: [
+        { type: "waitForMockPending", id: "list" }, { type: "capture" }, { type: "waitForMock", id: "list" },
+      ],
+    });
+    expect(plan([rule]).steps).toHaveLength(3);
+    for (const rules of [[], [{ ...rule, optional: true }], [{ ...rule, delayMs: 0 }], [{ ...rule, id: "other" }]]) {
+      expect(() => plan(rules)).toThrow(/waitForMockPending/);
+    }
   });
 
   it("rejects arbitrary script execution and excessive waits", () => {

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { BrowserCollector } from "./collector.js";
-import { performGesture } from "./gestures.js";
+import { moveHeldMouse, performGesture } from "./gestures.js";
 import type { PlanLocator } from "./plan.js";
 
 describe("headless canvas and pointer gestures", () => {
@@ -84,6 +84,88 @@ describe("headless canvas and pointer gestures", () => {
     expect(await page.locator("#drop").textContent()).toBe("已移动");
   });
 
+  it.each([false, true])("awaits the drag callback while the hint is visible, then releases (failure=%s)", async fail => {
+    await page.setContent(`
+      <div id="board" style="width:300px;height:120px"></div><output></output>
+      <script>
+        document.onpointermove = e => {
+          if (e.isTrusted && e.buttons === 1 && e.offsetX === 240) document.querySelector('output').value = '松开放入图层'
+        }
+        document.onpointerup = () => document.querySelector('output').value = '已松开'
+      </script>`);
+    const output = page.locator("output");
+    const beforeRelease = vi.fn(async () => {
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+      expect(await output.textContent()).toBe("松开放入图层");
+      if (fail) throw new Error("capture failed");
+    });
+    const drag = performGesture(page, { type: "drag", locator, to: { x: 240, y: 80 } }, locate, 3_000, beforeRelease);
+    if (fail) await expect(drag).rejects.toThrow("capture failed");
+    else await drag;
+    expect(beforeRelease).toHaveBeenCalledTimes(1);
+    expect(await output.textContent()).toBe("已松开");
+  });
+
+  it("holds the pointer across relative moves and a covered target with pointer capture", async () => {
+    await page.setContent(`
+      <div id="board" style="position:fixed;left:0;top:0;width:100px;height:100px"></div>
+      <div id="drop" style="position:fixed;left:240px;top:150px;width:80px;height:80px"></div>
+      <div id="preview" hidden style="position:fixed;inset:0"></div><output></output>
+      <script>
+        {
+          const node = document.querySelector('#board')
+          const status = document.querySelector('output')
+          let moves = 0
+          node.onpointerdown = e => {
+            node.setPointerCapture(e.pointerId)
+            document.querySelector('#preview').hidden = false
+          }
+          node.onpointermove = e => {
+            if (e.isTrusted && e.buttons === 1) status.value = [++moves, e.clientX, e.clientY].join(',')
+          }
+          node.onpointerup = () => status.value = '已松开'
+        }
+      </script>`);
+    const output = page.locator("output");
+    const start = await gesture({ type: "mouseDown", locator, position: { x: 30, y: 50 } });
+    if (!start) throw new Error("mouseDown must return the viewport position");
+    try {
+      expect(start).toEqual({ x: 30, y: 50 });
+      const next = await moveHeldMouse(page, { type: "mouseMove", deltaX: 60, deltaY: 20, steps: 6 }, locate, 3_000, start);
+      expect(await output.textContent()).toBe("6,90,70");
+      const end = await moveHeldMouse(page, { type: "mouseMove", locator: { kind: "css", value: "#drop" }, steps: 8 }, locate, 3_000, next);
+      expect(end).toEqual({ x: 280, y: 190 });
+      expect(await output.textContent()).toBe("14,280,190");
+      await moveHeldMouse(page, { type: "mouseMove", deltaY: -10, steps: 2 }, locate, 3_000, end);
+      expect(await output.textContent()).toBe("16,280,180");
+    } finally {
+      await page.mouse.up();
+    }
+    expect(await output.textContent()).toBe("已松开");
+  });
+
+  it("rejects held movements across frames or out of bounds without scrolling or moving", async () => {
+    await page.setContent(`
+      <div id="board" style="position:fixed;left:0;top:0;width:100px;height:100px"></div>
+      <iframe style="position:fixed;left:120px;top:0;width:80px;height:100px"></iframe>
+      <div id="far" style="position:absolute;top:2000px;width:80px;height:100px"></div>
+      <output></output>
+      <script>document.onpointermove = e => { if (e.buttons) document.querySelector('output').value = '已移动' }</script>`);
+    const start = await gesture({ type: "mouseDown", locator });
+    if (!start) throw new Error("mouseDown must return the viewport position");
+    try {
+      const move = (step: Parameters<typeof moveHeldMouse>[1]) => moveHeldMouse(page, step, locate, 3_000, start);
+      await expect(move({ type: "mouseMove", deltaX: 260 })).rejects.toThrow("跨框架");
+      await expect(move({ type: "mouseMove", deltaY: -60 })).rejects.toThrow("视口");
+      await expect(move({ type: "mouseMove", locator, position: { x: 100, y: 10 } })).rejects.toThrow("元素范围");
+      await expect(move({ type: "mouseMove", locator: { kind: "css", value: "#far" } })).rejects.toThrow("视口");
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      expect(await page.locator("output").textContent()).toBe("");
+    } finally {
+      await page.mouse.up();
+    }
+  });
+
   it("hits a shadow canvas but refuses clicks intercepted by an overlay opened on hover", async () => {
     await page.setContent(`
       <div id="host"></div><output></output>
@@ -109,11 +191,32 @@ describe("headless canvas and pointer gestures", () => {
       <output></output>
       <script>document.onpointerdown = () => document.querySelector('output').value = '按下'</script>`);
     await expect(gesture({ type: "clickAt", locator, position: { x: 100, y: 50 } })).rejects.toThrow("遮挡");
+    await expect(gesture({ type: "mouseDown", locator, position: { x: 100, y: 50 } })).rejects.toThrow("遮挡");
     await expect(gesture({ type: "drag", locator, to: { x: 100, y: 50 } })).rejects.toThrow("遮挡");
     await expect(gesture({ type: "drag", locator, to: { x: 805, y: 50 } })).rejects.toThrow("视口");
     await expect(gesture({ type: "clickAt", locator, position: { x: 901, y: 50 } })).rejects.toThrow("元素范围");
     await expect(gesture({ type: "drag", locator, to: { x: 450, y: 150 } })).rejects.toThrow("不能相同");
     expect(await page.locator("output").textContent()).toBe("");
+  });
+
+  it("recovers if mouseDown fails after Chromium has already received the press", async () => {
+    await page.setContent(`
+      <canvas id="board"></canvas><output></output>
+      <script>
+        document.onpointerdown = () => document.querySelector('output').value = '按下'
+        document.onpointerup = () => document.querySelector('output').value += '松开'
+      </script>`);
+    const down = page.mouse.down.bind(page.mouse);
+    const spy = vi.spyOn(page.mouse, "down").mockImplementationOnce(async () => {
+      await down();
+      throw new Error("lost acknowledgement");
+    });
+    try {
+      await expect(gesture({ type: "mouseDown", locator })).rejects.toThrow("lost acknowledgement");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await page.locator("output").textContent()).toBe("按下松开");
   });
 
   it("releases the pressed mouse if a move fails", async () => {

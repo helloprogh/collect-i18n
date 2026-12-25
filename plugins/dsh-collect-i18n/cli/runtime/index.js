@@ -450,6 +450,16 @@ function createKeyScanner(options = {}) {
   documentRef.addEventListener("change", onInput, true);
   const api = {
     targets: (key) => key === void 0 ? registry.getAllVisibleTargets() : registry.getVisibleTargets(key),
+    containsTextTarget(root, key, rect) {
+      const entry = registry.get(key);
+      if (!entry) return false;
+      for (const { element, source } of entry.bindings) {
+        if (source !== "text" || !root.contains(element) || !isVisible(element)) continue;
+        const box = element.getBoundingClientRect();
+        if (Math.abs(box.x - rect.x) <= 1 && Math.abs(box.y - rect.y) <= 1 && Math.abs(box.width - rect.width) <= 1 && Math.abs(box.height - rect.height) <= 1) return true;
+      }
+      return false;
+    },
     getSnapshot: () => registry.getSnapshot(),
     focus(target) {
       const key = typeof target === "string" ? target : target.key ?? "";

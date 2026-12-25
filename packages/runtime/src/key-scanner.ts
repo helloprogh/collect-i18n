@@ -20,6 +20,7 @@ const TEXT_ATTRIBUTES = new Set([
 
 export interface KeyRuntimeApi {
   targets(key?: string): KeyTargetSnapshot[]
+  containsTextTarget?(root: Element, key: string, rect: NonNullable<KeyTargetSnapshot['rect']>): boolean
   getSnapshot(): KeyTargetSnapshot[]
   focus(target: string | { key?: string }): KeyTargetSnapshot | undefined
   waitForKey(key: string, timeoutMs?: number): Promise<KeyTargetSnapshot>
@@ -151,6 +152,18 @@ export function createKeyScanner(options: KeyScannerOptions = {}): KeyScanner {
 
   const api: KeyRuntimeApi = {
     targets: key => key === undefined ? registry.getAllVisibleTargets() : registry.getVisibleTargets(key),
+    containsTextTarget(root, key, rect) {
+      // Distinguish the overlay's own message from an obscured page label.
+      const entry = registry.get(key)
+      if (!entry) return false
+      for (const { element, source } of entry.bindings) {
+        if (source !== 'text' || !root.contains(element) || !isVisible(element)) continue
+        const box = element.getBoundingClientRect()
+        if (Math.abs(box.x - rect.x) <= 1 && Math.abs(box.y - rect.y) <= 1 &&
+            Math.abs(box.width - rect.width) <= 1 && Math.abs(box.height - rect.height) <= 1) return true
+      }
+      return false
+    },
     getSnapshot: () => registry.getSnapshot(),
     focus(target) {
       const key = typeof target === 'string' ? target : target.key ?? ''

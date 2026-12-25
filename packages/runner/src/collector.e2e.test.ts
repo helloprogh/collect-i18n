@@ -84,6 +84,33 @@ describe('real browser Key-only collection', () => {
         ${batch ? 'span { display:block; height:6px; line-height:6px; font-size:4px; }' : ''}
         #dialog { margin-top:24px; padding:20px; border:1px solid #ccc; }
       </style></head><body>${body}<script>${runtimeScript}</script><script>
+        if (location.pathname === '/moving') {
+          const board = document.createElement('canvas')
+          board.width = 480
+          board.height = 140
+          board.style.cssText = 'display:block;cursor:grab;background:#eef2ff;touch-action:none'
+          document.body.prepend(board)
+          document.querySelector('[data-testid="open-dialog"]').hidden = true
+          const hint = document.querySelector('#dialog')
+          const dropped = document.querySelector('#hidden')
+          let start
+          board.onpointerdown = event => {
+            if (!event.isTrusted || event.button !== 0) return
+            board.setPointerCapture(event.pointerId)
+            start = event.clientX
+            dropped.hidden = true
+            board.dataset.pressed = 'yes'
+          }
+          board.onpointermove = event => {
+            if (event.isTrusted && event.buttons === 1 && Math.abs(event.clientX - start) > 30) hint.hidden = false
+          }
+          board.onpointerup = () => {
+            hint.hidden = true
+            dropped.hidden = false
+            board.dataset.pressed = 'no'
+            start = undefined
+          }
+        }
         if (location.hash === '#/query') {
           const opener = document.querySelector('[data-testid="open-dialog"]')
           opener.disabled = true
@@ -314,6 +341,205 @@ describe('real browser Key-only collection', () => {
       version: 1, targetKey: 'smoke.dialog.title',
       steps: [{ type: 'clickAt', locator, position: { x: 8, y: 8 } }],
     })).rejects.toMatchObject({ code: 'plan_step_failed', details: { failedStep: { index: 1, type: 'clickAt' } } })
+  })
+
+  const moving = { version: 1, targetKey: 'smoke.dialog.title', route: '/moving' } as const
+  const board = { kind: 'css', value: 'canvas' } as const
+  const down = { type: 'mouseDown', locator: board } as const
+  const move = { type: 'mouseMove', deltaX: 80, steps: 5 } as const
+  const up = { type: 'mouseUp' } as const
+  const drag = { type: 'drag', locator: board, to: { x: 340, y: 80 } } as const
+
+  it('screenshots the primary marker while pressed, before moving away and releasing', async () => {
+    await collector.open('/moving')
+    const page = collector.activePage
+    const canvas = page.locator('canvas')
+    const screenshot = page.screenshot.bind(page)
+    const frames: string[] = []
+    const spy = vi.spyOn(page, 'screenshot').mockImplementation(async options => {
+      frames.push(await canvas.evaluate(el => el.dataset.pressed + ':' + el.ownerDocument.querySelector('#dialog')!.hasAttribute('hidden')))
+      return screenshot(options)
+    })
+    const checkpoint = vi.fn(async () => {
+      expect(await canvas.getAttribute('data-pressed')).toBe('yes')
+      expect(await page.locator('#dialog').isVisible()).toBe(true)
+    })
+    try {
+      const evidence = await collector.executePlan({
+        ...moving,
+        steps: [down, move, { type: 'waitForKey', key: moving.targetKey, timeoutMs: 800 },
+          { type: 'capture' }, { type: 'mouseMove', locator: board, position: { x: 405, y: 40 } }, up],
+      }, 'agent', checkpoint)
+      expect(evidence).toMatchObject({ key: moving.targetKey, binding: 'marker', text: '采集烟测', source: 'agent' })
+      expect(createHash('sha256').update(await readFile(evidence.screenshotPath)).digest('hex')).toBe(evidence.screenshotSha256)
+      expect(frames).toEqual(['yes:false'])
+      expect(checkpoint).toHaveBeenCalled()
+      expect(await canvas.getAttribute('data-pressed')).toBe('no')
+      expect(await page.locator('#dialog').isVisible()).toBe(false)
+    } finally { spy.mockRestore() }
+  })
+
+  it('probes the held frame for drag, explore and manual plans and still captures post-drop keys', async () => {
+    await collector.open('/moving')
+    for (const step of [drag, { type: 'explore', maxSteps: 1 } as const]) {
+      const evidence = await collector.executePlan({
+        ...moving, steps: [step, { type: 'waitForKey', key: moving.targetKey, timeoutMs: 350 }, { type: 'capture' }],
+      })
+      expect(evidence.key).toBe(moving.targetKey)
+      expect(await collector.activePage.locator('#dialog').isVisible()).toBe(false)
+    }
+    const manual = await collector.executePlan({ ...moving, steps: [down, move, up] }, 'manual')
+    expect(manual).toMatchObject({ key: moving.targetKey, source: 'manual' })
+    const released = await collector.executePlan({
+      ...moving, targetKey: 'hidden.key', steps: [{ type: 'reload' }, drag, { type: 'waitForKey', key: 'hidden.key', timeoutMs: 500 }],
+    })
+    expect(released.key).toBe('hidden.key')
+    expect(await collector.activePage.locator('canvas').getAttribute('data-pressed')).toBe('no')
+  })
+
+  it('retries after release when the automatic drag probe loses an animating target', async () => {
+    await collector.open('/moving')
+    const page = collector.activePage
+    await page.locator('canvas').evaluate(canvas => {
+      const hint = document.querySelector<HTMLElement>('#dialog')!
+      hint.hidden = true
+      canvas.addEventListener('pointerup', () => { hint.hidden = false }, { once: true })
+    })
+    const screenshot = page.screenshot.bind(page)
+    const spy = vi.spyOn(page, 'screenshot').mockImplementationOnce(async options => {
+      const bytes = await screenshot(options)
+      await page.locator('#dialog').evaluate(el => { el.setAttribute('hidden', '') })
+      return bytes
+    })
+    try {
+      const evidence = await collector.executePlan({ ...moving, steps: [drag] })
+      expect(evidence.key).toBe(moving.targetKey)
+      expect(spy).toHaveBeenCalledTimes(2)
+    } finally { spy.mockRestore() }
+  })
+
+  it('releases on failed held waits and screenshot errors, preserving the failed step and the next plan', async () => {
+    await collector.open('/moving')
+    const page = collector.activePage
+    const canvas = page.locator('canvas')
+    await expect(collector.executePlan({
+      ...moving, steps: [down, move, { type: 'waitForKey', key: 'offscreen.key', timeoutMs: 200 }, up],
+    })).rejects.toMatchObject({ code: 'key_not_found', details: { failedStep: { index: 3, type: 'waitForKey' } } })
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+    expect(await canvas.getAttribute('data-pressed')).toBe('no')
+    const spy = vi.spyOn(page, 'screenshot').mockRejectedValueOnce(new Error('unable to capture held frame'))
+    try {
+      await expect(collector.executePlan({
+        ...moving, steps: [down, move, { type: 'capture' }, up],
+      })).rejects.toMatchObject({ code: 'capture_timeout', details: { failedStep: { index: 3, type: 'capture' } } })
+    } finally { spy.mockRestore() }
+    expect(await canvas.getAttribute('data-pressed')).toBe('no')
+    expect(await page.locator('#dialog').isVisible()).toBe(false)
+    const retry = await collector.executePlan({ ...moving, steps: [down, move, { type: 'capture' }, up] })
+    expect(retry.key).toBe(moving.targetKey)
+  })
+
+  it.each(['hover', 'focus', 'click'] as const)('captures temporary %s content before a later step hides it', async type => {
+    await collector.open('/temporary-' + type)
+    const page = collector.activePage
+    await page.mouse.move(0, 0)
+    await page.evaluate(() => {
+      const trigger = document.querySelector('button')!
+      const panel = document.querySelector<HTMLElement>('#dialog')!
+      const other = document.querySelector<HTMLElement>('#plain')!
+      trigger.onmouseenter = () => { panel.hidden = false }
+      trigger.onfocus = () => { panel.hidden = false }
+      trigger.onmouseleave = () => { panel.hidden = true }
+      trigger.onblur = () => { panel.hidden = true }
+      other.onclick = () => { panel.hidden = true }
+    })
+    const targetKey = 'smoke.dialog.title'
+    const locator = { kind: 'testId', value: 'open-dialog' } as const
+    const other = { kind: 'css', value: '#plain' } as const
+    const evidence = await collector.executePlan({
+      version: 1, targetKey,
+      steps: [
+        { type, locator }, { type: 'waitForKey', key: targetKey, timeoutMs: 800 }, { type: 'capture' },
+        type === 'focus' ? { type: 'blur', locator } : { type, locator: other },
+      ],
+    })
+    expect(evidence).toMatchObject({ key: targetKey, text: '采集烟测', source: 'agent' })
+    expect(await page.locator('#dialog').isVisible()).toBe(false)
+    expect((await readFile(evidence.screenshotPath)).length).toBeGreaterThan(0)
+  })
+
+  it('automatically captures a short-lived notification before waiting for a quiet page', async () => {
+    await collector.open('/toast')
+    const page = collector.activePage
+    await page.getByTestId('open-dialog').evaluate(button => {
+      const toast = document.querySelector<HTMLElement>('#dialog')!
+      toast.setAttribute('role', 'status')
+      button.addEventListener('click', () => setTimeout(() => { toast.hidden = true }, 850))
+    })
+    const evidence = await collector.executePlan({
+      version: 1, targetKey: 'smoke.dialog.title', steps: [{ type: 'explore', maxSteps: 1 }],
+    })
+    expect(evidence).toMatchObject({ key: 'smoke.dialog.title', binding: 'marker' })
+    await page.locator('#dialog').waitFor({ state: 'hidden', timeout: 1500 })
+    expect((await readFile(evidence.screenshotPath)).length).toBeGreaterThan(0)
+  })
+
+  it('a pending mock cannot authorize a background Key under the loading mask', async () => {
+    await collector.open('/busy')
+    const before = await readdir(artifactDir)
+    await collector.activePage.getByTestId('open-dialog').evaluate(button => {
+      button.addEventListener('click', () => {
+        const mask = document.createElement('div')
+        mask.className = 'el-loading-mask'
+        mask.style.cssText = 'position:fixed;inset:0;z-index:100;background:white'
+        document.body.append(mask)
+        void fetch('/report').catch(() => {}).finally(() => mask.remove())
+      })
+    })
+    await expect(collector.executePlan({
+      version: 1, targetKey: 'smoke.dialog.title', mocks: [{ id: 'report', url: '/report', delayMs: 1500 }],
+      steps: [
+        { type: 'click', locator: { kind: 'testId', value: 'open-dialog' } },
+        { type: 'waitForMockPending', id: 'report', timeoutMs: 700 },
+        { type: 'capture' }, { type: 'waitForMock', id: 'report' },
+      ],
+    })).rejects.toMatchObject({ code: 'loading_overlay_timeout', details: { failedStep: { index: 3 } } })
+    expect(await readdir(artifactDir)).toEqual(before)
+  })
+
+  it('does not persist a loading screenshot if the application cancels the delayed request', async () => {
+    await collector.open('/aborted')
+    const before = await readdir(artifactDir)
+    const page = collector.activePage
+    await page.getByTestId('open-dialog').evaluate(button => {
+      const controller = new AbortController()
+      button.addEventListener('click', () => { void fetch('/report', { signal: controller.signal }).catch(() => {}) })
+      document.querySelector('#plain')!.addEventListener('click', () => controller.abort())
+    })
+    const spy = vi.spyOn(page, 'screenshot')
+    try {
+      await expect(collector.executePlan({
+        version: 1, targetKey: 'smoke.dialog.title', mocks: [{ id: 'report', url: '/report', delayMs: 1800 }],
+        steps: [
+          { type: 'click', locator: { kind: 'testId', value: 'open-dialog' } },
+          { type: 'waitForMockPending', id: 'report', timeoutMs: 700 }, { type: 'capture' },
+          { type: 'click', locator: { kind: 'css', value: '#plain' } },
+          { type: 'waitForMock', id: 'report', timeoutMs: 3000 },
+        ],
+      })).rejects.toMatchObject({ code: 'mock_not_matched', details: { mockHits: [{ id: 'report', count: 0 }] } })
+      expect(spy).toHaveBeenCalledOnce()
+      expect(await readdir(artifactDir)).toEqual(before)
+    } finally { spy.mockRestore() }
+  })
+
+  it('discards the primary frame if a later required plan step fails', async () => {
+    await collector.open('/failure-after-checkpoint')
+    const before = await readdir(artifactDir)
+    await expect(collector.executePlan({
+      version: 1, targetKey: 'smoke.open',
+      steps: [{ type: 'capture' }, { type: 'waitForKey', key: 'unavailable', timeoutMs: 150 }],
+    })).rejects.toMatchObject({ code: 'key_not_found', details: { failedStep: { index: 2 } } })
+    expect(await readdir(artifactDir)).toEqual(before)
   })
 
   it('never falls back to equal text, legacy data attributes, hidden or offscreen markers', async () => {

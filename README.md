@@ -24,6 +24,8 @@ Collect I18n 面向 Vue 3 + Vite + Vue I18n 项目。它通过运行时标记在
 
 Playwright 会在页面脚本执行前应用语言设置。采集器在每次截图前后核对 Vue I18n 语言、目标和周围可见词条。无法确认中文时跳过该张截图，记录 `locale_mismatch`。详见[语言检查和会话设置](docs/cli-reference.md#中文界面检查)。
 
+**必须全力完成本次范围内每个词条的截图采集。** 数据构造量大、操作复杂、首轮失败、队列为空或转入人工队列，都不能作为停止理由。Skill 和 DSH 会指导模型追踪渲染条件，分批构造测试数据，复用交互路径，抓取短暂状态，并用 `manual capture --plan-file` [继续补采](docs/cli-reference.md#逐条补采与核对)。逐条核对真实中文截图，只对确实受阻的词条说明已尝试的方法、依据和所缺条件。
+
 ## 技术链路
 
 ```text
@@ -57,7 +59,11 @@ collect-i18n run --key form.save form.cancel --output /tmp/form.xlsx
 
 ## 深层弹窗、画布和悬停提示
 
-默认采集会逐层尝试打开详情、切换页签、进入嵌套弹窗，并在支持抓手平移的画布上拖动查看其他区域。对于自定义画布，可通过 `browser.sweep.panSelector` 指定可安全平移的背景。平移后出现的 DOM 标签或提示可以采集，仅绘制在画布像素中的文字没有可定位的 Key 标记。
+默认采集会逐层尝试打开详情、切换页签、进入嵌套弹窗，并在支持抓手平移的画布上拖动查看其他区域。对于自定义画布，可通过 `browser.sweep.panSelector` 指定可安全平移的背景。自动平移时，采集器会在松手前检查可见词条。仅绘制在画布像素中的文字没有可定位的 Key 标记。
+
+**落点提示一松手就消失时**，末尾的 `drag` 会尝试在松手前截取拖动中新出现的目标。需要分段移动或等待异步提示时，用[分步拖拽计划](docs/cli-reference.md#在松手前截图)指定要拖动的节点。在同一计划里执行 `mouseDown → mouseMove → waitForKey → capture → mouseUp`，先保存提示截图再松手。拖动节点可能保存修改，请使用隔离、可还原的测试数据。
+
+**其他短暂状态**也可以在主 Key 可见时用 `waitForKey → capture` 保留第一张目标截图，再移开鼠标、失焦、关闭弹窗或翻页。支持用 `focus`、`blur` 触发表单提示，用 `keyDown`、`keyUp` 按住按键并配合拖动。详见[在提示消失前截图](docs/cli-reference.md#在提示消失前截图)。
 
 ```bash
 collect-i18n run --key form.title form.save --route /users --hover '#menu' --click '#create'
@@ -71,7 +77,7 @@ collect-i18n export --session "$SESSION_ID" --output /tmp/form.xlsx
 
 空列表、订单逾期或审批驳回等词条，往往只有接口返回特定数据时才会显示。Skill 和 DSH 会引导模型从词条引用追到显示条件和接口结构，构造最小模拟响应，再用无头浏览器执行真实操作。也可以在 Studio 的「请求 Mock」中添加多条规则，或通过 [交互计划](docs/cli-reference.md#按业务数据模拟接口)重现同一场景。
 
-同一接口可按查询参数或请求体返回不同数据。只有必需规则都已命中、且页面实际显示目标 Key 时，才会保存该场景的目标截图。模拟仅作用于采集浏览器，未匹配请求仍会发送。请使用隔离的测试环境和虚构数据。
+同一接口可按查询参数或请求体返回不同数据。对[仅在请求期间出现的提示](docs/cli-reference.md#在请求返回前截图)，可用 `waitForMockPending` 等待请求发出，在响应返回前截图。只有必需响应都已实际返回，且截图时页面确实显示目标 Key，才算采集成功。模拟仅作用于采集浏览器，未匹配请求仍会发送。请使用隔离的测试环境和虚构数据。
 
 ## 文档
 

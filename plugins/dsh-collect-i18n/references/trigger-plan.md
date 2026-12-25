@@ -49,23 +49,27 @@ Use zero-based `index` only when the source proves that the same stable locator 
 - `press`: locator and `key`; also resolves to the inner editable control for wrapped inputs.
 - `select`: locator and `value`, where `value` is the visible option label. Works with native `<select>` and with custom dropdowns (for example Element Plus `el-select`): it opens the dropdown and clicks the option whose label matches.
 - `hover`: locator.
+- `focus` and `blur` give a control focus or remove it. Both take a `locator` and optional `timeoutMs` (100–30000). For hints shown only on focus, use `focus → waitForKey → capture → blur`. For validation triggered on blur, move `blur` before the wait.
+- Use [`keyDown` and `keyUp`](#capture-while-holding-a-key) to keep one key pressed during hover or drag.
+- Use [`mouseDown`, `mouseMove` and `mouseUp`](#capture-before-releasing-the-mouse) for hints that disappear on release.
 - `waitForLocator` waits for a visible `locator`. Use it when the next control mounts asynchronously.
 - `waitForMock` waits until mock `id` has fulfilled `count` responses (default 1, maximum 100). Use a known ID and a count of 1 for a `once` rule. Waiting for an optional rule explicitly also requires it to respond.
+- [`waitForMockPending`](#loading-indicators) waits for an active delayed request by `id` with optional `timeoutMs` (100–30000).
 - `explore` follows nested controls from the current state. See [nested UI and canvases](#nested-ui-and-canvases) for gestures and limits.
 - `wait`: `milliseconds`, maximum 5000.
 - `waitForKey`: target key and optional timeout, maximum 60000.
 - `waitForText`: exact visible-source text hint and optional timeout.
-- `capture`: `{ "type": "capture" }`; record every currently visible unresolved Key Marker before continuing. Use after the initial route state and after each source-proven high-fan-out state. With mocks the runner skips checkpoints until every required response has been fulfilled. It does not replace the final target capture.
+- `capture` records visible unresolved Key Markers and can save the primary target at any step. Wait for all required mock responses first, except for [loading indicators](#loading-indicators).
 
 The engine does not replay plans for evidence verification. A Key is recognized only by decoding its exact Marker from a real DOM node, and a screenshot is accepted only after the marked element is visible.
 
-A plan has at most 40 steps. Use the budget for one coherent route coverage path with checkpoints. Keep the anchor target visible in the final state and end with `waitForKey` for that target.
+A plan has at most 40 steps. For persistent targets end with `waitForKey`. For a hover hint, toast, temporary dialog or paginated result, use `waitForKey → capture` before dismissing it or turning the page. The first successful target capture is retained. If the same Key appears earlier in another state, defer the first `capture` until the intended state.
 
 ## Nested UI and canvases
 
-Work backwards from the target to its parent dialog, tab, row and route. Reproduce the known path with precise locators. An intermediate control can matter even when it reveals no new Keys. For the remaining safe branch, use `{"type":"explore","maxSteps":12}`. This walks foreground layers, tries details, tabs, hover controls and eligible pans, and stops looking once the target is visible and required mocks have responded. End with `waitForKey` to verify success.
+Work backwards from the target to its parent dialog, tab, row and route. Reproduce the known path with precise locators. An intermediate control can matter even when it reveals no new Keys. For the remaining safe branch, use `{"type":"explore","maxSteps":12}`. This walks foreground layers, tries details, tabs, hover controls and eligible pans, and stops looking once the target is visible and required mocks have responded.
 
-Automatic interaction and `explore` default to 16 actions. `explore.maxSteps` accepts 1–60, capped by a configured `browser.sweep.maxInteractions`. Both respect disabled sweeps. Automatic pans target grab-cursor canvases and supported diagram or map backgrounds. Use `browser.sweep.panSelector` only for a verified pannable background. Set `browser.sweep.canvasPan` to false for editable boards.
+Automatic interaction and `explore` default to 16 actions. `explore.maxSteps` accepts 1–60, capped by a configured `browser.sweep.maxInteractions`. Both respect disabled sweeps. Automatic pans target grab-cursor canvases and supported diagram or map backgrounds and check visible Keys before release. Use `browser.sweep.panSelector` only for a verified pannable background. Set `browser.sweep.canvasPan` to false for editable boards.
 
 When source code establishes an exact action, prefer it over broad exploration. Suppose the details tab opens a read-only board. Panning left exposes a DOM tooltip trigger on the right. Adapt these steps to the real selectors and rendered geometry.
 
@@ -81,13 +85,44 @@ When source code establishes an exact action, prefer it over broad exploration. 
 ]
 ```
 
-Use rendered CSS pixels from the top left of the locator's border box. Both drag endpoints must be visible and unobstructed. Each gesture takes a `locator` and optional `timeoutMs` (100–30000).
+Use rendered CSS pixels from the top left of the locator's border box. Keep the drag path inside the viewport and clear of frames. The following gestures take a `locator` and optional `timeoutMs` (100–30000).
 
-- `drag` starts at `from` or the center and ends at `to`. If `target` is a second locator, measure `to` from that element or omit it for its center. `steps` defaults to 16 and accepts 1–100.
+- `drag` starts at `from` or the center, moves to `to` and releases before the next step. If `target` is a second locator, measure `to` from that element or omit it for its center. `steps` defaults to 16 and accepts 1–100.
 - `hoverAt` and `clickAt` require `position`. `doubleClick` and `rightClick` use the center when `position` is omitted.
 - `wheel` uses `position` or the center, required `deltaY` and optional `deltaX`. Deltas range from −5000 to 5000 with at least one nonzero value. Wait for the resulting UI before continuing.
 
 Avoid drags that could edit or save real data. Look for DOM labels or popovers released by the gesture. Text painted exclusively as Canvas or WebGL pixels carries no decodable DOM Marker.
+
+### Capture before releasing the mouse
+
+If the last interaction is a `drag` and the target was invisible before it started, the collector checks for the target just before release. A final `mouseUp` or a pan inside a final `explore` also checks the held state. Only `capture` and `waitForKey` for the same target may follow for this automatic check. Without a verified earlier screenshot, the runner still requires a final target capture.
+
+For a pause, a multi-segment path or an asynchronous hint, split the gesture into steps. Trace the events that show and hide the hint. If `node:moving` shows the drop hint and `node:moved` hides it, target the draggable node explicitly. Use isolated, resettable test data because releasing the button can commit the drop. Replace the route, both Key references, locator and movement with values from the project.
+
+```json
+{
+  "version": 1,
+  "targetKey": "diagram.layerDropHint",
+  "route": "/diagram",
+  "steps": [
+    { "type": "mouseDown", "locator": { "kind": "testId", "value": "demo-node" } },
+    { "type": "mouseMove", "deltaX": 120, "deltaY": 40 },
+    { "type": "waitForKey", "key": "diagram.layerDropHint" },
+    { "type": "capture" },
+    { "type": "mouseUp" }
+  ]
+}
+```
+
+- `mouseDown` presses the left button at `position` within a required `locator`, defaulting to its center.
+- `mouseMove` moves while held. Supply either a `locator` with optional `position` (default center) or relative `deltaX` and/or `deltaY` in CSS pixels from the previous pointer position. At least one delta must be nonzero. Never combine these modes. Repeat moves to follow a path. Each move accepts `steps` from 1 to 100 (default 16). Both `mouseDown` and `mouseMove` accept optional `timeoutMs` (100–30000).
+- `mouseUp` releases at the current position and takes no arguments. Pair every press with a release in the same plan. Only `mouseMove`, wait steps and `capture` can occur between them.
+
+Once the target screenshot is saved, release the button. The hint can disappear immediately. No post-release wait is needed.
+
+### Capture while holding a key
+
+`keyDown` holds one of `Shift`, `Control`, `Alt`, `Meta` or `Space`. Supply a `locator` to focus it first and optional `timeoutMs` (100–30000). Match it with `keyUp` using the same `key` in the same plan. A final `keyUp` checks the target before release. While holding one key you can use `hover`, `hoverAt`, wait steps, `capture` or a split mouse gesture. To drag with Shift held, insert `{"type":"keyDown","key":"Shift"}` before `mouseDown` in the example above and `{"type":"keyUp","key":"Shift"}` after `mouseUp`. Always release the mouse first.
 
 ## Request mocks
 
@@ -98,7 +133,7 @@ Build data that makes the application itself choose the translation. Do this for
 1. Find the Key or dynamic prefix in the component. Write down the full condition, including parent visibility, selected tab, row filters, computed values, props, store selectors and permission checks. For dynamic Keys, trace the exact enum-to-suffix mapping.
 2. Separate local conditions from remote data. Use real controls (`fill`, `select`, `click`, `hover`) for input, validation and open panels. Trace remote fields through the store, adapters and request interceptors to the browser's method, URL and raw response. Check types, enums, existing fixtures and tests for the contract.
 3. Build minimal synthetic responses. Keep real user data and secrets out of plans and screenshots. Preserve the HTTP status, business code, envelope, value types, nullability, nested fields, pagination totals and shared IDs. Use an empty page with total zero for an empty state. For a table, combine compatible enum variants in visible rows. Use separate plans for incompatible states such as populated, empty and failed loads. Distinguish an HTTP failure from a business error returned with HTTP 200.
-4. Use up to 30 `mocks` with unique IDs. For initial requests set `route` or start with `goto`. The runner installs rules before a full navigation even on the same hash route. For lazy requests replay the tab, search or detail action that issues the request. After every required response has been served, capture related Keys. Use a separate list-only plan if you need evidence before a detail request. Keep the anchor visible at the end.
+4. Use up to 30 `mocks` with unique IDs. For initial requests set `route` or start with `goto`. The runner installs rules before a full navigation even on the same hash route. For lazy requests replay the tab, search or detail action that issues the request. After every required response has been served, capture related Keys. Use a separate list-only plan if you need evidence before a detail request.
 
 Use authorized test access for permission-dependent UI. Never forge identities, credentials, roles or grants. Never inject translations, Markers or DOM nodes, edit the project or perform real writes. Unmatched requests reach the network. If a contract is unknown or an action could mutate real data, report the missing fixture or safe test setup for manual handling.
 
@@ -142,12 +177,36 @@ This example is illustrative only. Derive every path, value and locator from the
 - Rules are required by default. Use `optional: true` only for ancillary calls that may be cached or skipped. Keep every request proving the target state required.
 - Specify `method` to avoid intercepting other verbs. The first matching rule wins. `once: true` consumes it on first use. Use it only for a verified sequence of reads. `status` defaults to 200. JSON responses can also set `headers` and `delayMs` (up to 10000).
 
+### Loading indicators
+
+For a Key shown only while a request is in flight, use one required delayed rule at a time (`delayMs` 1–10000). Trigger the read and wait for the pending request. Capture the visible loading label before the response arrives. Never capture content hidden under an overlay. All other required responses must already have arrived. Use `waitForMock` to confirm fulfillment after the screenshot. A pending match alone cannot establish success.
+
+```json
+{
+  "version": 1,
+  "targetKey": "orders.loading",
+  "route": "/orders",
+  "mocks": [
+    { "id": "search", "method": "GET", "url": "/api/orders/search",
+      "delayMs": 4000, "body": { "data": { "rows": [], "total": 0 } } }
+  ],
+  "steps": [
+    { "type": "click", "locator": { "kind": "testId", "value": "search-orders" } },
+    { "type": "waitForMockPending", "id": "search" },
+    { "type": "waitForKey", "key": "orders.loading" },
+    { "type": "capture" },
+    { "type": "waitForMock", "id": "search" }
+  ]
+}
+```
+
 ### Verify the scenario
 
 - Check every ID and count in `evidence.mockHits` or `run`'s `interactions[].mockHits`. For this example expect both `orders` and `detail` to have positive counts. Then verify the real, visible target Marker, highlighted screenshot, intended business state and Simplified Chinese text.
 - For a failed step inspect `error.details` on `agent execute` or `data.interactions[].details` on `run`. Check `failedStep.type` and its one-based `index` (0 for initial opening). Compare `mockHits` with `requests`, a bounded list of recent fetch/XHR methods, redacted paths and rule hints. A `matched` ID indicates rule selection. Check the count for actual response fulfillment.
 - If a required rule is missing, use `misses[].reason` to correct method, query, request body or single-use restrictions. Check path and first-match ordering too. If the detail request never fired, check the returned list IDs, row predicate, cache and opener. Trigger the read before waiting for it.
 - If rules hit but `key_not_found` persists, recheck unwrapping, field types, enum values, linked IDs, filters and visibility. For `locale_mismatch`, correct the session language using the [CLI protocol](cli-protocol.md#session-language-settings). Follow the Agent retry budget. Never claim a capture from counts alone.
+- Keep working through every missing screenshot. Split large fixture sets or incompatible states into plans, reuse verified setup steps and capture each intermediate state. When Agent attempts run out, use [manual capture with a revised plan](cli-protocol.md#assisted-manual-queue). For a genuinely blocked Key, record the rendering condition, attempts, observed failure and missing prerequisite, then continue with other Keys.
 
 ## Planning patterns
 
@@ -184,7 +243,7 @@ When the route's source or the route batch shows a paginated table (`.el-paginat
 }
 ```
 
-Put a `capture` checkpoint after the initial state and after every page turn. End on the page that renders the anchor target so primary evidence stays attributable. Prefer the largest safe page sweep within the 40-step budget (a 3-page sweep of a dense table captures dozens of keys in one execution); never author per-row plans for keys a checkpoint will collect.
+Put a `capture` checkpoint on every relevant page once you have ruled out earlier occurrences of the same target in a different state. Prefer the largest safe page sweep within the 40-step budget. A single plan can cover dozens of row Keys.
 
 ## Dynamic keys and renamed render targets
 

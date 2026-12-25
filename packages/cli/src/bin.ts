@@ -691,6 +691,9 @@ agent.command("next")
     const task = deadlineReached ? undefined : store.nextInteractiveAgentTask(options.session);
     const requiresInteraction = !!task && saturatedRoutes.includes(preferredAgentRoute(task) ?? "/");
     const routeBatch = task ? store.agentRouteBatch(options.session, task) : undefined;
+    const remainingKeys = task ? undefined : store
+      .listTaskSummaries(options.session, ["pending", "running", "needs_agent", "needs_manual", "failed"])
+      .map(item => item.keyPath);
     const status = store.status(options.session); store.close();
     if (routeBatch) {
       const hints = await discoverScenarioSources(projectOf(command), routeBatch.tasks.map(item => item.keyPath));
@@ -704,7 +707,16 @@ agent.command("next")
       remainingSeconds,
       saturatedRoutes,
       requiresInteraction,
-      guidance: task ? "优先自动采集。结合 locations 追踪入口和数据条件，用 --plan-file 的 mocks 配合 explore 逐层探查，或用 waitForLocator、drag、wheel、clickAt 到达指定状态。失败时检查 details.failedStep、requests、mockHits 并修正。仅真实可见的目标 Marker 可作为命中依据。" : undefined,
+      remainingKeys,
+      guidance: task || remainingKeys?.length ? [
+        "全力自动采集范围内的每个词条。遵守用户指定的截止时间和停止要求，不越权、不触发真实写入。",
+        task
+          ? "结合 locations 追踪入口和渲染条件，用 agent execute --plan-file 执行计划。"
+          : `${deadlineReached ? "本轮工具时限已到" : "Agent 队列已空"}，仍有词条未采集。若用户未要求停止且未到用户硬截止，核对 status，等自动任务结束后在原会话按 remainingKeys 逐条用 manual capture --session <id> --key <key> --plan-file <file> 补采。`,
+        "按接口结构分批构造 mocks，拆解复杂路径，用 explore、waitForLocator、drag、wheel、clickAt 逐层进入。拖动中才显示的提示用 mouseDown → mouseMove → waitForKey → capture → mouseUp，截图后再松手。",
+        "悬停、弹窗、焦点和短暂提示在消失前用 waitForKey → capture 保存主图。可配对使用 focus/blur、keyDown/keyUp。加载文案用延迟 Mock 配合 waitForMockPending → waitForKey → capture → waitForMock。",
+        "失败时检查 details.failedStep、requests、mockHits，修正数据或路径后重试。只认可真实可见的中文目标 Marker。仅在确实受阻或用户要求停止、截止时，逐条说明已尝试的方法、失败依据和所缺条件。",
+      ].join("") : undefined,
       task,
       routeBatch,
       status,

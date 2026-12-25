@@ -185,6 +185,8 @@ collect-i18n agent next --session <session-id>
 
 等自动采集结束后调用。返回下一项 `needs_agent` 任务、同路由的 `routeBatch`、剩余时间和状态。路由反复访问没有新增截图时会列入 `saturatedRoutes`，该路由上的未完成词条仍可领取。`requiresInteraction: true` 表示需要新的操作，请按 `guidance` 打开菜单、弹窗或切换页签。`done: true` 时检查 `reason`，区分队列已空（`queue_empty`）和时间已到（`deadline_reached`）。
 
+`done: true` 时，`remainingKeys` 列出当前仍为 `pending`、`running`、`needs_agent`、`needs_manual` 或 `failed` 的 Key。请遵守用户指定的截止时间和停止要求。若只是工具默认时限已到，待自动任务结束后，仍应在原会话[逐条补采与核对](#逐条补采与核对)。
+
 `routeBatch.sourceFiles` 列出可供定位的项目相对路径。`routeBatch.tasks[].locations` 每个样本最多给出三处文件和行号，`match` 为 `literal`（字面量）或 `dynamic`（动态前缀）。扫描每批最多 12 个 Key，限 512 个候选文件和 4 MB。线索可能不完整或包含无关字符串，仍需阅读实际调用处。
 
 ### 复杂界面交互计划
@@ -224,13 +226,54 @@ collect-i18n agent next --session <session-id>
 | 步骤 | 参数与用途 |
 | --- | --- |
 | `waitForMock` | 等待指定 `id` 返回模拟响应。`count` 默认 1，可设为 1 到 100。规则设为 `once` 时只能等 1 次 |
+| `waitForMockPending` | 等待指定 `id` 的必需请求已匹配且响应仍在延迟中。规则须设正数 `delayMs`，等待步骤可设 `timeoutMs` |
 | `waitForLocator` | 等待 `locator` 对应的元素可见。接口已返回时，组件可能尚未挂载 |
-| `drag` | 从 `from` 拖至 `to`，默认从元素中心开始。若指定另一个定位器 `target`，`to` 相对该目标计算，省略时落在其中心。`steps` 默认 16，可设为 1 到 100 |
+| `focus`、`blur` | 让 `locator` 定位的控件获得或失去焦点，可设 `timeoutMs` |
+| `keyDown`、`keyUp` | 按住并释放同一个 `key`，可选 `Shift`、`Control`、`Alt`、`Meta`、`Space`。`keyDown` 可用 `locator` 先聚焦，可设 `timeoutMs` |
+| `drag` | 从 `from` 拖至 `to` 并松手，默认从元素中心开始。若指定另一个定位器 `target`，`to` 相对该目标计算，省略时落在其中心。`steps` 默认 16，可设为 1 到 100 |
+| `mouseDown` | 在 `locator` 内的 `position` 按住鼠标左键，省略位置时取元素中心 |
+| `mouseMove` | 按住左键移到 `locator` 内的 `position`（默认中心），或从上次指针位置移动 `deltaX`、`deltaY`（至少一项非零）。两种写法不能混用。`steps` 默认 16，可设为 1 到 100 |
+| `mouseUp` | 在当前位置松开左键，无参数 |
 | `hoverAt`、`clickAt` | 悬停或单击元素内指定的 `position` |
 | `doubleClick`、`rightClick` | 双击或右键。`position` 省略时取元素中心 |
 | `wheel` | 在 `position` 或元素中心滚动。必填 `deltaY`，可选 `deltaX`，两者范围均为 −5000 到 5000，至少一项非零 |
 
-每个手势都要指定 `locator`。坐标用 `{"x":100,"y":80}` 表示相对元素外边框左上角的 CSS 像素，依据页面渲染尺寸计算。拖拽前要确保两端同时在视口内且未被遮挡。复杂界面可在关键状态加入 `{"type":"capture"}` 采集其他可见词条，最后用 `waitForKey` 等待目标。
+除相对位移的 `mouseMove` 和 `mouseUp` 外，鼠标手势都要指定 `locator`。坐标用 `{"x":100,"y":80}` 表示相对元素外边框左上角的 CSS 像素，依据页面渲染尺寸计算。拖拽前要确保两端同时在视口内且未被遮挡。
+
+#### 在提示消失前截图
+
+悬停提示、临时弹窗、Toast 和分页内容出现后，先用 `waitForKey` 等待主 Key，再执行 `{"type":"capture"}`，然后才移开鼠标、关闭弹窗或翻页。计划保留首次成功截到主 Key 的图片，同时可批量采集其他可见词条。如果同一 Key 在更早的状态也可见，请把首次 `capture` 留到目标状态。未提前截到主图时，仍需在计划结束时显示目标。
+
+聚焦才出现的提示用 `focus → waitForKey → capture → blur`。失焦才触发的校验用 `focus → fill → blur → waitForKey → capture`。需要按住按键时，按下和释放必须在同一计划内成对出现，一次只能按住一个键。按住期间可悬停、等待、截图或分步拖拽。最后的 `keyUp` 会在释放前检查目标。
+
+#### 在松手前截图
+
+有些组件在 `node:moving` 时显示落点提示，在 `node:moved` 时立即隐藏。如果最后一个交互是 `drag` 且目标在拖动前不可见，采集器会在松手前尝试截取目标。最后一个交互是 `mouseUp` 或 `explore` 中的画布平移时也会尝试。后面可以跟 `capture` 或等待同一目标的 `waitForKey`。若按住期间未取得主图，仍会在操作结束后采集目标。
+
+需要中途停留、分段移动或等待异步提示时，把按下、移动、等待、截图和松手写进同一个计划。下面的示例从测试节点中心向右移动 120、向下移动 40 个 CSS 像素，等目标出现后立即截图。
+
+```json
+{
+  "version": 1,
+  "targetKey": "diagram.layerDropHint",
+  "route": "/diagram",
+  "steps": [
+    { "type": "mouseDown", "locator": { "kind": "testId", "value": "demo-node" } },
+    { "type": "mouseMove", "deltaX": 120, "deltaY": 40 },
+    { "type": "waitForKey", "key": "diagram.layerDropHint" },
+    { "type": "capture" },
+    { "type": "mouseUp" }
+  ]
+}
+```
+
+根据项目替换路由、两处 Key、节点定位器和位移，保存为 `.collect-i18n/plans/drop-hint.json`。若已知目标区域，也可将移动步骤换成 `{"type":"mouseMove","locator":{"kind":"testId","value":"drop-zone"}}`。松手可能提交落点，请只在隔离环境中使用可还原的测试数据。
+
+```bash
+collect-i18n run --key diagram.layerDropHint --plan-file .collect-i18n/plans/drop-hint.json
+```
+
+`mouseDown` 与 `mouseUp` 必须在同一计划内成对出现，不能重复按下或跨命令保持按下。两者之间只允许 `mouseMove`、等待步骤和 `capture`。`mouseDown` 和 `mouseMove` 可设置 `timeoutMs`（100 到 30000 毫秒）。需要按住 Shift 拖动时，在上述 `mouseDown` 之前插入 `{"type":"keyDown","key":"Shift"}`，在 `mouseUp` 之后加上 `{"type":"keyUp","key":"Shift"}`。先松鼠标再松键盘，主图已保存时无需再次等待提示。
 
 ### 按业务数据模拟接口
 
@@ -264,9 +307,32 @@ collect-i18n run --key form.overdue --plan-file .collect-i18n/plans/overdue.json
 - 每个计划上限 30 条规则，ID 必须唯一。按声明顺序使用第一条匹配规则，具体条件放在宽泛规则之前。`once: true` 只返回一次模拟响应。
 - 以 `/` 开头的路径中，`*` 匹配单个路径段内的字符，`**` 可跨段。未指定查询条件时忽略查询参数。`/api/orders?page=2` 或 `"query":{"page":"2"}` 都要求包含该参数，允许额外参数，顺序不限。其他 URL 模式匹配含查询串的完整 URL，`*` 不跨过 `?`，`**` 可跨过。
 - `requestBody` 匹配发出的请求，`body` 指定返回的响应。JSON 对象只核对指定字段，包括嵌套字段。数字和字符串须区分，数组长度和顺序必须一致。对于 `application/x-www-form-urlencoded` 表单，指定字符串字段和值。
-- 规则默认必需。只对可能因缓存而跳过且与目标条件无关的辅助请求使用 `optional: true`。必需规则未全部命中时跳过中途的 `capture`。成功后检查 `run` 的 `interactions[].mockHits`，或 `agent execute` 和 `manual capture` 的 `evidence.mockHits`。已采集或跳过的任务不会验证新场景。
+- 规则默认必需。只对可能因缓存而跳过且与目标条件无关的辅助请求使用 `optional: true`。除下述加载提示外，请在必需响应全部返回后再执行 `capture`。成功后检查 `run` 的 `interactions[].mockHits`，或 `agent execute` 和 `manual capture` 的 `evidence.mockHits`。已采集或跳过的任务不会验证新场景。
 - 失败时查看 `run` 的 `interactions[].details` 或 `agent execute` 的 `error.details`。先看 `failedStep` 确定中断位置，再看 `mockHits` 和 `requests` 的请求方法、脱敏路径和匹配提示。若目标请求没发出，查前置数据、缓存和入口操作。请求发出但规则没命中时，查路径、方法、参数、请求体和规则顺序。全部命中仍找不到 Key 时，核对响应结构、字段类型和父级显示条件，再修正计划。
 - 单独执行 CLI 时需提供计划。Skill 和 DSH 可指导模型根据项目源码编写计划。Studio 的「请求 Mock」也支持添加多条规则并配合点击、悬停使用。未匹配的请求会正常发出，请遵守[测试环境要求](security-and-limitations.md#请求-mock)。
+
+#### 在请求返回前截图
+
+若只在读取数据时显示“加载中”，给对应必需规则设置 `delayMs`（1 到 10000 毫秒）。触发请求后用 `waitForMockPending` 等待请求进入延迟期，趁提示可见时截图，最后用 `waitForMock` 确认响应已经返回。一次只针对一个未返回的请求，其他必需响应应在截图前返回。只有该请求实际返回后才接受截图。只截实际可见的提示，不采集遮罩下的内容。
+
+```json
+{
+  "version": 1,
+  "targetKey": "orders.loading",
+  "route": "/orders",
+  "mocks": [
+    { "id": "search", "method": "GET", "url": "/api/orders/search",
+      "delayMs": 4000, "body": { "data": { "rows": [], "total": 0 } } }
+  ],
+  "steps": [
+    { "type": "click", "locator": { "kind": "testId", "value": "search-orders" } },
+    { "type": "waitForMockPending", "id": "search" },
+    { "type": "waitForKey", "key": "orders.loading" },
+    { "type": "capture" },
+    { "type": "waitForMock", "id": "search" }
+  ]
+}
+```
 
 ### `agent submit`
 
@@ -299,6 +365,15 @@ collect-i18n finalize --session <session-id>
 ```
 
 在 `pending` 和 `running` 均归零且不再执行 Agent 计划后调用。剩余的 `needs_agent` 转为 `needs_manual`，已有截图保留。返回 `settled`、`keys` 和更新后的 `status`。未观察到目标不能证明词条已废弃，勿据此删除语言包内容。
+
+### 逐条补采与核对
+
+**必须全力完成选定范围内的截图采集。** 不能因为数据构造量大、路径深、交互复杂、首轮失败或已有较高覆盖率而停下。`queue_empty` 只说明 Agent 队列已空，`needs_manual` 仍可通过 CLI 自动补采。
+
+1. 对照会话范围、`remainingKeys`、`status` 和最新 HTML 的 Key Path 列找出所有缺图项，包括此前已进入人工队列的词条。`finalize` 的 `keys.needsManual` 只列出本次转入人工队列的词条。
+2. 按界面和渲染条件分组，复用入口和共同数据。沿调用链构造关联记录和接口响应，分开执行互斥的状态。逐层打开弹窗、切换页签、翻页，在关键状态用 `capture` 批量采集，短暂提示要在消失前截图。
+3. 失败时检查 `failedStep`、`requests`、`mockHits` 和语言诊断，修正首个不满足的条件再试。Agent 机会用完后，在同一会话用 `manual capture --session <id> --key <key> --plan-file <json>` 执行修正后的计划。每轮补采后重新 `export`，核对各 Key 的可见标记、中文界面、目标高亮和实际截图。
+4. 一个词条受阻时继续处理其他词条。尊重用户设定的时限和授权范围，禁止伪造标记、修改业务代码、绕过权限或写入真实业务数据。仅在确无安全可行的采集路径时保留缺图项，逐条报告 Key、渲染条件、已尝试操作、失败依据和仍缺的条件。
 
 ## 人工采集
 
@@ -479,7 +554,7 @@ collect-i18n run --json --locale-file "$LOCALE_FILE" --key "$KEY"
 - **语言与登录** 采集器预设 `browser.locale`（默认 `zh-CN`），并在导航前重设 `browser.localeCookie`。`browser.cookies` 可加入非敏感 Cookie。需要登录时配置 `browser.login` 的路径和选择器，凭据建议用 `COLLECT_I18N_LOGIN_USERNAME`、`COLLECT_I18N_LOGIN_PASSWORD` 提供。登录失败时待处理任务转入 Agent 队列并记录原因。
 - **识别与清理** 采集器按完整 Key 标记识别节点。解码后清理文本和展示属性里的标记，包括 `aria-label`、`aria-description`、`aria-placeholder`、`aria-valuetext`、`title` 和 `placeholder`。Key 与节点的对应关系保留在内存中。可编辑表单的实时值只读，避免改变输入内容或光标。
 - **自动交互** 自动采集会滚动页面、展开树和下拉面板，并逐层尝试打开详情和弹窗、悬停菜单或提示、切换页签。默认最多尝试 16 次通用交互，路径较深时可将 `browser.sweep.maxInteractions` 调至 1 到 60 之间。`browser.sweep.enabled: false` 关闭控件和交互扫描，`interactionEnabled: false` 仅关闭通用交互扫描。`unsafeButtonPattern` 可补充要跳过的按钮文字正则。
-- **画布平移** 默认尝试平移采用 `cursor: grab` 的画布和常见流程图、地图背景。自定义背景可设置 `browser.sweep.panSelector`，例如 `".diagram .pan-background"`。请使用隔离测试环境，仅匹配已确认可安全平移的背景。设置 `browser.sweep.canvasPan: false` 可关闭自动平移。
+- **画布平移** 默认尝试平移采用 `cursor: grab` 的画布和常见流程图、地图背景，松手前也会检查可见词条。自定义背景可设置 `browser.sweep.panSelector`，例如 `".diagram .pan-background"`。请使用隔离测试环境，仅匹配已确认可安全平移的背景。触发提示需要拖动特定节点时，请使用[分步拖拽计划](#在松手前截图)。设置 `browser.sweep.canvasPan: false` 可关闭自动平移。
 - **控件适配** `browser.sweep` 下可覆盖 `treeExpandSelector`、`paginationNextSelector`、`deepWidgetSelector`、`closePopperSelector`。`browser.controls` 下可用 `dropdownOptionSelector`、`dialogSelector`、`toastHostSelector` 追加控件选择器。
 - **无障碍文案和原生提示** 命中可见控件的 `aria-label`、`aria-description`、`aria-placeholder`、`aria-valuetext`、`aria-roledescription`、`aria-braillelabel`、`aria-brailleroledescription`、`alt` 或 `title` 时，截图会在高亮框旁标出属性名和当前原文。浏览器原生气泡不在网页截图范围内。每张图只标注目标 Key 对应的属性，标注对辅助技术隐藏，截图后自动移除。若属性或文案在截图期间改变，采集器会丢弃本次截图。`aria-labelledby` 和 `aria-describedby` 引用的元素 ID 不作为文案。
 - **同一 Key 的多个来源** 若同一 Key 已有视口内可见的页面文本（如组件的 Tooltip），优先高亮页面文本。仅悬停后才渲染的组件提示可用 `--hover` 触发。
