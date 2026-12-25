@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ViteDevServer } from "vite";
 import { discoverLocaleFiles } from "@collect-i18n/analyzer";
 import { collectI18nKeyPlugin, verifyExistingViteServer } from "@collect-i18n/vite-vue";
-import { BrowserCollector, collectorErrorCode, isBrowserGoneError, parseTriggerPlan, type MockHit, type MockRule } from "@collect-i18n/runner";
+import { BrowserCollector, CollectorError, collectorErrorCode, isBrowserGoneError, parseTriggerPlan, type MockHit, type MockRule } from "@collect-i18n/runner";
 import { exportTranslationWorkbook, htmlPathForWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
 import type { ProjectConfig } from "@collect-i18n/core";
 import { resolveBrowserSettings } from "./config.js";
@@ -369,7 +369,14 @@ export class LocalService {
 
     this.http = createHttpServer((request, response) => {
       void this.route(request, response).catch((error) => {
-        sendJson(response, 500, { ok: false, error: { code: "service_error", message: error instanceof Error ? error.message : String(error) } });
+        if (error instanceof CollectorError && error.details.failedStep) {
+          const { failedStep, mockHits, requests } = error.details;
+          sendJson(response, 422, { ok: false, error: {
+            code: error.code, message: describeFailure(error), details: { failedStep, mockHits, requests },
+          } });
+        } else {
+          sendJson(response, 500, { ok: false, error: { code: "service_error", message: error instanceof Error ? error.message : String(error) } });
+        }
       });
     });
     await new Promise<void>((done, reject) => {
@@ -442,6 +449,7 @@ export class LocalService {
     const languageSettings = this.store!.sessionLocaleSettings(sessionId);
     const browser = await resolveBrowserSettings(config, languageSettings);
     const collector = new BrowserCollector({
+      sweep: browser.sweep,
       baseUrl: this.appUrl,
       viteBase: this.viteBase,
       hashRouter: routerMode === "hash",
@@ -604,16 +612,18 @@ export class LocalService {
       // For unknown keys, probe the remaining discovered routes once.
       const waiting = discoveredRoutes.length ? store.listAllTasks(sessionId, ["pending"]) : [];
       const scheduled = new Set(waiting.map(task => this.reliableRoute(task)));
-      const extraRoutes = waiting.some(task => !task.routeHints.length)
+      const unassigned = new Set(waiting.filter(task => !task.routeHints.length).map(task => task.id));
+      const extraRoutes = unassigned.size
         ? discoveredRoutes.filter(candidate => !scheduled.has(candidate) && (!login || candidate !== loginRoutePath))
         : [];
       if (extraRoutes.length > 0 && store.listTaskSummaries(sessionId, ["pending"]).length > 0) {
         for (const extraRoute of extraRoutes) {
           if (this.manualActive || this.stopping) break;
-          if (store.listTaskSummaries(sessionId, ["pending"]).length === 0) break;
+          const remaining = store.listTaskSummaries(sessionId, ["pending"]).filter(task => unassigned.has(task.id));
+          if (!remaining.length) break;
           try {
             await this.exclusive(() => this.withBrowser(sessionId, async (activeCollector) => {
-              await this.captureDeterministicRoute(sessionId, activeCollector, extraRoute, []);
+              await this.captureDeterministicRoute(sessionId, activeCollector, extraRoute, [], remaining);
             }));
           } catch (error) {
             if (this.stopping) break;
@@ -707,6 +717,9 @@ export class LocalService {
     collector: BrowserCollector,
     route: string,
     group: readonly TaskPoolEntry[],
+    // Keys without reliable hints are goals on discovered routes. Never
+    // demote them here, since their actual route may still be ahead.
+    exploratoryGoals: readonly TaskPoolEntry[] = [],
   ): Promise<number> {
     const store = this.store!;
     let newlyCaptured = 0;
@@ -763,13 +776,11 @@ export class LocalService {
     if (sweepEnabled && candidates.some((task) => !handledKeys.has(task.keyPath))) {
       newlyCaptured += await this.captureWidgetSweptVisible(sessionId, collector, group, handledKeys);
     }
-    // R8: bounded interaction sweep (tabs, then buttons) — clicks one target
-    // per round, batch-captures whatever mounts (toasts, dialogs, panels),
-    // and dismisses overlays before the next round. Component-agnostic:
-    // driven by ARIA roles and native buttons only.
+    // R8: explore nested surfaces and capture each state before leaving it.
     const interactionSweepEnabled = this.options.config.browser.sweep?.interactionEnabled !== false;
-    if (sweepEnabled && interactionSweepEnabled && candidates.some((task) => !handledKeys.has(task.keyPath))) {
-      newlyCaptured += await this.captureInteractionSweptVisible(sessionId, collector, group, handledKeys);
+    const goals = group.length ? group : exploratoryGoals;
+    if (sweepEnabled && interactionSweepEnabled && goals.some((task) => !handledKeys.has(task.keyPath))) {
+      newlyCaptured += await this.captureInteractionSweptVisible(sessionId, collector, group, handledKeys, goals);
     }
     // Final pass: keys the batches never resolved. The per-key fallback is
     // a short waitForKey (1-2s) cadence bounded per visit: a route with
@@ -844,7 +855,6 @@ export class LocalService {
     group: readonly TaskPoolEntry[],
     handledKeys: Set<string>,
     visibleKeys: Set<string>,
-    beforeBatch?: () => Promise<void>,
   ): Promise<{ captured: number; candidates: number; aborted: boolean }> {
     const store = this.store!;
     const groupIds = new Set(group.map((task) => task.id));
@@ -852,7 +862,6 @@ export class LocalService {
       .filter((task) => !handledKeys.has(task.keyPath) && visibleKeys.has(task.keyPath));
     let captured = 0;
     if (notYetHandled.length === 0) return { captured, candidates: 0, aborted: false };
-    if (beforeBatch) await beforeBatch();
     const results = await collector.captureDeterministicBatch(notYetHandled.map((task) => task.keyPath));
     const byKey = new Map(results.map((result) => [result.key, result]));
     for (const task of notYetHandled) {
@@ -940,39 +949,25 @@ export class LocalService {
     return newlyCaptured;
   }
 
-  /**
-   * R8: bounded interaction sweep pass. Each round clicks ONE swept target
-   * (ARIA tab or native button), gives transient content a short window,
-   * batch-captures newly mounted keys (any pool incl. needs_manual), then
-   * dismisses overlays so the next round starts from a clean surface.
-   */
+  /** An intermediate step may reveal a control without any new translations.
+   * Bound the whole walk, not the number of consecutive untranslated steps. */
   private async captureInteractionSweptVisible(
     sessionId: string,
     collector: BrowserCollector,
     group: readonly TaskPoolEntry[],
     handledKeys: Set<string>,
+    goals: readonly TaskPoolEntry[],
   ): Promise<number> {
-    const maxRounds = 10;
+    const maxRounds = this.options.config.browser.sweep?.maxInteractions ?? 16;
     let newlyCaptured = 0;
-    let idleRounds = 0;
-    for (let round = 1; round <= maxRounds; round += 1) {
-      if (this.manualActive) return newlyCaptured;
-      const clicked = await collector.interactionSweepStep(this.options.config.browser.sweep?.unsafeButtonPattern);
-      if (!clicked) break;
-      await new Promise((done) => setTimeout(done, 400));
-      const visibleNow = new Set(this.inspectionMountedKeys(await collector.inspectRuntimeSettled(800, 1_200, 250)));
-      const outcome = await this.captureVisibleSummaries(
-        sessionId, collector, group, handledKeys, visibleNow,
-        () => collector.dismissOverlays(),
-      );
+    for (let round = 0; round < maxRounds; round++) {
+      if (this.manualActive || this.stopping || goals.every(task => handledKeys.has(task.keyPath))) break;
+      if (!await collector.interactionSweepStep()) break;
+      const visible = this.inspectionMountedKeys(await collector.inspectRuntimeSettled(2_000, 1_200, 250));
+      if (this.manualActive || this.stopping) break;
+      const outcome = await this.captureVisibleSummaries(sessionId, collector, group, handledKeys, new Set(visible));
       newlyCaptured += outcome.captured;
-      if (outcome.aborted) return newlyCaptured;
-      if (outcome.candidates === 0) {
-        idleRounds += 1;
-        if (idleRounds >= 3) break;
-        continue;
-      }
-      idleRounds = 0;
+      if (outcome.aborted) break;
     }
     return newlyCaptured;
   }
@@ -1015,6 +1010,7 @@ export class LocalService {
       // checkpoint captures so a consistently low-yield route is skipped
       // instead of grinding every anchor on it to needs_manual.
       this.recordRouteCapture(task.sessionId, task.keyPath, additionalEvidence.length);
+      if (error instanceof CollectorError && error.details.failedStep) throw error;
       throw new Error(failure);
     } finally {
       this.kickDeterministicQueue(task.sessionId);
@@ -1104,7 +1100,7 @@ export class LocalService {
             // Install mocks before the first request on a fresh page.
             if (plan) manualPlan = { ...plan, route };
             else await collector.open(route);
-          } else if (plan?.mocks.length && plan.steps[0]?.type === "waitForKey") {
+          } else if (plan?.mocks.length && ["waitForKey", "waitForMock", "waitForLocator", "explore"].includes(plan.steps[0]!.type)) {
             // A data-only Studio plan with no route must re-fetch the current
             // page. Action-first manual plans may depend on an open dialog.
             manualPlan = { ...plan, route: collector.activePage.url() };
@@ -1121,6 +1117,7 @@ export class LocalService {
     } catch (error) {
       const reason = describeFailure(error);
       if (generation === this.manualGeneration) store.markTask(task.id, "needs_manual", reason, ["needs_manual"]);
+      if (error instanceof CollectorError && error.details.failedStep) throw error;
       throw new Error(reason);
     } finally {
       if (generation === this.manualGeneration) {

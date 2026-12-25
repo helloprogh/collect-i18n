@@ -97383,6 +97383,9 @@ var ProjectConfigSchema = external_exports.object({
     sweep: external_exports.object({
       enabled: external_exports.boolean().default(true),
       interactionEnabled: external_exports.boolean().default(true),
+      maxInteractions: external_exports.number().int().min(1).max(60).optional(),
+      canvasPan: external_exports.boolean().optional(),
+      panSelector: external_exports.string().min(1).max(300).optional(),
       unsafeButtonPattern: external_exports.string().min(1).max(500).optional(),
       treeExpandSelector: external_exports.string().min(1).max(300).optional(),
       paginationNextSelector: external_exports.string().min(1).max(300).optional(),
@@ -97463,6 +97466,9 @@ var MockRuleSchema = external_exports.object({
   id: external_exports.string().min(1).max(100),
   url: external_exports.string().min(1).max(1e3),
   method: external_exports.string().max(20).transform((value) => value.toUpperCase()).optional(),
+  query: external_exports.record(external_exports.string(), external_exports.string()).optional(),
+  requestBody: external_exports.record(external_exports.string(), external_exports.unknown()).optional(),
+  optional: external_exports.boolean().optional(),
   status: external_exports.number().int().min(100).max(599).default(200),
   headers: external_exports.record(external_exports.string(), external_exports.string()).optional(),
   body: external_exports.unknown().optional(),
@@ -97520,6 +97526,10 @@ var PlanTargetStepSchema = external_exports.object({
   locator: PlanLocatorSchema,
   timeoutMs: external_exports.number().int().min(100).max(3e4).optional()
 });
+var PointSchema = external_exports.object({
+  x: external_exports.number().min(0).max(1e5),
+  y: external_exports.number().min(0).max(1e5)
+}).strict();
 var PlanStepSchema = external_exports.discriminatedUnion("type", [
   external_exports.object({ type: external_exports.literal("goto"), path: external_exports.string().min(1).max(1e3) }).strict(),
   external_exports.object({ type: external_exports.literal("click"), ...PlanTargetStepSchema.shape }).strict(),
@@ -97527,6 +97537,33 @@ var PlanStepSchema = external_exports.discriminatedUnion("type", [
   external_exports.object({ type: external_exports.literal("press"), ...PlanTargetStepSchema.shape, key: external_exports.string().min(1).max(50) }).strict(),
   external_exports.object({ type: external_exports.literal("select"), ...PlanTargetStepSchema.shape, value: external_exports.string().max(1e3) }).strict(),
   external_exports.object({ type: external_exports.literal("hover"), ...PlanTargetStepSchema.shape }).strict(),
+  external_exports.object({ type: external_exports.literal("hoverAt"), ...PlanTargetStepSchema.shape, position: PointSchema }).strict(),
+  external_exports.object({ type: external_exports.literal("clickAt"), ...PlanTargetStepSchema.shape, position: PointSchema }).strict(),
+  external_exports.object({ type: external_exports.literal("doubleClick"), ...PlanTargetStepSchema.shape, position: PointSchema.optional() }).strict(),
+  external_exports.object({ type: external_exports.literal("rightClick"), ...PlanTargetStepSchema.shape, position: PointSchema.optional() }).strict(),
+  external_exports.object({
+    type: external_exports.literal("drag"),
+    ...PlanTargetStepSchema.shape,
+    from: PointSchema.optional(),
+    target: PlanLocatorSchema.optional(),
+    to: PointSchema.optional(),
+    steps: external_exports.number().int().min(1).max(100).optional()
+  }).strict().refine((step) => step.to || step.target, "drag requires to or target"),
+  external_exports.object({
+    type: external_exports.literal("wheel"),
+    ...PlanTargetStepSchema.shape,
+    position: PointSchema.optional(),
+    deltaX: external_exports.number().min(-5e3).max(5e3).optional(),
+    deltaY: external_exports.number().min(-5e3).max(5e3)
+  }).strict().refine((step) => step.deltaX || step.deltaY, "wheel requires a nonzero delta"),
+  external_exports.object({ type: external_exports.literal("waitForLocator"), ...PlanTargetStepSchema.shape }).strict(),
+  external_exports.object({
+    type: external_exports.literal("waitForMock"),
+    id: MockRuleSchema.shape.id,
+    count: external_exports.number().int().min(1).max(100).optional(),
+    timeoutMs: PlanTargetStepSchema.shape.timeoutMs
+  }).strict(),
+  external_exports.object({ type: external_exports.literal("explore"), maxSteps: external_exports.number().int().min(1).max(60).optional() }).strict(),
   external_exports.object({ type: external_exports.literal("wait"), milliseconds: external_exports.number().int().min(0).max(5e3) }).strict(),
   external_exports.object({ type: external_exports.literal("waitForKey"), key: external_exports.string().min(1).max(500), timeoutMs: external_exports.number().int().min(100).max(6e4).optional() }).strict(),
   external_exports.object({ type: external_exports.literal("waitForText"), text: external_exports.string().min(1).max(500), timeoutMs: external_exports.number().int().min(100).max(3e4).optional() }).strict(),
@@ -97538,9 +97575,23 @@ var TriggerPlanSchema = external_exports.object({
   targetKey: external_exports.string().min(1).max(500),
   route: external_exports.string().min(1).max(1e3).optional(),
   mocks: MockRulesSchema.default([]),
-  steps: external_exports.array(PlanStepSchema).min(1).max(40),
+  steps: external_exports.array(PlanStepSchema).min(1).max(40).optional(),
   rationale: external_exports.string().max(1e3).optional()
-}).strict();
+}).strict().transform((plan, ctx) => {
+  if (!plan.steps && !plan.mocks.length) {
+    ctx.addIssue({ code: "custom", path: ["steps"], message: "Specify steps or a nonempty mock scenario" });
+    return external_exports.NEVER;
+  }
+  return { ...plan, steps: plan.steps ?? [{ type: "explore" }] };
+}).superRefine((plan, ctx) => {
+  plan.steps.forEach((step, index2) => {
+    if (step.type !== "waitForMock") return;
+    const rule = plan.mocks.find((mock) => mock.id === step.id);
+    if (!rule || rule.once && (step.count ?? 1) > 1) {
+      ctx.addIssue({ code: "custom", path: ["steps", index2], message: "waitForMock requires a known rule and reachable count" });
+    }
+  });
+});
 var SessionStatusSchema = external_exports.enum([
   "running",
   "stopped",
@@ -99577,6 +99628,226 @@ var triggerPlanSchema = TriggerPlanSchema;
 function parseTriggerPlan(value) {
   return triggerPlanSchema.parse(value);
 }
+function nextInteraction(page, id, options) {
+  return page.evaluate(({ id: id2, options: options2 }) => {
+    const unsafe = /删除|移除|销毁|清空|清除|付款|转账|下单|退款|开通|充值|扣款|结算|结账|拒绝|解绑|绑定|安装|卸载|重启|恢复|同步|导入|批量操作|归档|作废|注销|退出|登出|确定|确认|保存|提交|支付|重置|发送|购买|发布|撤销|授权|审批|同意|执行|运行|上传|导出|下载|启用|停用|关闭|取消|\b(?:delete|remove|destroy|confirm|ok|submit|save|send|pay|purchase|checkout|refund|transfer|clear|approve|reject|sync|import|install|uninstall|restart|restore|archive|publish|reset|grant|run|execute|upload|download|export|enable|disable|close|cancel|log\s*out|sign\s*out)\b/i;
+    const customUnsafe = options2.unsafeButtonPattern ? new RegExp(options2.unsafeButtonPattern, "i") : void 0;
+    const ignored = '[data-collect-i18n-ignore], [inert], [hidden], [disabled], [aria-disabled="true"], [aria-hidden="true"]';
+    const visible = (el) => !!el.getClientRects().length && !el.closest(ignored) && getComputedStyle(el).visibility === "visible" && getComputedStyle(el).opacity !== "0";
+    const dialog = '[aria-haspopup="dialog"], [popovertarget], [command="show-modal"], [data-bs-toggle="modal"]';
+    const hover = '[aria-haspopup="menu"], [aria-haspopup="true"], [data-trigger~="hover"], [data-bs-trigger~="hover"], [data-bs-toggle="tooltip"], .el-tooltip__trigger, .ant-dropdown-trigger';
+    const layerSelector = 'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"], .el-dialog, .el-drawer, .ant-modal, .ant-drawer-content, .n-modal, .arco-modal';
+    const layers = [...document.querySelectorAll(layerSelector)].filter((el) => {
+      if (!visible(el)) return false;
+      if (!el.matches('[role="menu"]')) return true;
+      return ["fixed", "absolute"].includes(getComputedStyle(el).position) || el.closest("[popover], .el-popper, .ant-dropdown, [data-popper-placement]") !== null;
+    });
+    const layer = layers.reverse().find((el) => {
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return hit && el.contains(hit);
+    }) ?? layers[0];
+    const root = layer ?? document;
+    const buttons = 'button, [role="button"]';
+    const tabs = '[role="tab"], details:not([open]) > summary, [aria-expanded="false"][aria-controls]';
+    const all = [dialog, hover, tabs, buttons, "[aria-describedby]", "[aria-controls]", '[role="menuitem"]'].join(", ");
+    let chosen;
+    for (const el of root.querySelectorAll(all)) {
+      if (!(el instanceof HTMLElement) || el.hasAttribute("data-ci18n-ix-swept") || !visible(el)) continue;
+      if (el.parentElement?.closest('button, a[href], label, [role="button"], [role="menuitem"], [role="tab"], summary')) continue;
+      if (el.matches('label, input, select, textarea, [contenteditable="true"], [role="switch"], [role="checkbox"], [role="radio"]')) continue;
+      if (el.matches('[aria-expanded="true"], [aria-selected="true"], [type="submit"], [type="reset"], [formaction], a[href]')) continue;
+      if (el instanceof HTMLButtonElement && el.form && el.type !== "button") continue;
+      const references = (attribute) => (el.getAttribute(attribute) || "").split(/\s+/).filter(Boolean).map((ref) => document.getElementById(ref));
+      const labels = [
+        el.getAttribute("aria-label"),
+        el.title,
+        el.textContent,
+        ...references("aria-labelledby").map((node) => node?.textContent)
+      ].map((text2) => text2?.replace(/[\u2060-\u2064]/g, "").trim()).filter(Boolean);
+      if (labels.some((label) => label && (unsafe.test(label) || customUnsafe?.test(label)))) continue;
+      const opener = el.matches(dialog) || references("aria-controls").some((node) => node?.matches('dialog, [role="dialog"]'));
+      const tooltip = el.matches(hover) || references("aria-describedby").some((node) => node?.matches('[role="tooltip"]'));
+      const navigation = el.matches(buttons + ', [role="menuitem"]') && labels.some((label) => label && /详情|查看|更多|展开|高级|预览|明细|帮助|下一步|\b(?:view|details|more|expand|advanced|preview|help|next)\b/i.test(label));
+      const rank = opener ? 0 : tooltip ? 1 : navigation ? 2 : el.matches(tabs) ? 3 : 4;
+      if (rank === 4 && (layer || !el.matches(buttons) || !labels.length)) continue;
+      if (layer?.matches('[role="alertdialog"]') && rank !== 1) continue;
+      if (chosen && chosen.rank <= rank) continue;
+      chosen = { element: el, action: rank === 1 ? "hover" : "click", rank };
+      if (rank === 0) break;
+    }
+    if (options2.canvasPan !== false && (!chosen || chosen.rank >= 4)) {
+      const base = "canvas, .vue-flow__pane, .react-flow__pane, .leaflet-container";
+      const selector = options2.panSelector ? base + ", " + options2.panSelector : base;
+      for (const el of root.querySelectorAll(selector)) {
+        if (!visible(el) || el.closest('[draggable="true"], button, a, input, textarea, [role="button"], [contenteditable="true"]')) continue;
+        if (getComputedStyle(el).cursor !== "grab" && !(options2.panSelector && el.matches(options2.panSelector))) continue;
+        const index2 = Number(el.getAttribute("data-ci18n-pan") || 0);
+        const direction = [[-1, 0], [2, 0], [-1, 0], [0, -1], [0, 2], [0, -1]][index2];
+        if (!direction) continue;
+        const r = el.getBoundingClientRect();
+        const left = Math.max(r.left, 0), top = Math.max(r.top, 0);
+        const w = Math.min(innerWidth, r.right) - left, h = Math.min(innerHeight, r.bottom) - top;
+        if (w < 100 || h < 70) continue;
+        const x = left + w / 2, y = top + h / 2;
+        const dx = direction[0] * w * 0.19, dy = direction[1] * h * 0.19;
+        if (document.elementFromPoint(x - dx, y - dy) !== el || document.elementFromPoint(x + dx, y + dy) !== el) continue;
+        el.setAttribute("data-ci18n-pan", String(index2 + 1));
+        el.setAttribute("data-ci18n-ix-swept", id2);
+        return { action: "pan", from: { x: x - dx - r.x, y: y - dy - r.y }, to: { x: x + dx - r.x, y: y + dy - r.y } };
+      }
+    }
+    if (chosen) {
+      chosen.element.setAttribute("data-ci18n-ix-swept", id2);
+      return { action: chosen.action };
+    }
+    if (layer && !layer.hasAttribute("data-ci18n-escape") && !layer.matches('[role="alertdialog"]')) {
+      layer.setAttribute("data-ci18n-escape", id2);
+      return { action: "back" };
+    }
+    return null;
+  }, { id, options });
+}
+async function pointFor(locator, offset, timeout2) {
+  const point = await locator.evaluate((element, position) => {
+    const rect = element.getBoundingClientRect();
+    const { x, y } = position ?? { x: rect.width / 2, y: rect.height / 2 };
+    if (x < 0 || x >= rect.width || y < 0 || y >= rect.height) {
+      return `\u5750\u6807 (${x}, ${y}) \u8D85\u51FA\u5143\u7D20\u8303\u56F4 ${rect.width} \xD7 ${rect.height}`;
+    }
+    const clientX = rect.left + x;
+    const clientY = rect.top + y;
+    if (clientX < 0 || clientX >= innerWidth || clientY < 0 || clientY >= innerHeight) {
+      return `\u5750\u6807 (${clientX}, ${clientY}) \u8D85\u51FA\u89C6\u53E3\uFF0C\u9700\u8981\u5148\u6EDA\u52A8\u754C\u9762`;
+    }
+    let hit = document.elementFromPoint(clientX, clientY);
+    while (hit?.shadowRoot && !element.contains(hit)) {
+      const inner = hit.shadowRoot.elementFromPoint(clientX, clientY);
+      if (inner === hit) break;
+      hit = inner;
+    }
+    if (!hit || !element.contains(hit) || hit.matches("iframe,frame,embed,object") || window !== window.top) {
+      return `\u5750\u6807 (${x}, ${y}) \u672A\u547D\u4E2D\u76EE\u6807\uFF0C\u53EF\u80FD\u88AB\u906E\u6321\u6216\u88C1\u526A`;
+    }
+    return { x: clientX, y: clientY };
+  }, offset, { timeout: timeout2 });
+  if (typeof point === "string") throw new Error(point);
+  return point;
+}
+async function performGesture(page, step, locate, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  const remaining = () => {
+    const timeout2 = deadline - Date.now();
+    if (timeout2 <= 0) throw new Error(`${step.type} \u64CD\u4F5C\u8D85\u65F6 (${timeoutMs}ms)`);
+    return timeout2;
+  };
+  const source = locate(step.locator);
+  const target = step.type === "drag" && step.target ? locate(step.target) : source;
+  for (const locator of /* @__PURE__ */ new Set([source, target])) {
+    await locator.waitFor({ state: "visible", timeout: remaining() });
+    await locator.scrollIntoViewIfNeeded({ timeout: remaining() });
+  }
+  const offset = step.type === "drag" ? step.from : step.position;
+  const start = await pointFor(source, offset, remaining());
+  const mouse = page.mouse;
+  await mouse.move(start.x, start.y);
+  if (step.type === "hoverAt") return;
+  const current = await pointFor(source, offset, remaining());
+  if (current.x !== start.x || current.y !== start.y) {
+    throw new Error(`${step.type} \u64CD\u4F5C\u524D\u76EE\u6807\u4F4D\u7F6E\u53D1\u751F\u53D8\u5316\uFF0C\u8BF7\u7B49\u5F85\u754C\u9762\u7A33\u5B9A`);
+  }
+  switch (step.type) {
+    case "clickAt":
+      return mouse.click(start.x, start.y);
+    case "doubleClick":
+      return mouse.dblclick(start.x, start.y);
+    case "rightClick":
+      return mouse.click(start.x, start.y, { button: "right" });
+    case "wheel":
+      return mouse.wheel(step.deltaX ?? 0, step.deltaY);
+    case "drag": {
+      const end = await pointFor(target, step.to, remaining());
+      if (start.x === end.x && start.y === end.y) throw new Error("\u62D6\u62FD\u8D77\u70B9\u548C\u7EC8\u70B9\u4E0D\u80FD\u76F8\u540C");
+      const steps = step.steps ?? 16;
+      await mouse.down();
+      try {
+        for (let i = 1; i <= steps; i++) {
+          remaining();
+          await mouse.move(start.x + (end.x - start.x) * i / steps, start.y + (end.y - start.y) * i / steps);
+        }
+        if (target !== source) await mouse.move(end.x, end.y);
+      } finally {
+        await mouse.up();
+      }
+    }
+  }
+}
+function matchesGlob(pattern, text2, separator) {
+  const start = pattern.indexOf("*");
+  if (start < 0) return text2 === pattern;
+  if (!text2.startsWith(pattern.slice(0, start)) || !text2.endsWith(pattern.slice(pattern.lastIndexOf("*") + 1))) {
+    return false;
+  }
+  const prefixes = new Uint8Array(text2.length + 1);
+  prefixes[start] = 1;
+  for (let i = start; i < pattern.length; i++) {
+    if (pattern[i] === "*") {
+      const across = pattern[i + 1] === "*";
+      if (across) i++;
+      for (let end = start + 1; end <= text2.length; end++) {
+        if (prefixes[end - 1] && (across || text2[end - 1] !== separator)) prefixes[end] = 1;
+      }
+    } else {
+      for (let end = text2.length; end > start; end--) {
+        prefixes[end] = text2[end - 1] === pattern[i] ? prefixes[end - 1] : 0;
+      }
+      prefixes[start] = 0;
+    }
+  }
+  return prefixes[text2.length] === 1;
+}
+function hasFields(params, fields) {
+  return Object.entries(fields).every(([key, value]) => typeof value === "string" && params.has(key, value));
+}
+function includesJson(actual, expected) {
+  if (expected === null || typeof expected !== "object") return actual === expected;
+  if (Array.isArray(expected)) {
+    return Array.isArray(actual) && actual.length === expected.length && expected.every((item, index2) => includesJson(actual[index2], item));
+  }
+  if (!actual || typeof actual !== "object" || Array.isArray(actual)) return false;
+  return Object.entries(expected).every(([key, value]) => Object.hasOwn(actual, key) && includesJson(actual[key], value));
+}
+function matchesBody(request, expected) {
+  try {
+    const body = request.postData();
+    if (body == null) return false;
+    const mediaType = request.headers()["content-type"]?.split(";", 1)[0].trim().toLowerCase();
+    if (mediaType === "application/x-www-form-urlencoded") {
+      return hasFields(new URLSearchParams(body), expected);
+    }
+    return includesJson(JSON.parse(body), expected);
+  } catch {
+    return false;
+  }
+}
+function matchMock(rule, request) {
+  const raw = request.url();
+  const url2 = URL.parse(raw);
+  if (!url2) return "url";
+  const pathRule = rule.url.startsWith("/");
+  const queryAt = pathRule ? rule.url.indexOf("?") : -1;
+  const pattern = queryAt < 0 ? rule.url : rule.url.slice(0, queryAt);
+  if (!matchesGlob(pattern, pathRule ? url2.pathname : raw, pathRule ? "/" : "?")) return "url";
+  if (rule.method && rule.method !== request.method()) return "method";
+  if (queryAt >= 0) {
+    for (const [name, value] of new URLSearchParams(rule.url.slice(queryAt + 1))) {
+      if (!url2.searchParams.has(name, value)) return "query";
+    }
+  }
+  if (rule.query && !hasFields(url2.searchParams, rule.query)) return "query";
+  if (rule.requestBody && !matchesBody(request, rule.requestBody)) return "requestBody";
+  return void 0;
+}
 var han = new RegExp("\\p{Script=Han}", "u");
 var compact = (text2) => text2.normalize("NFKC").replace(/\s+/gu, "");
 function resolveLinks(source, catalog) {
@@ -99818,9 +100089,13 @@ async function clickResolvedLocator(locator, timeoutMs) {
     await target.click({ timeout: Math.min(timeoutMs, 5e3), force: true });
   }
 }
-function globToRegExp(glob) {
-  const escaped = glob.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("**", "\xA7\xA7").replaceAll("*", "[^?]*").replaceAll("\xA7\xA7", ".*");
-  return new RegExp(`^${escaped}$`);
+function diagnosticPath(raw) {
+  const path7 = new URL(raw).pathname.split("/");
+  return path7.map((part, i) => {
+    if (!part) return "";
+    if (/token|password|secret|auth|session|signature|invite|credential|key$/i.test(path7[i - 1] ?? "")) return ":redacted";
+    return /^[a-zA-Z][a-zA-Z0-9._-]{0,39}$/.test(part) && !/[0-9]{5,}|[a-f0-9]{12,}/i.test(part) ? part : ":id";
+  }).join("/").slice(0, 160);
 }
 function safeFilePart(value) {
   return value.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 120);
@@ -99878,6 +100153,9 @@ var BrowserCollector = class {
   options;
   context;
   page;
+  // Short-lived diagnostics for an explicit plan only. Never retain request
+  // values, full URLs, headers, cookies or request/response bodies.
+  requests;
   rules = [];
   // The first navigation into or out of a simulated scenario must remount
   // the application, even if the only URL difference is the hash.
@@ -100009,11 +100287,14 @@ var BrowserCollector = class {
   mockHits() {
     return this.rules.map(({ rule, count }) => ({ id: rule.id, count }));
   }
+  requiredMocksReady() {
+    return this.rules.every((entry) => entry.rule.optional || entry.count > 0);
+  }
   mockFailure(cause) {
     const mockHits = this.mockHits();
     const summary = mockHits.map((hit) => `${hit.id}=${hit.count}`).join(", ");
-    const missing = mockHits.some((hit) => hit.count === 0);
-    const hint = missing ? "Mock \u89C4\u5219\u672A\u5168\u90E8\u547D\u4E2D\uFF0C\u8BF7\u68C0\u67E5\u8BF7\u6C42\u65B9\u6CD5\u3001URL \u548C\u89E6\u53D1\u8BF7\u6C42\u7684\u64CD\u4F5C" : "Mock \u5DF2\u547D\u4E2D\uFF0C\u8BF7\u68C0\u67E5\u54CD\u5E94\u7ED3\u6784\u548C\u8BCD\u6761\u663E\u793A\u6761\u4EF6";
+    const missing = !this.requiredMocksReady();
+    const hint = missing ? "\u5FC5\u9700 Mock \u672A\u5168\u90E8\u547D\u4E2D\uFF0C\u8BF7\u68C0\u67E5\u8BF7\u6C42\u65B9\u6CD5\u3001\u8DEF\u5F84\u3001\u53C2\u6570\u548C\u89E6\u53D1\u64CD\u4F5C" : "\u8BF7\u68C0\u67E5 Mock \u54CD\u5E94\u7ED3\u6784\u548C\u8BCD\u6761\u663E\u793A\u6761\u4EF6";
     return new CollectorError(
       missing ? "mock_not_matched" : "key_not_found",
       `${hint}\uFF08${summary}\uFF09${cause ? "\u3002" + cause.message : ""}`,
@@ -100023,11 +100304,19 @@ var BrowserCollector = class {
   async routeRequest(route) {
     const request = route.request();
     const rules = this.rules;
+    const trace = this.requests && ["xhr", "fetch"].includes(request.resourceType()) ? { method: request.method(), path: diagnosticPath(request.url()), misses: [], matched: void 0 } : void 0;
+    if (trace && this.requests) {
+      if (this.requests.length === 20) this.requests.shift();
+      this.requests.push(trace);
+    }
     for (const entry of rules) {
       const { rule } = entry;
-      if (rule.once && (entry.pending || entry.count)) continue;
-      const matchesUrl = rule.url.startsWith("/") ? new URL(request.url()).pathname === rule.url : globToRegExp(rule.url).test(request.url());
-      if (!matchesUrl || rule.method && request.method() !== rule.method) continue;
+      const reason = matchMock(rule, request) ?? (rule.once && (entry.pending || entry.count) ? "once" : void 0);
+      if (reason) {
+        if (trace && reason !== "url" && trace.misses.length < 6) trace.misses.push({ id: rule.id, reason });
+        continue;
+      }
+      if (trace) trace.matched = rule.id;
       entry.pending++;
       try {
         if (rule.delayMs) await new Promise((done) => setTimeout(done, rule.delayMs));
@@ -100169,6 +100458,8 @@ var BrowserCollector = class {
     const executingPage = this.activePage;
     let timer;
     const deadlineMs = this.options.planTimeoutMs ?? 9e4;
+    let failedStep = { index: 0, type: "open" };
+    this.requests = [];
     const execution = (async () => {
       this.setMockRules(plan.mocks);
       const first = plan.steps[0];
@@ -100178,7 +100469,8 @@ var BrowserCollector = class {
         await this.open(plan.route);
         opened = true;
       }
-      for (const step of plan.steps) {
+      for (const [index2, step] of plan.steps.entries()) {
+        failedStep = { index: index2 + 1, type: step.type };
         if (opened && step === first && step.type === "reload") continue;
         this.assertSameOrigin();
         switch (step.type) {
@@ -100200,6 +100492,47 @@ var BrowserCollector = class {
           case "hover":
             await this.locator(step.locator).hover({ timeout: step.timeoutMs });
             break;
+          case "drag":
+          case "wheel":
+          case "clickAt":
+          case "hoverAt":
+          case "doubleClick":
+          case "rightClick":
+            await performGesture(executingPage, step, (spec) => this.locator(spec), this.stepTimeout(step.timeoutMs));
+            break;
+          case "waitForLocator":
+            await this.locator(step.locator).waitFor({ state: "visible", timeout: this.stepTimeout(step.timeoutMs) });
+            break;
+          case "waitForMock": {
+            const entry = this.rules.find((item) => item.rule.id === step.id);
+            const until2 = Date.now() + this.stepTimeout(step.timeoutMs);
+            while (entry.count < (step.count ?? 1)) {
+              if (Date.now() >= until2) throw new CollectorError(
+                "mock_not_matched",
+                `\u7B49\u5F85 Mock ${step.id} \u8D85\u65F6\uFF0C\u5DF2\u5B8C\u6210 ${entry.count}/${step.count ?? 1} \u6B21`
+              );
+              await executingPage.waitForTimeout(50);
+            }
+            break;
+          }
+          case "explore": {
+            const max = Math.min(step.maxSteps ?? 16, this.options.sweep?.maxInteractions ?? 60);
+            for (let round = 0; round <= max; round++) {
+              const until2 = Date.now() + 10500;
+              do {
+                while (this.rules.some((entry) => !entry.rule.optional && entry.pending && !entry.count) && Date.now() < until2) {
+                  await executingPage.waitForTimeout(50);
+                }
+                await this.inspectRuntimeSettled(2e3, 1200, 250);
+              } while (this.rules.some((entry) => !entry.rule.optional && entry.pending && !entry.count) && Date.now() < until2);
+              if (this.requiredMocksReady()) {
+                if ((await this.captureVisibleTargets([plan.targetKey])).length) break;
+                await onCheckpoint?.();
+              }
+              if (round === max || !await this.interactionSweepStep()) break;
+            }
+            break;
+          }
           case "wait":
             await this.activePage.waitForTimeout(step.milliseconds);
             break;
@@ -100210,7 +100543,7 @@ var BrowserCollector = class {
             await this.activePage.getByText(stripInlineMarkers(step.text)).first().waitFor({ state: "visible", timeout: step.timeoutMs });
             break;
           case "capture":
-            if (this.rules.every((entry) => entry.count > 0)) await onCheckpoint?.();
+            if (this.requiredMocksReady()) await onCheckpoint?.();
             break;
           case "reload":
             this.refreshOnNextOpen = true;
@@ -100219,10 +100552,11 @@ var BrowserCollector = class {
         }
         this.assertSameOrigin();
       }
+      failedStep = { index: plan.steps.length + 1, type: "capture" };
       const target = await this.waitForKey(plan.targetKey, 1e4);
-      if (this.rules.some((entry) => !entry.count)) {
+      if (!this.requiredMocksReady()) {
         const grace = Date.now() + 1e3;
-        while (this.rules.some((entry) => !entry.count && (entry.pending || Date.now() < grace))) {
+        while (this.rules.some((entry) => !entry.rule.optional && !entry.count && (entry.pending || Date.now() < grace))) {
           await executingPage.waitForTimeout(50);
         }
       }
@@ -100244,11 +100578,18 @@ var BrowserCollector = class {
         })
       ]);
     } catch (error51) {
-      if (this.rules.length && error51 instanceof Error && (collectorErrorCode(error51) === "key_not_found" || error51.name === "TimeoutError" && this.rules.some((entry) => !entry.count))) {
-        throw this.mockFailure(error51);
-      }
-      throw error51;
+      if (!(error51 instanceof Error) || isBrowserGoneError(error51)) throw error51;
+      const cause = this.rules.length && (collectorErrorCode(error51) === "key_not_found" || error51.name === "TimeoutError" && !this.requiredMocksReady()) ? this.mockFailure(error51) : error51;
+      const details = {
+        ...cause instanceof CollectorError ? cause.details : {},
+        failedStep,
+        mockHits: this.mockHits(),
+        requests: this.requests
+      };
+      const prefix = failedStep.index === 0 ? "\u6253\u5F00\u9875\u9762" : `\u7B2C ${failedStep.index} \u6B65 ${failedStep.type}`;
+      throw new CollectorError(collectorErrorCode(cause) ?? "plan_step_failed", `${prefix}\uFF1A${cause.message}`, details);
     } finally {
+      this.requests = void 0;
       if (timer) clearTimeout(timer);
       this.setMockRules([]);
       if (this.context && (!this.page || this.page.isClosed())) {
@@ -100876,7 +101217,7 @@ var BrowserCollector = class {
   }
   /** Capture by key only: caller-provided rectangles/text are never evidence. */
   async capture(target, source = "deterministic", plan) {
-    if (this.rules.some((entry) => !entry.count)) throw this.mockFailure();
+    if (!this.requiredMocksReady()) throw this.mockFailure();
     const evidence = await this.screenshotEvidence(await this.liveTarget(target.key), source, plan);
     if (this.rules.length) evidence.mockHits = this.mockHits();
     return evidence;
@@ -101009,58 +101350,46 @@ var BrowserCollector = class {
     await this.activePage.waitForTimeout(150);
     return outcome;
   }
-  /**
-   * One bounded interaction per pass. Prefer declared dialog openers, then
-   * hover triggers, tabs and ordinary buttons. Never force a click through
-   * an overlay or click a confirmation inside the dialog we just opened.
-   */
+  /** Explore one control in the current foreground layer. A layer stays
+   * open across rounds until its safe controls have been exhausted. */
   async interactionSweepStep(unsafeButtonPattern) {
+    const config2 = this.options.sweep;
+    if (config2?.enabled === false || config2?.interactionEnabled === false) return false;
     this.assertSameOrigin();
     const id = randomUUID3();
     const page = this.activePage;
-    const action = await bounded(page.evaluate(({ id: id2, unsafeButtonPattern: unsafeButtonPattern2 }) => {
-      const unsafe = /删除|销毁|清空|注销|退出登录|登出|确定|确认|保存|提交|支付|重置|发送|购买|发布|撤销|\b(?:delete|remove|destroy|confirm|ok|submit|save|send|pay|publish|reset|log\s*out|sign\s*out)\b/i;
-      const customUnsafe = unsafeButtonPattern2 ? new RegExp(unsafeButtonPattern2, "i") : void 0;
-      const dialog = '[aria-haspopup="dialog"], [popovertarget], [command="show-modal"], [data-bs-toggle="modal"]';
-      const hover = '[aria-haspopup="menu"], [aria-haspopup="true"], [data-trigger~="hover"], [data-bs-trigger~="hover"], [data-bs-toggle="tooltip"], .el-tooltip__trigger, .ant-dropdown-trigger';
-      const buttons = 'button, [role="button"]';
-      const tabs = '[role="tab"]';
-      const all = [dialog, hover, tabs, buttons, "[aria-describedby]", "[aria-controls]"].join(", ");
-      let chosen;
-      for (const el of document.querySelectorAll(all)) {
-        if (!(el instanceof HTMLElement) || el.hasAttribute("data-ci18n-ix-swept")) continue;
-        if (el.closest('[data-collect-i18n-ignore], [inert], [hidden], [disabled], [aria-disabled="true"], [aria-hidden="true"]')) continue;
-        if (el.matches('[aria-expanded="true"], [type="submit"], [type="reset"], [formaction], a[href]')) continue;
-        if (el instanceof HTMLButtonElement && el.form && el.type !== "button") continue;
-        if (!el.getClientRects().length || getComputedStyle(el).visibility !== "visible") continue;
-        const references = (attribute) => (el.getAttribute(attribute) || "").split(/\s+/).filter(Boolean).map((ref) => document.getElementById(ref));
-        const labels = [
-          el.getAttribute("aria-label"),
-          el.title,
-          el.textContent,
-          ...references("aria-labelledby").map((node) => node?.textContent)
-        ].map((text2) => text2?.replace(/[\u2060-\u2064]/g, "").trim()).filter(Boolean);
-        if (labels.some((label) => label && (unsafe.test(label) || customUnsafe?.test(label)))) continue;
-        const opener = el.matches(buttons) && (el.matches(dialog) || references("aria-controls").some((node) => node?.matches('dialog, [role="dialog"]')));
-        const tooltip = el.matches(hover) || references("aria-describedby").some((node) => node?.matches('[role="tooltip"]'));
-        const rank = opener ? 0 : tooltip ? 1 : el.matches(tabs) ? 2 : el.matches(buttons) ? 3 : 4;
-        if (rank === 4 || rank === 3 && !labels.length || chosen && chosen.rank <= rank) continue;
-        if (rank !== 1 && el.closest('dialog, [role="dialog"], [role="alertdialog"], [role="menu"]')) continue;
-        chosen = { element: el, action: rank === 1 ? "hover" : "click", rank };
-        if (rank === 0) break;
-      }
-      if (!chosen) return;
-      chosen.element.setAttribute("data-ci18n-ix-swept", id2);
-      return chosen.action;
-    }, { id, unsafeButtonPattern }), 2e3, "Page became unresponsive during the interaction sweep");
+    const action = await bounded(nextInteraction(page, id, {
+      ...config2,
+      unsafeButtonPattern: unsafeButtonPattern ?? config2?.unsafeButtonPattern
+    }), 2e3, "Page became unresponsive during the interaction sweep");
     if (!action) return false;
+    this.refreshOnNextOpen = true;
     this.assertSameOrigin();
     const target = page.locator(`[data-ci18n-ix-swept="${id}"]`);
     try {
-      if (action === "hover") await target.hover({ timeout: 1500 });
-      else await target.click({ timeout: 1500 });
+      switch (action.action) {
+        case "back":
+          await page.mouse.move(0, 0);
+          await page.keyboard.press("Escape");
+          break;
+        case "hover":
+          await target.hover({ timeout: 1500 });
+          break;
+        case "click":
+          await target.click({ timeout: 1500 });
+          break;
+        case "pan":
+          await performGesture(page, {
+            type: "drag",
+            locator: { kind: "css", value: `[data-ci18n-ix-swept="${id}"]` },
+            from: action.from,
+            to: action.to,
+            steps: 12
+          }, () => target, 1500);
+          break;
+      }
     } catch (error51) {
-      if (!(error51 instanceof Error && error51.name === "TimeoutError")) throw error51;
+      if (isBrowserGoneError(error51) || !(error51 instanceof Error) || error51.name !== "TimeoutError" && action.action !== "pan") throw error51;
     }
     this.assertSameOrigin();
     return true;
@@ -101410,6 +101739,15 @@ async function readServiceDescriptor(projectRoot) {
     throw new Error(`Collect I18n \u540E\u53F0\u670D\u52A1\u5C1A\u672A\u542F\u52A8\uFF1A${resolve7(projectRoot)}`);
   }
 }
+var ServicePlanError = class extends Error {
+  constructor(code, message, details) {
+    super(message);
+    this.code = code;
+    this.details = details;
+  }
+  code;
+  details;
+};
 async function callService(projectRoot, path7, init) {
   const service = await readServiceDescriptor(projectRoot);
   const headers = new Headers(init?.headers);
@@ -101420,7 +101758,11 @@ async function callService(projectRoot, path7, init) {
     headers
   });
   const result = await response.json();
-  if (!response.ok || !result.ok) throw new Error(result.error?.message ?? `\u540E\u53F0\u670D\u52A1\u8BF7\u6C42\u5931\u8D25\uFF1A${response.status}`);
+  if (!response.ok || !result.ok) {
+    const message = result.error?.message ?? `\u540E\u53F0\u670D\u52A1\u8BF7\u6C42\u5931\u8D25\uFF1A${response.status}`;
+    if (result.error?.details && result.error.code) throw new ServicePlanError(result.error.code, message, result.error.details);
+    throw new Error(message);
+  }
   return result.data;
 }
 
@@ -103051,7 +103393,16 @@ var LocalService = class {
     if (!session || session.status !== "running") throw new Error(`\u91C7\u96C6\u4F1A\u8BDD\u4E0D\u53EF\u542F\u52A8\uFF1A${this.options.sessionId}`);
     this.http = createHttpServer((request, response) => {
       void this.route(request, response).catch((error51) => {
-        sendJson(response, 500, { ok: false, error: { code: "service_error", message: error51 instanceof Error ? error51.message : String(error51) } });
+        if (error51 instanceof CollectorError && error51.details.failedStep) {
+          const { failedStep, mockHits, requests } = error51.details;
+          sendJson(response, 422, { ok: false, error: {
+            code: error51.code,
+            message: describeFailure(error51),
+            details: { failedStep, mockHits, requests }
+          } });
+        } else {
+          sendJson(response, 500, { ok: false, error: { code: "service_error", message: error51 instanceof Error ? error51.message : String(error51) } });
+        }
       });
     });
     await new Promise((done, reject2) => {
@@ -103117,6 +103468,7 @@ var LocalService = class {
     const languageSettings = this.store.sessionLocaleSettings(sessionId);
     const browser = await resolveBrowserSettings(config2, languageSettings);
     const collector = new BrowserCollector({
+      sweep: browser.sweep,
       baseUrl: this.appUrl,
       viteBase: this.viteBase,
       hashRouter: routerMode === "hash",
@@ -103255,14 +103607,16 @@ var LocalService = class {
       const loginRoutePath = login?.path ?? "/login";
       const waiting = discoveredRoutes.length ? store.listAllTasks(sessionId, ["pending"]) : [];
       const scheduled = new Set(waiting.map((task) => this.reliableRoute(task)));
-      const extraRoutes = waiting.some((task) => !task.routeHints.length) ? discoveredRoutes.filter((candidate) => !scheduled.has(candidate) && (!login || candidate !== loginRoutePath)) : [];
+      const unassigned = new Set(waiting.filter((task) => !task.routeHints.length).map((task) => task.id));
+      const extraRoutes = unassigned.size ? discoveredRoutes.filter((candidate) => !scheduled.has(candidate) && (!login || candidate !== loginRoutePath)) : [];
       if (extraRoutes.length > 0 && store.listTaskSummaries(sessionId, ["pending"]).length > 0) {
         for (const extraRoute of extraRoutes) {
           if (this.manualActive || this.stopping) break;
-          if (store.listTaskSummaries(sessionId, ["pending"]).length === 0) break;
+          const remaining = store.listTaskSummaries(sessionId, ["pending"]).filter((task) => unassigned.has(task.id));
+          if (!remaining.length) break;
           try {
             await this.exclusive(() => this.withBrowser(sessionId, async (activeCollector) => {
-              await this.captureDeterministicRoute(sessionId, activeCollector, extraRoute, []);
+              await this.captureDeterministicRoute(sessionId, activeCollector, extraRoute, [], remaining);
             }));
           } catch (error51) {
             if (this.stopping) break;
@@ -103335,7 +103689,7 @@ var LocalService = class {
    * virtualized content into view for another batch (R3). Only keys neither
    * batch path resolved fall back to the per-key waitForKey + capture path.
    */
-  async captureDeterministicRoute(sessionId, collector, route, group) {
+  async captureDeterministicRoute(sessionId, collector, route, group, exploratoryGoals = []) {
     const store = this.store;
     let newlyCaptured = 0;
     collector.setMockRules([]);
@@ -103378,8 +103732,9 @@ var LocalService = class {
       newlyCaptured += await this.captureWidgetSweptVisible(sessionId, collector, group, handledKeys);
     }
     const interactionSweepEnabled = this.options.config.browser.sweep?.interactionEnabled !== false;
-    if (sweepEnabled && interactionSweepEnabled && candidates.some((task) => !handledKeys.has(task.keyPath))) {
-      newlyCaptured += await this.captureInteractionSweptVisible(sessionId, collector, group, handledKeys);
+    const goals = group.length ? group : exploratoryGoals;
+    if (sweepEnabled && interactionSweepEnabled && goals.some((task) => !handledKeys.has(task.keyPath))) {
+      newlyCaptured += await this.captureInteractionSweptVisible(sessionId, collector, group, handledKeys, goals);
     }
     let fallbackRemaining = DETERMINISTIC_FALLBACK_BUDGET;
     for (const task of candidates) {
@@ -103431,13 +103786,12 @@ var LocalService = class {
    * and whether a manual takeover interrupted the batch (the caller must
    * return immediately).
    */
-  async captureVisibleSummaries(sessionId, collector, group, handledKeys, visibleKeys, beforeBatch) {
+  async captureVisibleSummaries(sessionId, collector, group, handledKeys, visibleKeys) {
     const store = this.store;
     const groupIds = new Set(group.map((task) => task.id));
     const notYetHandled = store.listTaskSummaries(sessionId, ["pending", "needs_agent", "needs_manual"]).filter((task) => !handledKeys.has(task.keyPath) && visibleKeys.has(task.keyPath));
     let captured = 0;
     if (notYetHandled.length === 0) return { captured, candidates: 0, aborted: false };
-    if (beforeBatch) await beforeBatch();
     const results = await collector.captureDeterministicBatch(notYetHandled.map((task) => task.keyPath));
     const byKey = new Map(results.map((result) => [result.key, result]));
     for (const task of notYetHandled) {
@@ -103507,38 +103861,19 @@ var LocalService = class {
     }
     return newlyCaptured;
   }
-  /**
-   * R8: bounded interaction sweep pass. Each round clicks ONE swept target
-   * (ARIA tab or native button), gives transient content a short window,
-   * batch-captures newly mounted keys (any pool incl. needs_manual), then
-   * dismisses overlays so the next round starts from a clean surface.
-   */
-  async captureInteractionSweptVisible(sessionId, collector, group, handledKeys) {
-    const maxRounds = 10;
+  /** An intermediate step may reveal a control without any new translations.
+   * Bound the whole walk, not the number of consecutive untranslated steps. */
+  async captureInteractionSweptVisible(sessionId, collector, group, handledKeys, goals) {
+    const maxRounds = this.options.config.browser.sweep?.maxInteractions ?? 16;
     let newlyCaptured = 0;
-    let idleRounds = 0;
-    for (let round = 1; round <= maxRounds; round += 1) {
-      if (this.manualActive) return newlyCaptured;
-      const clicked = await collector.interactionSweepStep(this.options.config.browser.sweep?.unsafeButtonPattern);
-      if (!clicked) break;
-      await new Promise((done) => setTimeout(done, 400));
-      const visibleNow = new Set(this.inspectionMountedKeys(await collector.inspectRuntimeSettled(800, 1200, 250)));
-      const outcome = await this.captureVisibleSummaries(
-        sessionId,
-        collector,
-        group,
-        handledKeys,
-        visibleNow,
-        () => collector.dismissOverlays()
-      );
+    for (let round = 0; round < maxRounds; round++) {
+      if (this.manualActive || this.stopping || goals.every((task) => handledKeys.has(task.keyPath))) break;
+      if (!await collector.interactionSweepStep()) break;
+      const visible = this.inspectionMountedKeys(await collector.inspectRuntimeSettled(2e3, 1200, 250));
+      if (this.manualActive || this.stopping) break;
+      const outcome = await this.captureVisibleSummaries(sessionId, collector, group, handledKeys, new Set(visible));
       newlyCaptured += outcome.captured;
-      if (outcome.aborted) return newlyCaptured;
-      if (outcome.candidates === 0) {
-        idleRounds += 1;
-        if (idleRounds >= 3) break;
-        continue;
-      }
-      idleRounds = 0;
+      if (outcome.aborted) break;
     }
     return newlyCaptured;
   }
@@ -103577,6 +103912,7 @@ var LocalService = class {
       const failure = describeFailure(error51);
       store.markTask(taskId, next, failure, ["running"]);
       this.recordRouteCapture(task.sessionId, task.keyPath, additionalEvidence.length);
+      if (error51 instanceof CollectorError && error51.details.failedStep) throw error51;
       throw new Error(failure);
     } finally {
       this.kickDeterministicQueue(task.sessionId);
@@ -103639,7 +103975,7 @@ var LocalService = class {
             const route = preferredAgentRoute(task) ?? "/";
             if (plan) manualPlan = { ...plan, route };
             else await collector.open(route);
-          } else if (plan?.mocks.length && plan.steps[0]?.type === "waitForKey") {
+          } else if (plan?.mocks.length && ["waitForKey", "waitForMock", "waitForLocator", "explore"].includes(plan.steps[0].type)) {
             manualPlan = { ...plan, route: collector.activePage.url() };
           }
         }
@@ -103652,6 +103988,7 @@ var LocalService = class {
     } catch (error51) {
       const reason = describeFailure(error51);
       if (generation === this.manualGeneration) store.markTask(task.id, "needs_manual", reason, ["needs_manual"]);
+      if (error51 instanceof CollectorError && error51.details.failedStep) throw error51;
       throw new Error(reason);
     } finally {
       if (generation === this.manualGeneration) {
@@ -104188,7 +104525,12 @@ async function executeRunPlans(store, projectRoot, sessionId, plans, deadlineAt)
       });
       results.push({ keyPath, status: "captured", mockHits: evidence.mockHits });
     } catch (error51) {
-      results.push({ keyPath, status: store.task(task.id).status, error: error51 instanceof Error ? error51.message : String(error51) });
+      results.push({
+        keyPath,
+        status: store.task(task.id).status,
+        error: error51 instanceof Error ? error51.message : String(error51),
+        ...error51 instanceof ServicePlanError ? { code: error51.code, details: error51.details } : {}
+      });
     }
   }
   return results;
@@ -104842,7 +105184,7 @@ agent.command("next").requiredOption("--session <id>").action(async (options, co
     remainingSeconds,
     saturatedRoutes,
     requiresInteraction,
-    guidance: requiresInteraction ? "\u8BE5\u8DEF\u7531\u91CD\u590D\u5BFC\u822A\u672A\u80FD\u91C7\u96C6\u3002\u8BF7\u7ED3\u5408 locations \u5206\u6790\u6E32\u67D3\u6761\u4EF6\u3002\u4EA4\u4E92\u573A\u666F\u7528 agent execute --hover/--click\uFF0C\u6570\u636E\u573A\u666F\u6309\u63A5\u53E3\u54CD\u5E94\u7ED3\u6784\u5728 --plan-file \u4E2D\u6784\u9020 mocks\uFF0C\u4E5F\u53EF\u7528 manual capture \u91C7\u96C6\u5F53\u524D\u9875\u9762\u3002\u6E90\u7801\u4EC5\u4F9B\u5B9A\u4F4D\uFF0C\u547D\u4E2D\u4EE5\u8FD0\u884C\u65F6 Marker \u4E3A\u51C6\u3002" : void 0,
+    guidance: task ? "\u4F18\u5148\u81EA\u52A8\u91C7\u96C6\u3002\u7ED3\u5408 locations \u8FFD\u8E2A\u5165\u53E3\u548C\u6570\u636E\u6761\u4EF6\uFF0C\u7528 --plan-file \u7684 mocks \u914D\u5408 explore \u9010\u5C42\u63A2\u67E5\uFF0C\u6216\u7528 waitForLocator\u3001drag\u3001wheel\u3001clickAt \u5230\u8FBE\u6307\u5B9A\u72B6\u6001\u3002\u5931\u8D25\u65F6\u68C0\u67E5 details.failedStep\u3001requests\u3001mockHits \u5E76\u4FEE\u6B63\u3002\u4EC5\u771F\u5B9E\u53EF\u89C1\u7684\u76EE\u6807 Marker \u53EF\u4F5C\u4E3A\u547D\u4E2D\u4F9D\u636E\u3002" : void 0,
     task,
     routeBatch,
     status
@@ -104984,7 +105326,12 @@ program2.command("stop").description("\u505C\u6B62\u540E\u53F0\u670D\u52A1").opt
 });
 program2.parseAsync().catch((error51) => {
   const commandName = program2.args.join(".") || "collect-i18n";
-  const result = commandFailure(commandName, { code: "command_failed", message: error51 instanceof Error ? error51.message : String(error51), retryable: false });
+  const result = commandFailure(commandName, {
+    code: error51 instanceof ServicePlanError ? error51.code : "command_failed",
+    details: error51 instanceof ServicePlanError ? error51.details : void 0,
+    message: error51 instanceof Error ? error51.message : String(error51),
+    retryable: false
+  });
   const json2 = process.argv.includes("--json");
   process.stderr.write(json2 ? `${JSON.stringify(result)}
 ` : `${result.error.message}

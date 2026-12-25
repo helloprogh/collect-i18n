@@ -2,3 +2,11 @@
 .manual-step{display:grid;grid-template-columns:100px minmax(0,1fr) auto;gap:8px;margin-top:12px;align-items:center}
 .mock-rule>.mock-title{grid-column:1/-1;align-items:center;color:#475467;border-top:1px solid #eef2f6;padding-top:10px}
 .mock-rule .el-input-number{width:100%}
+.mock-help{font-size:12px;color:#667085;line-height:1.7;margin:8px 0 0}
+.mock-help code,.mock-advanced summary span{background:#eef4ff;color:#2455b7;border-radius:4px;padding:2px 5px}
+.mock-advanced{grid-column:1/-1;min-width:0;color:#475467;font-size:12px}
+.mock-advanced summary{cursor:pointer;line-height:24px;font-weight:500}
+.mock-advanced summary span{margin-left:6px}
+.mock-conditions{display:grid;gap:12px;padding:12px;background:#f8fafc;border-radius:8px;margin-top:6px}
+.mock-conditions label{display:grid;gap:5px;min-width:0}
+.mock-optional{display:flex;align-items:center;gap:8px}

@@ -43,3 +43,38 @@ describe("TriggerPlan", () => {
     expect(() => parseTriggerPlan({ version: 1, targetKey: "a", steps: [{ type: "fill", locator: { kind: "testId", value: "secret" }, valueFromEnv: "HOME" }] })).toThrow();
   });
 });
+
+it("validates pointer bounds and required waitForMock references before navigation", () => {
+  const base = {
+    version: 1, targetKey: "orders.warning",
+    mocks: [{ id: "list", url: "/api/orders", query: { tab: "late" }, requestBody: { page: 2 }, once: true }],
+  };
+  const locator = { kind: "css", value: "canvas" };
+  for (const step of [
+    { type: "drag", locator },
+    { type: "drag", locator, to: { x: 1, y: 2 }, steps: 101 },
+    { type: "wheel", locator, deltaY: 0 },
+    { type: "clickAt", locator, position: { x: -1, y: 2 } },
+    { type: "waitForMock", id: "list", count: 2 },
+    { type: "waitForMock", id: "typo" },
+    { type: "explore", maxSteps: 61 },
+  ]) {
+    expect(() => parseTriggerPlan({ ...base, steps: [step] })).toThrow();
+  }
+  expect(parseTriggerPlan({ ...base, steps: [
+    { type: "waitForMock", id: "list" }, { type: "waitForLocator", locator },
+    { type: "wheel", locator, deltaX: 100, deltaY: 0 },
+    { type: "drag", locator, target: { kind: "css", value: "#drop" } },
+    { type: "explore" },
+  ] }).steps).toHaveLength(5);
+});
+
+it("only defaults to exploration for non-empty data scenarios without explicit steps", () => {
+  const base = { version: 1, targetKey: "orders.detail", route: "/orders" };
+  const mocks = [{ id: "list", url: "/api/orders", body: { items: [{ id: 42 }] } }];
+  expect(parseTriggerPlan({ ...base, mocks }).steps).toEqual([{ type: "explore" }]);
+  const steps = [{ type: "waitForKey", key: base.targetKey }];
+  expect(parseTriggerPlan({ ...base, mocks, steps }).steps).toEqual(steps);
+  expect(() => parseTriggerPlan(base)).toThrow();
+  expect(() => parseTriggerPlan({ ...base, mocks, steps: [] })).toThrow();
+});

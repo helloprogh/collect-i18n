@@ -9,7 +9,7 @@ import { commandFailure, commandSuccess, type LocaleSettings, type ProjectConfig
 import { exportTranslationWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
 import { parseTriggerPlan } from "@collect-i18n/runner";
 import { configPath, createDefaultConfig, doctorProject, loadConfig, localePreflight, readLocaleSettings, saveConfig } from "./config.js";
-import { callService, readServiceDescriptor, serviceDescriptorPath, type ServiceDescriptor } from "./service-client.js";
+import { callService, readServiceDescriptor, serviceDescriptorPath, ServicePlanError, type ServiceDescriptor } from "./service-client.js";
 import { LocalService } from "./service.js";
 import { hasLiveServiceLock } from "./service-lock.js";
 import { BackgroundStartError, launchBackground, removeDescriptorIfMatches } from "./background-service.js";
@@ -704,7 +704,7 @@ agent.command("next")
       remainingSeconds,
       saturatedRoutes,
       requiresInteraction,
-      guidance: requiresInteraction ? "该路由重复导航未能采集。请结合 locations 分析渲染条件。交互场景用 agent execute --hover/--click，数据场景按接口响应结构在 --plan-file 中构造 mocks，也可用 manual capture 采集当前页面。源码仅供定位，命中以运行时 Marker 为准。" : undefined,
+      guidance: task ? "优先自动采集。结合 locations 追踪入口和数据条件，用 --plan-file 的 mocks 配合 explore 逐层探查，或用 waitForLocator、drag、wheel、clickAt 到达指定状态。失败时检查 details.failedStep、requests、mockHits 并修正。仅真实可见的目标 Marker 可作为命中依据。" : undefined,
       task,
       routeBatch,
       status,
@@ -863,7 +863,11 @@ program.command("stop")
 
 program.parseAsync().catch((error) => {
   const commandName = program.args.join(".") || "collect-i18n";
-  const result = commandFailure(commandName, { code: "command_failed", message: error instanceof Error ? error.message : String(error), retryable: false });
+  const result = commandFailure(commandName, {
+    code: error instanceof ServicePlanError ? error.code : "command_failed",
+    details: error instanceof ServicePlanError ? error.details : undefined,
+    message: error instanceof Error ? error.message : String(error), retryable: false,
+  });
   const json = process.argv.includes("--json");
   process.stderr.write(json ? `${JSON.stringify(result)}\n` : `${result.error.message}\n`);
   process.exitCode = 1;

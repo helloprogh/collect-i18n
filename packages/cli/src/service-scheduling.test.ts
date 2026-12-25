@@ -614,11 +614,13 @@ describe("deterministic queue throughput (R1/R2/R3)", () => {
     const tasks = [
       pendingTask("t_orders", "orders.title"),
       pendingTask("t_hidden", "orders.hiddenDialog"),
+      pendingTask("t_missing", "orders.unreachable"),
     ];
     const log = makeLog();
+    let opened = false;
     const collector = fakeCollector({
       mountedKeys: (_index: number, route: string) =>
-        new Set(route === "/orders" ? ["orders.title"] : []),
+        new Set(route === "/orders" ? ["orders.title", ...(opened ? ["orders.hiddenDialog"] : [])] : []),
       batchResolver: (keys) => keys.map((key) => ({ key, evidence: sampleEvidence(key) })),
       log,
     });
@@ -633,6 +635,11 @@ describe("deterministic queue throughput (R1/R2/R3)", () => {
       instrumentation: { enabled: true, devOnly: true },
     } as ProjectConfig;
     const service = new LocalService({ config, sessionId: "session_test", capability: "c".repeat(43) });
+    collector.interactionSweepStep = async () => {
+      if (opened || log.opens.at(-1) !== "/orders") return false;
+      opened = true;
+      return true;
+    };
     const store = {
       ...fakeStore(tasks, log),
       session: () => ({ id: "session_test", project_id: "proj_1" }),
@@ -649,9 +656,9 @@ describe("deterministic queue throughput (R1/R2/R3)", () => {
     await internals.runDeterministicQueue("session_test");
 
     expect(log.opens).toEqual(["/orders", "/"]);
-    expect(log.captured).toEqual(["orders.title"]);
+    expect(log.captured).toEqual(["orders.title", "orders.hiddenDialog"]);
     expect(log.needsAgent).toEqual([
-      expect.objectContaining({ keyPath: "orders.hiddenDialog" }),
+      expect.objectContaining({ keyPath: "orders.unreachable" }),
     ]);
   });
 });

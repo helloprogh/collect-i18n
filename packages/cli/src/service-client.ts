@@ -40,6 +40,12 @@ export async function readServiceDescriptor(projectRoot: string): Promise<Servic
   }
 }
 
+export class ServicePlanError extends Error {
+  constructor(readonly code: string, message: string, readonly details: Record<string, unknown>) {
+    super(message);
+  }
+}
+
 export async function callService<T>(projectRoot: string, path: string, init?: RequestInit): Promise<T> {
   const service = await readServiceDescriptor(projectRoot);
   const headers = new Headers(init?.headers);
@@ -49,7 +55,11 @@ export async function callService<T>(projectRoot: string, path: string, init?: R
     ...init,
     headers,
   });
-  const result = await response.json() as { ok: boolean; data?: T; error?: { message?: string } };
-  if (!response.ok || !result.ok) throw new Error(result.error?.message ?? `后台服务请求失败：${response.status}`);
+  const result = await response.json() as { ok: boolean; data?: T; error?: { message?: string; code?: string; details?: Record<string, unknown> } };
+  if (!response.ok || !result.ok) {
+    const message = result.error?.message ?? `后台服务请求失败：${response.status}`;
+    if (result.error?.details && result.error.code) throw new ServicePlanError(result.error.code, message, result.error.details);
+    throw new Error(message);
+  }
   return result.data as T;
 }

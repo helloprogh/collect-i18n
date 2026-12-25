@@ -55,7 +55,9 @@ collect-i18n run --key form.save form.cancel --output /tmp/form.xlsx
 
 详见[导出与回稿](docs/cli-reference.md#导出与回稿)。
 
-## 弹窗与悬停提示采集
+## 深层弹窗、画布和悬停提示
+
+默认采集会逐层尝试打开详情、切换页签、进入嵌套弹窗，并在支持抓手平移的画布上拖动查看其他区域。对于自定义画布，可通过 `browser.sweep.panSelector` 指定可安全平移的背景。平移后出现的 DOM 标签或提示可以采集，仅绘制在画布像素中的文字没有可定位的 Key 标记。
 
 ```bash
 collect-i18n run --key form.title form.save --route /users --hover '#menu' --click '#create'
@@ -63,13 +65,13 @@ collect-i18n manual capture --session "$SESSION_ID" --key form.save --route /use
 collect-i18n export --session "$SESSION_ID" --output /tmp/form.xlsx
 ```
 
-将示例选择器替换成项目中的实际控件。首条命令按顺序悬停和点击，采集目标及同一弹窗内其他可见的会话词条。已有会话可以用第二条命令补拍，也可用 `--plan-file` 指定交互计划，补拍后再导出。截图保留整个视口并高亮目标。详见 [CLI 参考](docs/cli-reference.md)。
+将示例选择器替换成项目中的实际控件。首条命令按顺序悬停和点击，采集目标及同一弹窗内其他可见的会话词条。已有会话可以用第二条命令补拍。路径更深时，用 `--plan-file` 指定已知操作，再用 `explore` 从当前位置继续探查。需要精确手势时，可指定拖拽、滚轮、悬停、双击或右键。详见[复杂界面交互计划](docs/cli-reference.md#复杂界面交互计划)。
 
 ## 需要特定业务数据的词条
 
 空列表、订单逾期或审批驳回等词条，往往只有接口返回特定数据时才会显示。Skill 和 DSH 会引导模型从词条引用追到显示条件和接口结构，构造最小模拟响应，再用无头浏览器执行真实操作。也可以在 Studio 的「请求 Mock」中添加多条规则，或通过 [交互计划](docs/cli-reference.md#按业务数据模拟接口)重现同一场景。
 
-只有计划中的每条规则都已命中、且页面上确实出现目标 Key 时，才会保存该场景的目标截图。模拟仅作用于采集浏览器，请使用隔离的测试环境和虚构数据。
+同一接口可按查询参数或请求体返回不同数据。只有必需规则都已命中、且页面实际显示目标 Key 时，才会保存该场景的目标截图。模拟仅作用于采集浏览器，未匹配请求仍会发送。请使用隔离的测试环境和虚构数据。
 
 ## 文档
 

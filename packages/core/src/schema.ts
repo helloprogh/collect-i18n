@@ -133,6 +133,9 @@ export const ProjectConfigSchema = z
           .object({
             enabled: z.boolean().default(true),
             interactionEnabled: z.boolean().default(true),
+            maxInteractions: z.number().int().min(1).max(60).optional(),
+            canvasPan: z.boolean().optional(),
+            panSelector: z.string().min(1).max(300).optional(),
             unsafeButtonPattern: z.string().min(1).max(500).optional(),
             treeExpandSelector: z.string().min(1).max(300).optional(),
             paginationNextSelector: z.string().min(1).max(300).optional(),
@@ -247,6 +250,9 @@ export const MockRuleSchema = z
     id: z.string().min(1).max(100),
     url: z.string().min(1).max(1_000),
     method: z.string().max(20).transform((value) => value.toUpperCase()).optional(),
+    query: z.record(z.string(), z.string()).optional(),
+    requestBody: z.record(z.string(), z.unknown()).optional(),
+    optional: z.boolean().optional(),
     status: z.number().int().min(100).max(599).default(200),
     headers: z.record(z.string(), z.string()).optional(),
     body: z.unknown().optional(),
@@ -329,6 +335,11 @@ const PlanTargetStepSchema = z.object({
   timeoutMs: z.number().int().min(100).max(30_000).optional(),
 })
 
+const PointSchema = z.object({
+  x: z.number().min(0).max(100_000),
+  y: z.number().min(0).max(100_000),
+}).strict()
+
 export const PlanStepSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('goto'), path: z.string().min(1).max(1_000) }).strict(),
   z.object({ type: z.literal('click'), ...PlanTargetStepSchema.shape }).strict(),
@@ -336,6 +347,25 @@ export const PlanStepSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('press'), ...PlanTargetStepSchema.shape, key: z.string().min(1).max(50) }).strict(),
   z.object({ type: z.literal('select'), ...PlanTargetStepSchema.shape, value: z.string().max(1_000) }).strict(),
   z.object({ type: z.literal('hover'), ...PlanTargetStepSchema.shape }).strict(),
+  z.object({ type: z.literal('hoverAt'), ...PlanTargetStepSchema.shape, position: PointSchema }).strict(),
+  z.object({ type: z.literal('clickAt'), ...PlanTargetStepSchema.shape, position: PointSchema }).strict(),
+  z.object({ type: z.literal('doubleClick'), ...PlanTargetStepSchema.shape, position: PointSchema.optional() }).strict(),
+  z.object({ type: z.literal('rightClick'), ...PlanTargetStepSchema.shape, position: PointSchema.optional() }).strict(),
+  z.object({
+    type: z.literal('drag'), ...PlanTargetStepSchema.shape, from: PointSchema.optional(),
+    target: PlanLocatorSchema.optional(), to: PointSchema.optional(),
+    steps: z.number().int().min(1).max(100).optional(),
+  }).strict().refine(step => step.to || step.target, 'drag requires to or target'),
+  z.object({
+    type: z.literal('wheel'), ...PlanTargetStepSchema.shape, position: PointSchema.optional(),
+    deltaX: z.number().min(-5_000).max(5_000).optional(), deltaY: z.number().min(-5_000).max(5_000),
+  }).strict().refine(step => step.deltaX || step.deltaY, 'wheel requires a nonzero delta'),
+  z.object({ type: z.literal('waitForLocator'), ...PlanTargetStepSchema.shape }).strict(),
+  z.object({
+    type: z.literal('waitForMock'), id: MockRuleSchema.shape.id,
+    count: z.number().int().min(1).max(100).optional(), timeoutMs: PlanTargetStepSchema.shape.timeoutMs,
+  }).strict(),
+  z.object({ type: z.literal('explore'), maxSteps: z.number().int().min(1).max(60).optional() }).strict(),
   z.object({ type: z.literal('wait'), milliseconds: z.number().int().min(0).max(5_000) }).strict(),
   z.object({ type: z.literal('waitForKey'), key: z.string().min(1).max(500), timeoutMs: z.number().int().min(100).max(60_000).optional() }).strict(),
   z.object({ type: z.literal('waitForText'), text: z.string().min(1).max(500), timeoutMs: z.number().int().min(100).max(30_000).optional() }).strict(),
@@ -348,9 +378,23 @@ export const TriggerPlanSchema = z.object({
   targetKey: z.string().min(1).max(500),
   route: z.string().min(1).max(1_000).optional(),
   mocks: MockRulesSchema.default([]),
-  steps: z.array(PlanStepSchema).min(1).max(40),
+  steps: z.array(PlanStepSchema).min(1).max(40).optional(),
   rationale: z.string().max(1_000).optional(),
-}).strict()
+}).strict().transform((plan, ctx) => {
+  if (!plan.steps && !plan.mocks.length) {
+    ctx.addIssue({ code: 'custom', path: ['steps'], message: 'Specify steps or a nonempty mock scenario' })
+    return z.NEVER
+  }
+  return { ...plan, steps: plan.steps ?? [{ type: 'explore' as const }] }
+}).superRefine((plan, ctx) => {
+  plan.steps.forEach((step, index) => {
+    if (step.type !== 'waitForMock') return
+    const rule = plan.mocks.find(mock => mock.id === step.id)
+    if (!rule || (rule.once && (step.count ?? 1) > 1)) {
+      ctx.addIssue({ code: 'custom', path: ['steps', index], message: 'waitForMock requires a known rule and reachable count' })
+    }
+  })
+})
 
 export type TriggerPlan = z.input<typeof TriggerPlanSchema>
 export type ParsedTriggerPlan = z.output<typeof TriggerPlanSchema>

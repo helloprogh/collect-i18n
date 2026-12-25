@@ -90,7 +90,7 @@ it("replays first-render API mocks on an open hash route and rejects unmatched s
     const { configFile } = await run("init");
     const config = JSON.parse(await readFile(configFile, "utf8"));
     expect(config.browser.headless).toBe(true);
-    config.browser.sweep = { enabled: false };
+    config.browser.sweep = { enabled: true };
     await writeFile(configFile, JSON.stringify(config));
     const planFile = join(root, "plans.json");
     await writeFile(planFile, JSON.stringify([
@@ -105,13 +105,11 @@ it("replays first-render API mocks on an open hash route and rejects unmatched s
       {
         version: 1, targetKey: "form.review", route: "/orders",
         mocks: [
-          { id: "list", method: "GET", url: "/api/orders.json", body: { items: [{ id: 42 }] } },
+          { id: "list", method: "GET", url: "/api/orders.json", delayMs: 1_400, body: { items: [{ id: 42 }] } },
           { id: "detail", method: "GET", url: "/api/detail/42", body: { data: { id: 42, state: "REVIEW" } } },
         ],
-        steps: [
-          { type: "click", locator: { kind: "testId", value: "open" } },
-          { type: "waitForKey", key: "form.review", timeoutMs: 2_000 },
-        ],
+        // No scripted click. The injected row exposes the details opener,
+        // which exploration must use before the second request can match.
       },
       {
         version: 1, targetKey: "form.empty", route: "/orders",
@@ -131,6 +129,14 @@ it("replays first-render API mocks on an open hash route and rejects unmatched s
       { keyPath: "form.empty", status: "needs_agent", error: expect.stringContaining("[mock_not_matched]") },
     ]);
     expect(result.interactions[2].error).toContain("empty=1, typo=0");
+    expect(result.interactions[2]).toMatchObject({
+      code: "mock_not_matched",
+      details: {
+        failedStep: { type: "capture" },
+        mockHits: [{ id: "empty", count: 1 }, { id: "typo", count: 0 }],
+        requests: expect.arrayContaining([expect.objectContaining({ method: "GET", path: "/api/policy.json" })]),
+      },
+    });
     expect(result.workbook).toMatchObject({ rowCount: 3, imageCount: 0, htmlImageCount: 2, stats: { captured: 2 } });
     const projects = join(state, "projects");
     const db = new DatabaseSync(join(projects, (await readdir(projects))[0], "state.sqlite"), { readOnly: true });

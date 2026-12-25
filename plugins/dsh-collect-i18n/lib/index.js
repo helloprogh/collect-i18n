@@ -45,7 +45,8 @@ const LANGUAGE_GUIDANCE = [
 const MOCK_GUIDANCE = [
   "For data-dependent Keys use agent next. Treat routeBatch.sourceFiles and tasks[].locations as search hints. Trace the Key or dynamic prefix through render conditions, computed fields, enums, client transforms, types and fixtures.",
   "Use real controls for input. For remote state build minimal synthetic TriggerPlan v1 mocks with unique IDs, exact methods, URLs and raw response envelopes. Match IDs, totals and field types across requests. Combine compatible rows and separate empty, populated and error states. Never inject copy, modify the app, forge access or cause real writes. Unmatched requests reach the network.",
-  "Set route or lead with goto to load initial data under mocks. Replay controls that initiate later requests. End with waitForKey. Use collect_i18n_cli for agent submit --plan-file then agent execute. Check every evidence.mockHits count, the exact visible Marker and the Chinese screenshot. For [mock_not_matched] check routing and triggers. If all rules hit, recheck the data conditions before one bounded retry.",
+  "Use query or requestBody to distinguish reads on the same endpoint. Reserve optional:true for auxiliary requests. Set route or lead with goto. Open the known branch and wait for prerequisites with waitForMock and waitForLocator. Use explore for nested layers or precise drag, wheel and hoverAt gestures on safe canvas backgrounds. Only DOM labels can supply Markers. End with waitForKey.",
+  "Use collect_i18n_cli for agent submit --plan-file then agent execute. Verify each required evidence.mockHits count, the exact visible Marker and the Chinese screenshot. On failure inspect failedStep, requests and mockHits in error.details or run interactions[].details. Correct the earliest unmet condition before the bounded retry.",
 ].join(" ");
 
 /**

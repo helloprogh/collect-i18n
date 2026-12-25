@@ -187,6 +187,51 @@ collect-i18n agent next --session <session-id>
 
 `routeBatch.sourceFiles` 列出可供定位的项目相对路径。`routeBatch.tasks[].locations` 每个样本最多给出三处文件和行号，`match` 为 `literal`（字面量）或 `dynamic`（动态前缀）。扫描每批最多 12 个 Key，限 512 个候选文件和 4 MB。线索可能不完整或包含无关字符串，仍需阅读实际调用处。
 
+### 复杂界面交互计划
+
+先沿词条的渲染条件往回找，确定入口、父级弹窗、页签和数据来源。能确认的操作按顺序写入计划。进入目标区域后，若后续层级仍不清楚，可用 `{"type":"explore","maxSteps":12}` 从当前位置继续探查。探查会尝试打开详情、展开控件、悬停、切换页签和平移画布。目标可见且必需 Mock 均命中时结束探查。`maxSteps` 可设为 1 到 60，整个计划最多 40 个步骤。
+
+下面的示例先打开流程详情，等待读取画布数据的请求和画布元素就绪，再向左平移，露出右侧的标签。请按项目实际的只读接口、响应结构和画布尺寸调整。
+
+```json
+{
+  "version": 1,
+  "targetKey": "diagram.nodeHint",
+  "route": "/flows",
+  "mocks": [
+    {
+      "id": "board",
+      "method": "POST",
+      "url": "/api/query",
+      "query": { "view": "detail" },
+      "requestBody": { "operationName": "ReadBoard", "variables": { "id": 42 } },
+      "body": { "data": { "nodes": [{ "id": 7, "x": 720, "y": 120, "state": "LATE" }] } }
+    }
+  ],
+  "steps": [
+    { "type": "click", "locator": { "kind": "testId", "value": "flow-details-42" } },
+    { "type": "waitForMock", "id": "board" },
+    { "type": "waitForLocator", "locator": { "kind": "css", "value": "dialog canvas" } },
+    { "type": "drag", "locator": { "kind": "css", "value": "dialog canvas" },
+      "from": { "x": 420, "y": 150 }, "to": { "x": 160, "y": 150 } },
+    { "type": "waitForKey", "key": "diagram.nodeHint" }
+  ]
+}
+```
+
+将计划保存到 `.collect-i18n/plans/board.json` 后，执行 `collect-i18n run --key diagram.nodeHint --plan-file .collect-i18n/plans/board.json`。已有会话可用 `agent execute --session "$SESSION_ID" --task "$TASK_ID" --plan-file .collect-i18n/plans/board.json`。只绘制在画布像素中的文字无法通过 DOM 标记识别，需确认平移后实际出现带目标 Key 的 DOM 标签或浮层。
+
+| 步骤 | 参数与用途 |
+| --- | --- |
+| `waitForMock` | 等待指定 `id` 返回模拟响应。`count` 默认 1，可设为 1 到 100。规则设为 `once` 时只能等 1 次 |
+| `waitForLocator` | 等待 `locator` 对应的元素可见。接口已返回时，组件可能尚未挂载 |
+| `drag` | 从 `from` 拖至 `to`，默认从元素中心开始。若指定另一个定位器 `target`，`to` 相对该目标计算，省略时落在其中心。`steps` 默认 16，可设为 1 到 100 |
+| `hoverAt`、`clickAt` | 悬停或单击元素内指定的 `position` |
+| `doubleClick`、`rightClick` | 双击或右键。`position` 省略时取元素中心 |
+| `wheel` | 在 `position` 或元素中心滚动。必填 `deltaY`，可选 `deltaX`，两者范围均为 −5000 到 5000，至少一项非零 |
+
+每个手势都要指定 `locator`。坐标用 `{"x":100,"y":80}` 表示相对元素外边框左上角的 CSS 像素，依据页面渲染尺寸计算。拖拽前要确保两端同时在视口内且未被遮挡。复杂界面可在关键状态加入 `{"type":"capture"}` 采集其他可见词条，最后用 `waitForKey` 等待目标。
+
 ### 按业务数据模拟接口
 
 先定位目标词条及其父级显示条件，沿组件、计算属性、状态管理和请求封装找到原始响应。用项目类型、枚举、测试或已有样例确认字段、值类型、分页总数和关联 ID。表单输入和弹窗用交互步骤触发。互斥的空列表、非空列表、错误状态分别建计划。
@@ -214,10 +259,13 @@ collect-i18n agent next --session <session-id>
 collect-i18n run --key form.overdue --plan-file .collect-i18n/plans/overdue.json
 ```
 
+- 只知道数据条件时，保留非空 `mocks`，省略整个 `steps` 字段，工具会自动执行 `explore`。例如列表返回记录后，自动点击「查看详情」并等待后续接口。若只想等待当前页面，请显式填写 `waitForKey`。Studio 在启用 Mock 且未指定操作时，默认勾选自动探查。
 - 首屏请求请指定 `route` 或首步 `goto`。浏览器先安装规则再加载页面，同一 Hash 路由也会重新请求。按需加载的详情还要点击对应行，参见[列表和详情联动示例](../skill/collect-i18n/references/trigger-plan.md#example-scenario)。
-- 每个计划上限 30 条规则，ID 必须唯一。以 `/` 开头的 URL 精确匹配路径，忽略查询参数。要区分参数可用完整 URL 模式，例如 `**/api/orders?page=2`。按声明顺序使用第一条匹配的规则。当前不按请求体区分同一接口的不同调用。
-- 每条规则都要实际返回过模拟响应。尚未全部命中时会跳过中途的 `capture`。成功后检查 `run` 的 `interactions[].mockHits`，或 `agent execute` 和 `manual capture` 的 `evidence.mockHits`，例如 `[{"id":"late","count":1}]`。已采集或跳过的任务不会验证新场景。
-- `[mock_not_matched]` 会列出各规则的次数，检查零次规则的请求方法、路径、缓存和操作顺序。全部命中仍报 `[key_not_found]` 时，核对响应外层结构、字段类型、显示条件和操作。最后检查中文截图及高亮位置。
+- 每个计划上限 30 条规则，ID 必须唯一。按声明顺序使用第一条匹配规则，具体条件放在宽泛规则之前。`once: true` 只返回一次模拟响应。
+- 以 `/` 开头的路径中，`*` 匹配单个路径段内的字符，`**` 可跨段。未指定查询条件时忽略查询参数。`/api/orders?page=2` 或 `"query":{"page":"2"}` 都要求包含该参数，允许额外参数，顺序不限。其他 URL 模式匹配含查询串的完整 URL，`*` 不跨过 `?`，`**` 可跨过。
+- `requestBody` 匹配发出的请求，`body` 指定返回的响应。JSON 对象只核对指定字段，包括嵌套字段。数字和字符串须区分，数组长度和顺序必须一致。对于 `application/x-www-form-urlencoded` 表单，指定字符串字段和值。
+- 规则默认必需。只对可能因缓存而跳过且与目标条件无关的辅助请求使用 `optional: true`。必需规则未全部命中时跳过中途的 `capture`。成功后检查 `run` 的 `interactions[].mockHits`，或 `agent execute` 和 `manual capture` 的 `evidence.mockHits`。已采集或跳过的任务不会验证新场景。
+- 失败时查看 `run` 的 `interactions[].details` 或 `agent execute` 的 `error.details`。先看 `failedStep` 确定中断位置，再看 `mockHits` 和 `requests` 的请求方法、脱敏路径和匹配提示。若目标请求没发出，查前置数据、缓存和入口操作。请求发出但规则没命中时，查路径、方法、参数、请求体和规则顺序。全部命中仍找不到 Key 时，核对响应结构、字段类型和父级显示条件，再修正计划。
 - 单独执行 CLI 时需提供计划。Skill 和 DSH 可指导模型根据项目源码编写计划。Studio 的「请求 Mock」也支持添加多条规则并配合点击、悬停使用。未匹配的请求会正常发出，请遵守[测试环境要求](security-and-limitations.md#请求-mock)。
 
 ### `agent submit`
@@ -430,7 +478,8 @@ collect-i18n run --json --locale-file "$LOCALE_FILE" --key "$KEY"
 
 - **语言与登录** 采集器预设 `browser.locale`（默认 `zh-CN`），并在导航前重设 `browser.localeCookie`。`browser.cookies` 可加入非敏感 Cookie。需要登录时配置 `browser.login` 的路径和选择器，凭据建议用 `COLLECT_I18N_LOGIN_USERNAME`、`COLLECT_I18N_LOGIN_PASSWORD` 提供。登录失败时待处理任务转入 Agent 队列并记录原因。
 - **识别与清理** 采集器按完整 Key 标记识别节点。解码后清理文本和展示属性里的标记，包括 `aria-label`、`aria-description`、`aria-placeholder`、`aria-valuetext`、`title` 和 `placeholder`。Key 与节点的对应关系保留在内存中。可编辑表单的实时值只读，避免改变输入内容或光标。
-- **自动交互** 自动采集会滚动页面、展开树和下拉面板，并尝试打开弹窗、悬停菜单或提示、切换页签和点击按钮。请使用隔离测试环境。`browser.sweep.enabled: false` 关闭控件和交互扫描，`interactionEnabled: false` 仅关闭通用交互扫描。`unsafeButtonPattern` 可补充要跳过的按钮文字正则。
+- **自动交互** 自动采集会滚动页面、展开树和下拉面板，并逐层尝试打开详情和弹窗、悬停菜单或提示、切换页签。默认最多尝试 16 次通用交互，路径较深时可将 `browser.sweep.maxInteractions` 调至 1 到 60 之间。`browser.sweep.enabled: false` 关闭控件和交互扫描，`interactionEnabled: false` 仅关闭通用交互扫描。`unsafeButtonPattern` 可补充要跳过的按钮文字正则。
+- **画布平移** 默认尝试平移采用 `cursor: grab` 的画布和常见流程图、地图背景。自定义背景可设置 `browser.sweep.panSelector`，例如 `".diagram .pan-background"`。请使用隔离测试环境，仅匹配已确认可安全平移的背景。设置 `browser.sweep.canvasPan: false` 可关闭自动平移。
 - **控件适配** `browser.sweep` 下可覆盖 `treeExpandSelector`、`paginationNextSelector`、`deepWidgetSelector`、`closePopperSelector`。`browser.controls` 下可用 `dropdownOptionSelector`、`dialogSelector`、`toastHostSelector` 追加控件选择器。
 - **无障碍文案和原生提示** 命中可见控件的 `aria-label`、`aria-description`、`aria-placeholder`、`aria-valuetext`、`aria-roledescription`、`aria-braillelabel`、`aria-brailleroledescription`、`alt` 或 `title` 时，截图会在高亮框旁标出属性名和当前原文。浏览器原生气泡不在网页截图范围内。每张图只标注目标 Key 对应的属性，标注对辅助技术隐藏，截图后自动移除。若属性或文案在截图期间改变，采集器会丢弃本次截图。`aria-labelledby` 和 `aria-describedby` 引用的元素 ID 不作为文案。
 - **同一 Key 的多个来源** 若同一 Key 已有视口内可见的页面文本（如组件的 Tooltip），优先高亮页面文本。仅悬停后才渲染的组件提示可用 `--hover` 触发。

@@ -2,10 +2,14 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { BrowserContext, ConsoleMessage, Locator, Page, Route } from "playwright-core";
+import { nextInteraction, type SweepOptions } from "./sweep.js";
+import { performGesture } from "./gestures.js";
+import { matchMock } from "./mock-match.js";
 import { chineseRoute, localeIssue, type LocaleProbe } from "./locale.js";
 import { parseTriggerPlan, mockRulesSchema, type MockHit, type MockRule, type ParsedTriggerPlan, type PlanLocator, type TriggerPlan } from "./plan.js";
 
 export interface BrowserCollectorOptions {
+  sweep?: SweepOptions;
   baseUrl: string;
   /** Resolved Vite `base` from the project dev server (for example `/admin/`). */
   viteBase?: string;
@@ -459,6 +463,7 @@ export type CollectorErrorCode =
   | "locale_mismatch"
   | "key_not_found"
   | "mock_not_matched"
+  | "plan_step_failed"
   | "target_out_of_viewport"
   | "loading_overlay_timeout"
   | "loading_overlay_persists"
@@ -573,9 +578,13 @@ export async function clickResolvedLocator(locator: Locator, timeoutMs: number):
   }
 }
 
-function globToRegExp(glob: string): RegExp {
-  const escaped = glob.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("**", "§§").replaceAll("*", "[^?]*").replaceAll("§§", ".*");
-  return new RegExp(`^${escaped}$`);
+function diagnosticPath(raw: string): string {
+  const path = new URL(raw).pathname.split("/");
+  return path.map((part, i) => {
+    if (!part) return "";
+    if (/token|password|secret|auth|session|signature|invite|credential|key$/i.test(path[i - 1] ?? "")) return ":redacted";
+    return /^[a-zA-Z][a-zA-Z0-9._-]{0,39}$/.test(part) && !/[0-9]{5,}|[a-f0-9]{12,}/i.test(part) ? part : ":id";
+  }).join("/").slice(0, 160);
 }
 
 function safeFilePart(value: string): string {
@@ -647,6 +656,9 @@ const setupFailurePattern = /Expected export .+ with a global Composer|does not 
 export class BrowserCollector {
   private context?: BrowserContext;
   private page?: Page;
+  // Short-lived diagnostics for an explicit plan only. Never retain request
+  // values, full URLs, headers, cookies or request/response bodies.
+  private requests?: Array<{ method: string; path: string; matched?: string; misses?: Array<{ id: string; reason: string }> }>;
   private rules: Array<{ rule: ParsedTriggerPlan["mocks"][number]; count: number; pending: number }> = [];
   // The first navigation into or out of a simulated scenario must remount
   // the application, even if the only URL difference is the hash.
@@ -806,13 +818,17 @@ export class BrowserCollector {
     return this.rules.map(({ rule, count }) => ({ id: rule.id, count }));
   }
 
+  private requiredMocksReady(): boolean {
+    return this.rules.every(entry => entry.rule.optional || entry.count > 0);
+  }
+
   private mockFailure(cause?: Error): CollectorError {
     const mockHits = this.mockHits();
     const summary = mockHits.map(hit => `${hit.id}=${hit.count}`).join(", ");
-    const missing = mockHits.some(hit => hit.count === 0);
+    const missing = !this.requiredMocksReady();
     const hint = missing
-      ? "Mock 规则未全部命中，请检查请求方法、URL 和触发请求的操作"
-      : "Mock 已命中，请检查响应结构和词条显示条件";
+      ? "必需 Mock 未全部命中，请检查请求方法、路径、参数和触发操作"
+      : "请检查 Mock 响应结构和词条显示条件";
     return new CollectorError(
       missing ? "mock_not_matched" : "key_not_found",
       `${hint}（${summary}）${cause ? "。" + cause.message : ""}`,
@@ -823,13 +839,21 @@ export class BrowserCollector {
   private async routeRequest(route: Route): Promise<void> {
     const request = route.request();
     const rules = this.rules;
+    const trace = this.requests && ["xhr", "fetch"].includes(request.resourceType())
+      ? { method: request.method(), path: diagnosticPath(request.url()), misses: [] as Array<{ id: string; reason: string }>, matched: undefined as string | undefined }
+      : undefined;
+    if (trace && this.requests) {
+      if (this.requests.length === 20) this.requests.shift();
+      this.requests.push(trace);
+    }
     for (const entry of rules) {
       const { rule } = entry;
-      if (rule.once && (entry.pending || entry.count)) continue;
-      const matchesUrl = rule.url.startsWith("/")
-        ? new URL(request.url()).pathname === rule.url
-        : globToRegExp(rule.url).test(request.url());
-      if (!matchesUrl || (rule.method && request.method() !== rule.method)) continue;
+      const reason = matchMock(rule, request) ?? (rule.once && (entry.pending || entry.count) ? "once" : undefined);
+      if (reason) {
+        if (trace && reason !== "url" && trace.misses.length < 6) trace.misses.push({ id: rule.id, reason });
+        continue;
+      }
+      if (trace) trace.matched = rule.id;
       // Reserve a once-only response before awaiting, including for two
       // simultaneous requests. Only fulfilled responses count as hits.
       entry.pending++;
@@ -996,6 +1020,8 @@ export class BrowserCollector {
     const executingPage = this.activePage;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadlineMs = this.options.planTimeoutMs ?? 90_000;
+    let failedStep = { index: 0, type: "open" };
+    this.requests = [];
     const execution = (async () => {
       this.setMockRules(plan.mocks);
       // Keep fast route reuse for ordinary plans. A leading navigation
@@ -1009,7 +1035,8 @@ export class BrowserCollector {
         opened = true;
       }
 
-      for (const step of plan.steps) {
+      for (const [index, step] of plan.steps.entries()) {
+        failedStep = { index: index + 1, type: step.type };
         if (opened && step === first && step.type === "reload") continue;
         this.assertSameOrigin();
         switch (step.type) {
@@ -1019,12 +1046,49 @@ export class BrowserCollector {
           case "press": await (await this.resolveEditable(this.locator(step.locator), this.stepTimeout(step.timeoutMs))).press(step.key, { timeout: step.timeoutMs }); break;
           case "select": await this.selectOption(this.locator(step.locator), step.value, step.timeoutMs); break;
           case "hover": await this.locator(step.locator).hover({ timeout: step.timeoutMs }); break;
+          case "drag": case "wheel": case "clickAt": case "hoverAt": case "doubleClick": case "rightClick":
+            await performGesture(executingPage, step, spec => this.locator(spec), this.stepTimeout(step.timeoutMs));
+            break;
+          case "waitForLocator":
+            await this.locator(step.locator).waitFor({ state: "visible", timeout: this.stepTimeout(step.timeoutMs) });
+            break;
+          case "waitForMock": {
+            const entry = this.rules.find(item => item.rule.id === step.id)!;
+            const until = Date.now() + this.stepTimeout(step.timeoutMs);
+            while (entry.count < (step.count ?? 1)) {
+              if (Date.now() >= until) throw new CollectorError("mock_not_matched",
+                `等待 Mock ${step.id} 超时，已完成 ${entry.count}/${step.count ?? 1} 次`);
+              await executingPage.waitForTimeout(50);
+            }
+            break;
+          }
+          case "explore": {
+            const max = Math.min(step.maxSteps ?? 16, this.options.sweep?.maxInteractions ?? 60);
+            for (let round = 0; round <= max; round++) {
+              // The entry control may itself be created by a slow mocked
+              // read. Wait for in-flight prerequisites only: later requests
+              // can require clicking that very control.
+              const until = Date.now() + 10_500;
+              do {
+                while (this.rules.some(entry => !entry.rule.optional && entry.pending && !entry.count) && Date.now() < until) {
+                  await executingPage.waitForTimeout(50);
+                }
+                await this.inspectRuntimeSettled(2_000, 1_200, 250);
+              } while (this.rules.some(entry => !entry.rule.optional && entry.pending && !entry.count) && Date.now() < until);
+              if (this.requiredMocksReady()) {
+                if ((await this.captureVisibleTargets([plan.targetKey])).length) break;
+                await onCheckpoint?.();
+              }
+              if (round === max || !(await this.interactionSweepStep())) break;
+            }
+            break;
+          }
           case "wait": await this.activePage.waitForTimeout(step.milliseconds); break;
           case "waitForKey": await this.waitForKey(step.key, step.timeoutMs); break;
           case "waitForText": await this.activePage.getByText(stripInlineMarkers(step.text)).first().waitFor({ state: "visible", timeout: step.timeoutMs }); break;
           case "capture":
             // An intermediate checkpoint can precede a later, required API call.
-            if (this.rules.every(entry => entry.count > 0)) await onCheckpoint?.();
+            if (this.requiredMocksReady()) await onCheckpoint?.();
             break;
           case "reload":
             this.refreshOnNextOpen = true;
@@ -1034,12 +1098,13 @@ export class BrowserCollector {
         this.assertSameOrigin();
       }
 
+      failedStep = { index: plan.steps.length + 1, type: "capture" };
       const target = await this.waitForKey(plan.targetKey, 10_000);
       // A visible marker may predate the response (e.g. an empty-state
       // placeholder). Wait for delayed responses, then re-read the live DOM.
-      if (this.rules.some(entry => !entry.count)) {
+      if (!this.requiredMocksReady()) {
         const grace = Date.now() + 1_000;
-        while (this.rules.some(entry => !entry.count && (entry.pending || Date.now() < grace))) {
+        while (this.rules.some(entry => !entry.rule.optional && !entry.count && (entry.pending || Date.now() < grace))) {
           await executingPage.waitForTimeout(50);
         }
       }
@@ -1066,13 +1131,18 @@ export class BrowserCollector {
         }),
       ]);
     } catch (error) {
-      if (this.rules.length && error instanceof Error &&
-          (collectorErrorCode(error) === "key_not_found" ||
-           (error.name === "TimeoutError" && this.rules.some(entry => !entry.count)))) {
-        throw this.mockFailure(error);
-      }
-      throw error;
+      if (!(error instanceof Error) || isBrowserGoneError(error)) throw error;
+      const cause = this.rules.length && (collectorErrorCode(error) === "key_not_found" ||
+        (error.name === "TimeoutError" && !this.requiredMocksReady()))
+        ? this.mockFailure(error) : error;
+      const details = {
+        ...(cause instanceof CollectorError ? cause.details : {}),
+        failedStep, mockHits: this.mockHits(), requests: this.requests,
+      };
+      const prefix = failedStep.index === 0 ? "打开页面" : `第 ${failedStep.index} 步 ${failedStep.type}`;
+      throw new CollectorError(collectorErrorCode(cause) ?? "plan_step_failed", `${prefix}：${cause.message}`, details);
     } finally {
+      this.requests = undefined;
       if (timer) clearTimeout(timer);
       this.setMockRules([]);
       if (this.context && (!this.page || this.page.isClosed())) {
@@ -1815,7 +1885,7 @@ export class BrowserCollector {
     source: CollectedEvidence["source"] = "deterministic",
     plan?: ParsedTriggerPlan,
   ): Promise<CollectedEvidence> {
-    if (this.rules.some(entry => !entry.count)) throw this.mockFailure();
+    if (!this.requiredMocksReady()) throw this.mockFailure();
     const evidence = await this.screenshotEvidence(await this.liveTarget(target.key), source, plan);
     if (this.rules.length) evidence.mockHits = this.mockHits();
     return evidence;
@@ -1979,59 +2049,42 @@ export class BrowserCollector {
     return outcome;
   }
 
-  /**
-   * One bounded interaction per pass. Prefer declared dialog openers, then
-   * hover triggers, tabs and ordinary buttons. Never force a click through
-   * an overlay or click a confirmation inside the dialog we just opened.
-   */
+  /** Explore one control in the current foreground layer. A layer stays
+   * open across rounds until its safe controls have been exhausted. */
   async interactionSweepStep(unsafeButtonPattern?: string): Promise<boolean> {
+    const config = this.options.sweep;
+    if (config?.enabled === false || config?.interactionEnabled === false) return false;
     this.assertSameOrigin();
     const id = randomUUID();
     const page = this.activePage;
-    const action = await bounded(page.evaluate(({ id, unsafeButtonPattern }) => {
-      const unsafe = /删除|销毁|清空|注销|退出登录|登出|确定|确认|保存|提交|支付|重置|发送|购买|发布|撤销|\b(?:delete|remove|destroy|confirm|ok|submit|save|send|pay|publish|reset|log\s*out|sign\s*out)\b/i;
-      const customUnsafe = unsafeButtonPattern ? new RegExp(unsafeButtonPattern, "i") : undefined;
-      const dialog = '[aria-haspopup="dialog"], [popovertarget], [command="show-modal"], [data-bs-toggle="modal"]';
-      const hover = '[aria-haspopup="menu"], [aria-haspopup="true"], [data-trigger~="hover"], [data-bs-trigger~="hover"], [data-bs-toggle="tooltip"], .el-tooltip__trigger, .ant-dropdown-trigger';
-      const buttons = 'button, [role="button"]';
-      const tabs = '[role="tab"]';
-      const all = [dialog, hover, tabs, buttons, "[aria-describedby]", "[aria-controls]"].join(", ");
-      let chosen: { element: HTMLElement; action: "click" | "hover"; rank: number } | undefined;
-      for (const el of document.querySelectorAll<HTMLElement>(all)) {
-        if (!(el instanceof HTMLElement) || el.hasAttribute("data-ci18n-ix-swept")) continue;
-        if (el.closest('[data-collect-i18n-ignore], [inert], [hidden], [disabled], [aria-disabled="true"], [aria-hidden="true"]')) continue;
-        if (el.matches('[aria-expanded="true"], [type="submit"], [type="reset"], [formaction], a[href]')) continue;
-        if (el instanceof HTMLButtonElement && el.form && el.type !== "button") continue;
-        if (!el.getClientRects().length || getComputedStyle(el).visibility !== "visible") continue;
-        const references = (attribute: string) => (el.getAttribute(attribute) || "").split(/\s+/)
-          .filter(Boolean).map(ref => document.getElementById(ref));
-        const labels = [el.getAttribute("aria-label"), el.title, el.textContent,
-          ...references("aria-labelledby").map(node => node?.textContent)]
-          .map(text => text?.replace(/[\u2060-\u2064]/g, "").trim()).filter(Boolean);
-        if (labels.some(label => label && (unsafe.test(label) || customUnsafe?.test(label)))) continue;
-        const opener = el.matches(buttons) && (el.matches(dialog) ||
-          references("aria-controls").some(node => node?.matches('dialog, [role="dialog"]')));
-        const tooltip = el.matches(hover) || references("aria-describedby").some(node => node?.matches('[role="tooltip"]'));
-        const rank = opener ? 0 : tooltip ? 1 : el.matches(tabs) ? 2 : el.matches(buttons) ? 3 : 4;
-        if (rank === 4 || (rank === 3 && !labels.length) || (chosen && chosen.rank <= rank)) continue;
-        if (rank !== 1 && el.closest('dialog, [role="dialog"], [role="alertdialog"], [role="menu"]')) continue;
-        chosen = { element: el, action: rank === 1 ? "hover" : "click", rank };
-        if (rank === 0) break;
-      }
-      if (!chosen) return;
-      chosen.element.setAttribute("data-ci18n-ix-swept", id);
-      return chosen.action;
-    }, { id, unsafeButtonPattern }), 2_000, "Page became unresponsive during the interaction sweep");
+    const action = await bounded(nextInteraction(page, id, {
+      ...config, unsafeButtonPattern: unsafeButtonPattern ?? config?.unsafeButtonPattern,
+    }), 2_000, "Page became unresponsive during the interaction sweep");
     if (!action) return false;
+    // A later routed plan must not inherit a different tab, a panned
+    // viewport, or the open overlay from automatic exploration.
+    this.refreshOnNextOpen = true;
     this.assertSameOrigin();
     const target = page.locator(`[data-ci18n-ix-swept="${id}"]`);
     try {
-      if (action === "hover") await target.hover({ timeout: 1_500 });
-      else await target.click({ timeout: 1_500 });
+      switch (action.action) {
+        case "back":
+          await page.mouse.move(0, 0);
+          await page.keyboard.press("Escape");
+          break;
+        case "hover": await target.hover({ timeout: 1_500 }); break;
+        case "click": await target.click({ timeout: 1_500 }); break;
+        case "pan":
+          await performGesture(page, {
+            type: "drag", locator: { kind: "css", value: `[data-ci18n-ix-swept="${id}"]` },
+            from: action.from, to: action.to, steps: 12,
+          }, () => target, 1_500);
+          break;
+      }
     } catch (error) {
-      // A target can become covered or disappear. Leave it marked and let
-      // the next bounded round try another candidate rather than force it.
-      if (!(error instanceof Error && error.name === "TimeoutError")) throw error;
+      // A transient layer may cover the control. Never force pointer events.
+      if (isBrowserGoneError(error) || !(error instanceof Error) ||
+          (error.name !== "TimeoutError" && action.action !== "pan")) throw error;
     }
     this.assertSameOrigin();
     return true;

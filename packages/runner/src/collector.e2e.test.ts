@@ -84,6 +84,19 @@ describe('real browser Key-only collection', () => {
         ${batch ? 'span { display:block; height:6px; line-height:6px; font-size:4px; }' : ''}
         #dialog { margin-top:24px; padding:20px; border:1px solid #ccc; }
       </style></head><body>${body}<script>${runtimeScript}</script><script>
+        if (location.hash === '#/query') {
+          const opener = document.querySelector('[data-testid="open-dialog"]')
+          opener.disabled = true
+          function read(operationName) {
+            return fetch('/api/v2/graphql?session=do-not-log&view=late', {
+              method: 'POST', headers: {'Content-Type': 'application/json', 'X-Debug': 'private-header'},
+              body: JSON.stringify({ operationName, variables: { page: 2, private: 'sensitive-body' } }),
+            }).then(r => r.json()).catch(() => ({}))
+          }
+          Promise.all([read('Flags'), read('Orders')]).then(([flags, orders]) => {
+            if (flags.active && orders.data?.rows?.[0]?.id === 83) opener.disabled = false
+          })
+        }
         if (location.hash === '#/data') {
           fetch('/api/flags?tab=orders').then(r => r.json()).then(data => {
             if (data.enabled) document.querySelector('#dialog').hidden = false;
@@ -245,6 +258,62 @@ describe('real browser Key-only collection', () => {
       ],
     })
     expect(evidence.mockHits).toEqual([{ id: 'load', count: 2 }])
+  })
+
+  it('uses two POST operations on one endpoint, then explores a live control without prescribed clicks', async () => {
+    const evidence = await collector.executePlan({
+      version: 1, targetKey: 'smoke.dialog.title', route: '/#/query',
+      mocks: [
+        { id: 'orders', url: '/api/*/graphql', method: 'POST', query: { view: 'late' },
+          requestBody: { operationName: 'Orders', variables: { page: 2 } },
+          body: { data: { rows: [{ id: 83 }] } }, delayMs: 100 },
+        { id: 'flags', url: '/api/v2/graphql?view=late', requestBody: { operationName: 'Flags' }, body: { active: true } },
+        { id: 'cached', url: '/api/cache', optional: true },
+      ],
+      steps: [
+        { type: 'waitForMock', id: 'orders', timeoutMs: 2_000 },
+        { type: 'waitForLocator', locator: { kind: 'css', value: '[data-testid="open-dialog"]:enabled' } },
+        { type: 'explore', maxSteps: 3 },
+      ],
+    })
+    expect(evidence.mockHits).toEqual([{ id: 'orders', count: 1 }, { id: 'flags', count: 1 }, { id: 'cached', count: 0 }])
+    expect(evidence).toMatchObject({ key: 'smoke.dialog.title', binding: 'marker', text: '采集烟测' })
+  })
+
+  it('returns bounded request diagnostics and failed step without leaking query/body/header values', async () => {
+    const error = await collector.executePlan({
+      version: 1, targetKey: 'smoke.dialog.title', route: '/#/query',
+      mocks: [
+        { id: 'wrong', url: '/api/v2/graphql', requestBody: { operationName: 'Other' } },
+        { id: 'fallback', url: '/api/v2/graphql', body: {} },
+      ],
+      steps: [{ type: 'waitForMock', id: 'wrong', timeoutMs: 400 }],
+    }).catch(error => error)
+    expect(error).toMatchObject({
+      code: 'mock_not_matched',
+      details: {
+        failedStep: { index: 1, type: 'waitForMock' },
+        mockHits: [{ id: 'wrong', count: 0 }, { id: 'fallback', count: 2 }],
+        requests: expect.arrayContaining([expect.objectContaining({
+          method: 'POST', path: '/api/v2/graphql', matched: 'fallback', misses: [{ id: 'wrong', reason: 'requestBody' }],
+        })]),
+      },
+    })
+    expect(JSON.stringify(error.details)).not.toMatch(/do-not-log|sensitive-body|private-header/)
+  })
+
+  it('runs a coordinate gesture against a real control and refuses a covered target', async () => {
+    const locator = { kind: 'testId' as const, value: 'open-dialog' }
+    const evidence = await collector.executePlan({
+      version: 1, targetKey: 'smoke.dialog.title', route: '/',
+      steps: [{ type: 'clickAt', locator, position: { x: 8, y: 8 } }],
+    })
+    expect(evidence.key).toBe('smoke.dialog.title')
+    await collector.activePage.locator('#confirm').evaluate((node: HTMLDialogElement) => node.showModal())
+    await expect(collector.executePlan({
+      version: 1, targetKey: 'smoke.dialog.title',
+      steps: [{ type: 'clickAt', locator, position: { x: 8, y: 8 } }],
+    })).rejects.toMatchObject({ code: 'plan_step_failed', details: { failedStep: { index: 1, type: 'clickAt' } } })
   })
 
   it('never falls back to equal text, legacy data attributes, hidden or offscreen markers', async () => {
@@ -548,5 +617,34 @@ describe('real browser Key-only collection', () => {
     expect(results.every((item) => item.evidence !== undefined)).toBe(true)
     expect(elapsedMs).toBeLessThan(30_000)
     console.info(`100 live-key screenshots: ${elapsedMs}ms`)
+  })
+
+  it('explores past persistent menus without activating payments, submitters or nested destructive controls', async () => {
+    await collector.open('/')
+    const page = collector.activePage
+    const sweep = async (html: string) => {
+      await page.setContent(`<output></output>${html}`)
+      for (let i = 0; i < 6; i++) {
+        if (!await collector.interactionSweepStep()) break
+      }
+      return page.locator('output').textContent()
+    }
+    expect.soft(await sweep(`
+      <form onsubmit="event.preventDefault(); document.querySelector('output').textContent += 'submit'">
+        <button type="submit"><span aria-haspopup="dialog">查看详情</span>提交</button>
+      </form>
+      <button onclick="document.querySelector('output').textContent += 'pay'">付款</button>
+    `)).toBe('')
+    expect.soft(await sweep(`
+      <dialog open>
+        <button aria-label="删除" onclick="document.querySelector('output').textContent += 'delete'">
+          <span aria-haspopup="dialog">详情</span>
+        </button>
+      </dialog>
+    `)).toBe('')
+    expect(await sweep(`
+      <nav role="menu"><div role="menuitem">管理</div></nav>
+      <button aria-haspopup="dialog" onclick="document.querySelector('output').textContent += 'view'">查看详情</button>
+    `)).toBe('view')
   })
 })

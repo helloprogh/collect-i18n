@@ -21,9 +21,13 @@ const importFile = ref<File>();
 const importReport = ref<ImportReport>();
 const applying = ref(false);
 const mockEnabled = ref(false);
+const autoExplore = ref(true);
 let nextMockId = 1;
 function newMock() {
-  return { id: `mock-${nextMockId++}`, url: "", method: "GET", status: 200, body: "" };
+  return {
+    id: `mock-${nextMockId++}`, url: "", method: "GET", status: 200, body: "",
+    query: "", requestBody: "", optional: false,
+  };
 }
 const mocks = ref([newMock()]);
 const manualQuery = ref("");
@@ -188,6 +192,7 @@ function chooseTask(task: Task) {
   if (selectedTask.value?.id !== task.id) {
     manualActions.value = [];
     mockEnabled.value = false;
+    autoExplore.value = true;
     nextMockId = 1;
     mocks.value = [newMock()];
   }
@@ -203,7 +208,7 @@ async function captureManual() {
     const parsedMocks = mockEnabled.value ? parseManualMocks(mocks.value) : [];
     const result = await api.manualCapture({
       sessionId: sessionId.value, keyPath, route: selectedRoute.value || undefined, mocks: parsedMocks,
-    }, manualActions.value);
+    }, manualActions.value, mockEnabled.value && autoExplore.value);
     listeningKey.value = result.listening ? keyPath : "";
     if (result.listening) ElMessage.success("已在后台监听，目标出现后会自动截图");
     else if (result.captured) ElMessage.success("已保存目标词条截图");
@@ -414,10 +419,11 @@ onBeforeUnmount(() => timer && clearInterval(timer));
             </div>
             <div class="mock-box">
               <div class="mock-title">
-                <div><h4>请求 Mock</h4><p>只添加触发目标词条所需的接口。每条规则都要命中，目标词条出现后才会截图。</p></div>
+                <div><h4>请求 Mock</h4><p>默认每条规则都必须命中。所有必需规则命中且目标词条可见后才会截图。</p></div>
                 <el-switch v-model="mockEnabled" aria-label="启用请求 Mock" />
               </div>
               <template v-if="mockEnabled">
+                <p class="mock-help">路径中 <code>*</code> 匹配单段，<code>**</code> 可跨多段。<code>/api/*?a=1</code> 允许其他查询参数。优先使用第一条匹配的规则。</p>
                 <div v-for="(rule, index) in mocks" :key="rule.id" class="mock-rule">
                   <div class="mock-title">
                     <code>{{ rule.id }}</code>
@@ -429,10 +435,33 @@ onBeforeUnmount(() => timer && clearInterval(timer));
                   </el-select>
                   <el-input-number v-model="rule.status" :precision="0" :min="100" :max="599" :aria-label="`${rule.id} HTTP 状态码`" />
                   <el-input v-model="rule.body" type="textarea" :rows="3" :aria-label="`${rule.id} 响应体`" placeholder="JSON 响应体，留空返回 {}" />
+                  <details class="mock-advanced">
+                    <summary>
+                      高级选项
+                      <span v-if="rule.query.trim()">查询参数</span>
+                      <span v-if="rule.requestBody.trim()">请求体条件</span>
+                      <span v-if="rule.optional">辅助规则</span>
+                    </summary>
+                    <div class="mock-conditions">
+                      <label>查询参数 · 值均为字符串
+                        <el-input v-model="rule.query" type="textarea" :autosize="{ minRows: 1, maxRows: 5 }"
+                          :aria-label="`${rule.id} 查询参数`" placeholder='{"page":"2","state":"active"}' />
+                      </label>
+                      <label>请求体条件 · 只填写需要匹配的 JSON 字段
+                        <el-input v-model="rule.requestBody" type="textarea" :autosize="{ minRows: 2, maxRows: 8 }"
+                          :aria-label="`${rule.id} 请求体条件`" placeholder='{"operationName":"OrderDetail","variables":{"id":42}}' />
+                      </label>
+                      <div class="mock-optional">
+                        <el-switch v-model="rule.optional" size="small" :aria-label="`${rule.id} 辅助规则`" />
+                        <span>设为辅助规则，未命中时也允许截图</span>
+                      </div>
+                    </div>
+                  </details>
                 </div>
                 <div class="button-row">
                   <el-button :disabled="mocks.length >= MAX_MANUAL_MOCKS" @click="mocks.push(newMock())">添加规则（{{ mocks.length }}/{{ MAX_MANUAL_MOCKS }}）</el-button>
                 </div>
+                <el-checkbox v-if="!manualActions.length" v-model="autoExplore">应用 Mock 后自动探查弹窗、页签和画布</el-checkbox>
               </template>
             </div>
             <el-alert v-if="selectedTask.lastError" :title="selectedTask.lastError" type="warning" :closable="false" show-icon />

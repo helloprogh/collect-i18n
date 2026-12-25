@@ -93,6 +93,43 @@ describe("Studio API client", () => {
     }
   });
 
+  it("explores after loading mock data when no explicit UI actions are supplied", async () => {
+    const send = vi.fn().mockImplementation(() => Promise.resolve(response({ captured: true })));
+    vi.stubGlobal("fetch", send);
+    const target = { sessionId: "session", keyPath: "orders.detail", mocks: [{ id: "list", url: "/api/orders" }] };
+    await api.manualCapture(target, [], true);
+    await api.manualCapture(target, [{ type: "click", selector: "#row" }], true);
+    expect(JSON.parse(send.mock.calls[0][1].body).plan.steps).toEqual([{ type: "explore" }]);
+    expect(JSON.parse(send.mock.calls[1][1].body).plan.steps).toEqual([{ type: "click", locator: { kind: "css", value: "#row" } }]);
+  });
+
+  it("sends typed request filters independently from the Mock response and omits unused controls", async () => {
+    const send = vi.fn().mockResolvedValue(response({ captured: true }));
+    vi.stubGlobal("fetch", send);
+    const base = { id: "mock-1", url: "/graphql?scope=mine", method: "POST", status: 200, body: "null" };
+    const requestBody = { operationName: "OrderDetail", variables: { id: 42, visible: true, rows: [1, 2] } };
+    const mocks = parseManualMocks([
+      { ...base, query: '{"page":"2"}', requestBody: JSON.stringify(requestBody), optional: true },
+      { ...base, id: "mock-2", query: " ", requestBody: "", optional: false },
+    ]);
+    await api.manualCapture({ sessionId: "s", keyPath: "orders.info", mocks }, []);
+    expect(JSON.parse(send.mock.calls[0]![1].body).plan.mocks).toEqual([
+      { ...base, query: { page: "2" }, requestBody, optional: true, body: null },
+      { ...base, id: "mock-2", body: null },
+    ]);
+  });
+
+  it("rejects malformed query and body filters without echoing their contents", () => {
+    const base = { id: "mock-4", url: "/graphql", method: "POST", status: 200, body: "{}" };
+    for (const invalid of ["[1]", "null", "42", '"secret"', "{bad"]) {
+      expect(() => parseManualMocks([{ ...base, query: invalid }])).toThrow(/mock-4.*查询参数.*JSON/);
+      expect(() => parseManualMocks([{ ...base, requestBody: invalid }])).toThrow(/mock-4.*请求体条件.*JSON/);
+    }
+    for (const query of ['{"page":2}', '{"state":null}', '{"a":["x"]}', '{"extra":{}}']) {
+      expect(() => parseManualMocks([{ ...base, query }])).toThrow(/mock-4.*查询参数.*字符串/);
+    }
+  });
+
   it("identifies invalid Mock rules before a manual capture", () => {
     const rule = { id: "mock-3", url: "/api/orders", method: "GET", status: 200, body: "" };
     expect(() => parseManualMocks([{ ...rule, url: "  " }])).toThrow(/mock-3.*路径/);

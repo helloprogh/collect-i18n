@@ -117,9 +117,9 @@ The queue prioritizes the largest reliable route batch, then retryable/source-ev
 
 ### Data-dependent captures
 
-The model constructs [TriggerPlan v1 mocks](trigger-plan.md#request-mocks) from the project's request and rendering code. Plain `run` does not generate business data. Submit one plan with `agent submit` and execute it as above, or use `run --plan-file` for known scenarios. Use `manual capture --plan-file` for a single manual target.
+The default sweep follows nested controls and pans eligible grab surfaces. For unresolved Keys, build [TriggerPlan v1 mocks](trigger-plan.md#request-mocks) from the project's request and rendering code. Plain `run` does not generate business data. Submit one plan with `agent submit` and execute it as above, or use `run --plan-file` for known scenarios. Combine mocks with [explore or precise gestures](trigger-plan.md#nested-ui-and-canvases) when the target depends on both data and navigation. Use `manual capture --plan-file` for a single manual target.
 
-For executed mock plans check `data.evidence.mockHits` on capture or `data.interactions[].mockHits` on `run`. Each entry is `{"id":"detail","count":1}` with the actual rule ID and hit count. Inspect failures in `error.message` or `data.interactions[].error`, even when `run` exported successfully. For `[mock_not_matched]` [diagnose zero counts](trigger-plan.md#verify-the-scenario) before retrying. Skipped plans and reused evidence cannot verify a new scenario.
+Check `data.evidence.mockHits` on capture or `data.interactions[].mockHits` on `run`. Each entry reports a rule ID and hit count such as `{"id":"detail","count":1}`. Only optional rules may have zero hits. Even when export succeeds, [diagnose failed interactions](trigger-plan.md#verify-the-scenario) using `data.interactions[].details` or `error.details` on `agent execute`. Skipped plans and reused evidence cannot verify a new scenario.
 
 ## Finalization
 

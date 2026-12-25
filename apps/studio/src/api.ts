@@ -152,6 +152,26 @@ interface MockDraft {
   method: string;
   status: number;
   body: string;
+  query?: string;
+  requestBody?: string;
+  optional?: boolean;
+}
+
+function mockJson(id: string, label: string, value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new Error(`${id} 的${label}不是有效的 JSON，请检查引号和逗号`);
+  }
+}
+
+function mockCondition(id: string, label: string, value?: string) {
+  if (!value?.trim()) return;
+  const fields = mockJson(id, label, value);
+  if (!fields || typeof fields !== "object" || Array.isArray(fields)) {
+    throw new Error(`${id} 的${label}必须是 JSON 对象`);
+  }
+  return fields as Record<string, unknown>;
 }
 
 export function parseManualMocks(rules: MockDraft[]) {
@@ -162,17 +182,25 @@ export function parseManualMocks(rules: MockDraft[]) {
     if (!Number.isInteger(rule.status) || rule.status < 100 || rule.status > 599) {
       throw new Error(`请为 ${rule.id} 填写 100 到 599 之间的 HTTP 状态码`);
     }
-    try {
-      return { ...rule, url, body: rule.body.trim() ? JSON.parse(rule.body) : {} };
-    } catch {
-      throw new Error(`${rule.id} 的响应体不是有效的 JSON，请检查引号和逗号`);
+    const query = mockCondition(rule.id, "查询参数", rule.query);
+    if (query && Object.values(query).some(value => typeof value !== "string")) {
+      throw new Error(`${rule.id} 的查询参数值必须都是字符串，数字也要加双引号`);
     }
+    const requestBody = mockCondition(rule.id, "请求体条件", rule.requestBody);
+    return {
+      id: rule.id, url, method: rule.method, status: rule.status,
+      body: rule.body.trim() ? mockJson(rule.id, "响应体", rule.body) : {},
+      ...(query && { query }),
+      ...(requestBody && { requestBody }),
+      ...(rule.optional && { optional: true }),
+    };
   });
 }
 
 async function manualCapture(
   target: { sessionId: string; keyPath: string; route?: string; mocks?: unknown[] },
   actions: ManualAction[],
+  explore = false,
 ) {
   const { sessionId, keyPath, route, mocks } = target;
   const steps = actions.map(({ type, selector }) => ({ type, locator: { kind: "css", value: selector.trim() } }));
@@ -181,7 +209,7 @@ async function manualCapture(
   const usePlan = steps.length > 0 || Boolean(mocks?.length);
   const plan = {
     version: 1, targetKey: keyPath, route, mocks,
-    steps: steps.length ? steps : [{ type: "waitForKey", key: keyPath, timeoutMs: 10_000 }],
+    steps: steps.length ? steps : explore ? [{ type: "explore" }] : [{ type: "waitForKey", key: keyPath, timeoutMs: 10_000 }],
   };
   return request<{ captured?: boolean; listening?: boolean }>(usePlan ? "/api/manual/capture" : "/api/manual/open", {
     method: "POST",
