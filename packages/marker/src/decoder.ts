@@ -1,6 +1,7 @@
 import {
   MARKER_DIGITS,
-  MARKER_VERSION,
+  MARKER_CODES,
+  type MarkerKind,
   MAX_KEY_BYTES,
   type DecodedText,
 } from './protocol.js'
@@ -33,7 +34,7 @@ function uint32(bytes: number[]): number {
   return (((bytes[0]! << 24) >>> 0) | (bytes[1]! << 16) | (bytes[2]! << 8) | bytes[3]!) >>> 0
 }
 
-function decodePayload(encoded: string): string | undefined {
+function decodePayload(encoded: string): { key: string; kind: MarkerKind } | undefined {
   if (encoded.length % 4 !== 0 || encoded.length < 32 || encoded.length > (MAX_KEY_BYTES + 7) * 4) return undefined
   const bytes: number[] = []
   for (let index = 0; index < encoded.length; index += 4) {
@@ -41,16 +42,33 @@ function decodePayload(encoded: string): string | undefined {
     if (byte === undefined) return undefined
     bytes.push(byte)
   }
-  if (bytes[0] !== MARKER_VERSION) return undefined
+  const kind = bytes[0] === MARKER_CODES.text ? 'text'
+    : bytes[0] === MARKER_CODES.htmlStart ? 'htmlStart'
+      : bytes[0] === MARKER_CODES.htmlEnd ? 'htmlEnd' : undefined
+  if (!kind) return undefined
   const length = (bytes[1]! << 8) | bytes[2]!
   if (length < 1 || length > MAX_KEY_BYTES || bytes.length !== 3 + length + 4) return undefined
   const content = bytes.slice(0, 3 + length)
   const expected = uint32(bytes.slice(3 + length))
   if (checksum(Uint8Array.from(content)) !== expected) return undefined
   try {
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(bytes.slice(3, 3 + length)))
+    const key = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(bytes.slice(3, 3 + length)))
+    return { key, kind }
   } catch {
     return undefined
+  }
+}
+
+/** Offsets in the original UTF-16 string, including both boundary characters. */
+export function* keyMarkerSpans(value: string) {
+  let cursor = 0
+  for (const match of value.matchAll(markerPattern)) {
+    const start = match.index!
+    if (start < cursor) continue
+    const payload = decodePayload(match[1]!)
+    if (!payload) continue
+    cursor = start + match[1]!.length + 2
+    yield { ...payload, start, end: cursor }
   }
 }
 
@@ -59,13 +77,10 @@ export function decodeKeyMarkers(value: string): DecodedText {
   const keys: string[] = []
   let text = ''
   let cursor = 0
-  for (const match of value.matchAll(markerPattern)) {
-    const index = match.index ?? 0
-    const key = decodePayload(match[1]!)
-    if (key === undefined) continue
-    text += value.slice(cursor, index)
+  for (const { start, end, key } of keyMarkerSpans(value)) {
+    text += value.slice(cursor, start)
     keys.push(key)
-    cursor = index + match[1]!.length + 2
+    cursor = end
   }
   text += value.slice(cursor)
   return { text, keys: [...new Set(keys)] }

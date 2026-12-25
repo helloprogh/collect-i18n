@@ -1,6 +1,6 @@
 import { RenderedMarkers } from './rendered-markers.js'
 import { decodeKeyMarkers } from '@collect-i18n/marker'
-import { isVisible, KeyRegistry, type KeyTargetSnapshot } from './key-registry.js'
+import { snapshot, KeyRegistry, type KeyTargetSnapshot } from './key-registry.js'
 
 const SKIPPED_SELECTOR = 'script,style,noscript,template'
 // Never interpret routing, identifiers, event handlers or application data as UI.
@@ -45,7 +45,7 @@ function scanElement(registry: KeyRegistry, markers: RenderedMarkers, element: E
   const button = tag === 'INPUT' && ['button', 'submit', 'reset'].includes(input.type)
   for (const attribute of element.attributes) {
     if (TEXT_ATTRIBUTES.has(attribute.name) || (button && attribute.name === 'value')) {
-      for (const key of markers.read([attribute])) {
+      for (const { key } of markers.read([attribute])) {
         registry.register({ key, element, source: 'attribute', attribute: attribute.name })
       }
     }
@@ -58,19 +58,7 @@ function scanElement(registry: KeyRegistry, markers: RenderedMarkers, element: E
   }
   // The textarea text content is its defaultValue, not its displayed live value.
   if (tag === 'TEXTAREA' || tag === 'INPUT') return
-  // Concatenate adjacent text nodes (a marker can straddle a splitText boundary),
-  // but never associate descendant text with an ancestor host.
-  let text: Node[] = []
-  const flush = (): void => {
-    if (!text.length) return
-    for (const key of markers.read(text)) registry.register({ key, element, source: 'text' })
-    text = []
-  }
-  for (const node of element.childNodes) {
-    if (node.nodeType === 3) text.push(node)
-    else flush()
-  }
-  flush()
+  for (const binding of markers.textBindings(element)) registry.register(binding)
 }
 
 export function createKeyScanner(options: KeyScannerOptions = {}): KeyScanner {
@@ -156,9 +144,10 @@ export function createKeyScanner(options: KeyScannerOptions = {}): KeyScanner {
       // Distinguish the overlay's own message from an obscured page label.
       const entry = registry.get(key)
       if (!entry) return false
-      for (const { element, source } of entry.bindings) {
-        if (source !== 'text' || !root.contains(element) || !isVisible(element)) continue
-        const box = element.getBoundingClientRect()
+      for (const binding of entry.bindings) {
+        if (binding.source !== 'text' || !root.contains(binding.element)) continue
+        const { visible, rect: box } = snapshot(binding)
+        if (!visible || !box) continue
         if (Math.abs(box.x - rect.x) <= 1 && Math.abs(box.y - rect.y) <= 1 &&
             Math.abs(box.width - rect.width) <= 1 && Math.abs(box.height - rect.height) <= 1) return true
       }
@@ -167,7 +156,7 @@ export function createKeyScanner(options: KeyScannerOptions = {}): KeyScanner {
     getSnapshot: () => registry.getSnapshot(),
     focus(target) {
       const key = typeof target === 'string' ? target : target.key ?? ''
-      const binding = [...(registry.get(key)?.bindings ?? [])].find(item => isVisible(item.element))
+      const binding = [...(registry.get(key)?.bindings ?? [])].find(item => snapshot(item).visible)
       if (!binding) return undefined
       binding.element.scrollIntoView?.({ block: 'center', inline: 'nearest' })
       return find(key)

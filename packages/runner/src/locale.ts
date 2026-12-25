@@ -1,3 +1,5 @@
+import { decodeHTMLStrict } from "entities/decode";
+
 export interface LocaleProbe {
   locales: Array<{ active: string; chinese: boolean }>;
   samples: Array<{ key: string; text: string }>;
@@ -5,6 +7,10 @@ export interface LocaleProbe {
 
 const han = /\p{Script=Han}/u;
 const compact = (text: string) => text.normalize("NFKC").replace(/\s+/gu, "");
+
+// Attribute values can contain '>' or a plural separator. Ignore complete
+// tags before inspecting alternatives, but preserve comparisons like 3 < 5.
+const markup = /<!--[\s\S]*?-->|<\/?[a-zA-Z][\w:.-]*(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gu;
 
 // Resolve Vue I18n message links from the source catalog without running a
 // message compiler. Bound the expansion even for recursive catalogs.
@@ -27,15 +33,21 @@ function resolveLinks(source: string, catalog: ReadonlyMap<string, string>): str
 // so placeholders, plural alternatives and markup need not appear verbatim.
 function matchesSource(source: string, rendered: string): boolean | undefined {
   const text = compact(rendered);
-  if (!han.test(source)) return undefined;
+  if (!han.test(source) && !(source.includes("&#") && han.test(decodeHTMLStrict(source)))) return undefined;
   let neutral = false;
-  for (const part of source.split("|")) {
-    const fragments = part.split(/\{[^{}]*\}|<[^>]*>|@(?:\.\w+)?:[\w.-]+|\$t\([^)]*\)/gu)
-      .map(compact).filter(Boolean);
-    const labels = fragments.filter(fragment => han.test(fragment));
+  for (const part of source.replace(markup, "{}").split("|")) {
+    const fragments = part.split(/\{[^{}]*\}|@(?:\.\w+)?:[\w.-]+|\$t\([^)]*\)/gu)
+      .filter(Boolean).map(raw => {
+        // Decode once after splitting, so escaped HTML, pipes and braces stay literal.
+        const decoded = raw.includes("&") ? decodeHTMLStrict(raw) : raw;
+        const label = compact(decoded);
+        // The same translation may also be rendered as ordinary escaped text.
+        return { label, matches: text.includes(label) || (decoded !== raw && text.includes(compact(raw))) };
+      }).filter(fragment => fragment.label);
+    const labels = fragments.filter(fragment => han.test(fragment.label));
     if (labels.length) {
-      if (labels.every(label => text.includes(label))) return true;
-    } else if (fragments.length ? fragments.every(fragment => text.includes(fragment)) : !/\p{Letter}/u.test(text)) {
+      if (labels.every(label => label.matches)) return true;
+    } else if (fragments.length ? fragments.every(fragment => fragment.matches) : !/\p{Letter}/u.test(text)) {
       // A count-only alternative such as "无结果 | {n}" permits "12",
       // but cannot explain an English fallback like "No results".
       neutral = true;

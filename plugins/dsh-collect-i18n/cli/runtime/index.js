@@ -1,5 +1,10 @@
 // ../marker/dist/index.js
 var MARKER_VERSION = 1;
+var MARKER_CODES = {
+  text: MARKER_VERSION,
+  htmlStart: MARKER_VERSION | 64,
+  htmlEnd: MARKER_VERSION | 128
+};
 var MARKER_BOUNDARY = "\u2064";
 var MARKER_DIGITS = ["\u2060", "\u2061", "\u2062", "\u2063"];
 var MAX_KEY_BYTES = 4096;
@@ -17,7 +22,7 @@ function byteToDigits(value) {
 function uint32Bytes(value) {
   return [value >>> 24 & 255, value >>> 16 & 255, value >>> 8 & 255, value & 255];
 }
-function encodeKeyMarker(key) {
+function encode(key, kind) {
   if (typeof key !== "string" || !key) throw new TypeError("i18n key must be a non-empty string");
   if (key.length > MAX_KEY_BYTES) throw new RangeError("i18n key is too long");
   const keyBytes = new TextEncoder().encode(key);
@@ -26,7 +31,7 @@ function encodeKeyMarker(key) {
     throw new TypeError("i18n key must be a well-formed string");
   }
   const payload = [
-    MARKER_VERSION,
+    MARKER_CODES[kind],
     keyBytes.length >>> 8 & 255,
     keyBytes.length & 255,
     ...keyBytes
@@ -35,7 +40,13 @@ function encodeKeyMarker(key) {
   payload.push(...uint32Bytes(digest));
   return MARKER_BOUNDARY + payload.map(byteToDigits).join("") + MARKER_BOUNDARY;
 }
+function encodeKeyMarker(key) {
+  return encode(key, "text");
+}
 function appendKeyMarker(text, key) {
+  if (/<[a-zA-Z][\w:.-]*(?=[\s/>])/u.test(text)) {
+    return encode(key, "htmlStart") + text + encode(key, "htmlEnd");
+  }
   return text + encodeKeyMarker(key);
 }
 var digitValues = new Map(MARKER_DIGITS.map((digit, index) => [digit, index]));
@@ -69,36 +80,46 @@ function decodePayload(encoded) {
     if (byte === void 0) return void 0;
     bytes.push(byte);
   }
-  if (bytes[0] !== MARKER_VERSION) return void 0;
+  const kind = bytes[0] === MARKER_CODES.text ? "text" : bytes[0] === MARKER_CODES.htmlStart ? "htmlStart" : bytes[0] === MARKER_CODES.htmlEnd ? "htmlEnd" : void 0;
+  if (!kind) return void 0;
   const length = bytes[1] << 8 | bytes[2];
   if (length < 1 || length > MAX_KEY_BYTES || bytes.length !== 3 + length + 4) return void 0;
   const content = bytes.slice(0, 3 + length);
   const expected = uint32(bytes.slice(3 + length));
   if (checksum2(Uint8Array.from(content)) !== expected) return void 0;
   try {
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(bytes.slice(3, 3 + length)));
+    const key = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(bytes.slice(3, 3 + length)));
+    return { key, kind };
   } catch {
     return void 0;
+  }
+}
+function* keyMarkerSpans(value) {
+  let cursor = 0;
+  for (const match of value.matchAll(markerPattern)) {
+    const start = match.index;
+    if (start < cursor) continue;
+    const payload = decodePayload(match[1]);
+    if (!payload) continue;
+    cursor = start + match[1].length + 2;
+    yield { ...payload, start, end: cursor };
   }
 }
 function decodeKeyMarkers(value) {
   const keys = [];
   let text = "";
   let cursor = 0;
-  for (const match of value.matchAll(markerPattern)) {
-    const index = match.index ?? 0;
-    const key = decodePayload(match[1]);
-    if (key === void 0) continue;
-    text += value.slice(cursor, index);
+  for (const { start, end, key } of keyMarkerSpans(value)) {
+    text += value.slice(cursor, start);
     keys.push(key);
-    cursor = index + match[1].length + 2;
+    cursor = end;
   }
   text += value.slice(cursor);
   return { text, keys: [...new Set(keys)] };
 }
 
 // src/key-registry.ts
-function isVisible(element) {
+function allowsText(element) {
   if (!element.isConnected || element.closest('[hidden],[aria-hidden="true"],[inert]')) return false;
   const view = element.ownerDocument.defaultView;
   if (!view) return false;
@@ -108,7 +129,10 @@ function isVisible(element) {
     const ancestorStyle = view.getComputedStyle(current2);
     if (ancestorStyle.display === "none" || ancestorStyle.contentVisibility === "hidden" || ancestorStyle.opacity !== "" && Number(ancestorStyle.opacity) === 0) return false;
   }
-  return [...element.getClientRects()].some((rect) => rect.width > 0 && rect.height > 0);
+  return true;
+}
+function isVisible(element) {
+  return allowsText(element) && [...element.getClientRects()].some((rect) => rect.width > 0 && rect.height > 0);
 }
 function valueFor(binding) {
   if (binding.source === "attribute" && binding.attribute) {
@@ -126,7 +150,37 @@ function capturePriority(binding) {
   if (binding.source !== "attribute") return 0;
   return binding.attribute === "title" ? 1 : 2;
 }
+function htmlSnapshot(key, html) {
+  let text = "";
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const { node, start, end = node.length } of html.parts) {
+    const parent = node.parentElement;
+    if (start >= end || !parent || parent.closest("script,style,noscript,template") || !allowsText(parent)) continue;
+    const range = node.ownerDocument.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, end);
+    let rendered = false;
+    for (const box of range.getClientRects()) {
+      if (box.width <= 0 || box.height <= 0) continue;
+      rendered = true;
+      left = Math.min(left, box.left);
+      top = Math.min(top, box.top);
+      right = Math.max(right, box.right);
+      bottom = Math.max(bottom, box.bottom);
+    }
+    if (rendered) text += node.data.slice(start, end);
+  }
+  const visible = text.trim().length > 0;
+  return {
+    key,
+    kind: "marker",
+    text,
+    visible,
+    ...visible ? { rect: { x: left, y: top, width: right - left, height: bottom - top } } : {}
+  };
+}
 function snapshot(binding) {
+  if (binding.html) return htmlSnapshot(binding.key, binding.html);
   const rect = binding.element.getBoundingClientRect();
   return {
     key: binding.key,
@@ -148,7 +202,7 @@ var KeyRegistry = class {
   #byElement = /* @__PURE__ */ new WeakMap();
   #connectedElements = /* @__PURE__ */ new Set();
   #captured = /* @__PURE__ */ new Set();
-  #isCurrent = (binding) => binding.element.isConnected && !binding.element.closest("script,style,noscript,template") && (this.hasOrigin?.(binding) || decodeKeyMarkers(valueFor(binding)).keys.includes(binding.key));
+  #isCurrent = (binding) => binding.element.isConnected && !binding.element.closest("script,style,noscript,template") && (this.hasOrigin?.(binding) || !binding.html && decodeKeyMarkers(valueFor(binding)).keys.includes(binding.key));
   #currentBindings(bindings) {
     return [...bindings ?? []].filter(this.#isCurrent).sort((a, b) => capturePriority(a) - capturePriority(b));
   }
@@ -156,7 +210,7 @@ var KeyRegistry = class {
     let entries = this.#bindings.get(binding.key);
     if (!entries) this.#bindings.set(binding.key, entries = /* @__PURE__ */ new Set());
     for (const current2 of entries) {
-      if (current2.element === binding.element && current2.source === binding.source && current2.attribute === binding.attribute) return;
+      if (current2.element === binding.element && current2.source === binding.source && current2.attribute === binding.attribute && current2.html === binding.html) return;
     }
     entries.add(binding);
     let elementEntries = this.#byElement.get(binding.element);
@@ -202,10 +256,12 @@ var KeyRegistry = class {
       for (const binding of bindings) {
         if (++visited > 96 || result.length >= 12) return result;
         const view = binding.element.ownerDocument.defaultView;
-        const rect = binding.element.getBoundingClientRect();
-        if (!view || rect.right <= 0 || rect.bottom <= 0 || rect.left >= view.innerWidth || rect.top >= view.innerHeight) continue;
-        if (!this.#isCurrent(binding) || !isVisible(binding.element)) continue;
-        result.push({ key: binding.key, text: textFor(binding) });
+        if (!view || !this.#isCurrent(binding)) continue;
+        const fragment = binding.html ? htmlSnapshot(binding.key, binding.html) : void 0;
+        const rect = fragment?.rect ?? binding.element.getBoundingClientRect();
+        if (rect.x + rect.width <= 0 || rect.y + rect.height <= 0 || rect.x >= view.innerWidth || rect.y >= view.innerHeight) continue;
+        if (fragment ? !fragment.visible : !isVisible(binding.element)) continue;
+        result.push({ key: binding.key, text: fragment?.text ?? textFor(binding) });
         break;
       }
     }
@@ -217,7 +273,7 @@ var KeyRegistry = class {
   }
   getPendingKeys() {
     this.flushMutations?.();
-    return [...this.#bindings.keys()].filter((key) => !this.#captured.has(key));
+    return [...this.#bindings.keys()].filter((key) => !this.#captured.has(key) && [...this.#bindings.get(key)].some(this.#isCurrent));
   }
   markCaptured(key) {
     this.#captured.add(key);
@@ -233,10 +289,27 @@ var KeyRegistry = class {
 };
 
 // src/rendered-markers.ts
+function textBetween(element, first, last) {
+  if (first.parentNode !== element || last.parentNode !== element) return [];
+  const walker = element.ownerDocument.createTreeWalker(
+    element,
+    4
+    /* SHOW_TEXT */
+  );
+  walker.currentNode = first;
+  const nodes = [first];
+  while (walker.currentNode !== last) {
+    const next = walker.nextNode();
+    if (!next) return [];
+    nodes.push(next);
+  }
+  return nodes;
+}
 var RenderedMarkers = class {
   #origins = /* @__PURE__ */ new WeakMap();
   #clean = /* @__PURE__ */ new WeakMap();
   #writes = /* @__PURE__ */ new WeakSet();
+  #revisions = /* @__PURE__ */ new WeakMap();
   // Observe our own cleanup too. Ignore exactly its mutation, not an application
   // write of the same clean string immediately afterwards.
   consume(record) {
@@ -245,56 +318,55 @@ var RenderedMarkers = class {
     if (this.#writes.delete(node)) return true;
     this.#origins.delete(node);
     this.#clean.delete(node);
+    this.#revisions.delete(node);
     return false;
   }
-  #remember(key, nodes) {
-    const origin = { key, nodes };
-    for (const node of nodes) {
+  #remember(origin) {
+    for (const node of origin.nodes) {
       const entries = this.#origins.get(node) ?? [];
       entries.push(origin);
       this.#origins.set(node, entries);
     }
   }
-  #write(node, clean) {
-    this.#clean.set(node, clean);
-    this.#writes.add(node);
-    node.nodeValue = clean;
-  }
-  // Preserve Text node boundaries (Vue holds references to the individual
-  // nodes). A marker may span several adjacent nodes after splitText().
-  #cleanRun(nodes, raw, keys) {
-    const spans = [];
-    for (const key of keys) {
-      const marker = encodeKeyMarker(key);
-      for (let i = raw.indexOf(marker); i >= 0; i = raw.indexOf(marker, i + marker.length)) {
-        spans.push({ start: i, end: i + marker.length, key });
-      }
-    }
+  // Preserve Vue's Text node identities, including markers split across nodes.
+  // Offsets refer to the clean text after removing all earlier markers.
+  #cleanRun(nodes, raw) {
     const values = nodes.map((node) => node.nodeValue ?? "");
-    for (const { start, end, key } of spans.sort((a, b) => b.start - a.start)) {
-      const parts = [];
+    for (const { start, end, key, kind } of keyMarkerSpans(raw)) {
+      const origin = { key, kind, nodes: [], offset: 0 };
       let offset = 0;
       nodes.forEach((node, i) => {
         const next = offset + (node.nodeValue?.length ?? 0);
         if (offset < end && next > start) {
-          parts.push(node);
           const value = values[i];
-          values[i] = value.slice(0, Math.max(0, start - offset)) + value.slice(end - offset);
+          const removed = next - offset - value.length;
+          const from = Math.max(0, start - offset) - removed;
+          const to = Math.min(next, end) - offset - removed;
+          if (!origin.nodes.length) origin.offset = from;
+          origin.nodes.push(node);
+          values[i] = value.slice(0, from) + value.slice(to);
         }
         offset = next;
       });
-      this.#remember(key, parts);
+      this.#remember(origin);
     }
     nodes.forEach((node, i) => {
-      if (node.nodeValue !== values[i]) this.#write(node, values[i]);
-      else if (this.#origins.has(node)) this.#clean.set(node, values[i]);
+      if (!this.#origins.has(node)) return;
+      const value = values[i];
+      this.#clean.set(node, value);
+      const revision = this.#revisions.get(node);
+      if (revision) revision.value = value;
+      if (node.nodeValue === value) return;
+      this.#writes.add(node);
+      node.nodeValue = value;
     });
   }
   #current(origin) {
     return origin.nodes.every((node, index) => this.#origins.get(node)?.includes(origin) && this.#clean.get(node) === node.nodeValue && (index === 0 || node.previousSibling === origin.nodes[index - 1]));
   }
-  has({ key, source, element, attribute }) {
-    const matches = (node) => !!node && !!this.#origins.get(node)?.some((origin) => origin.key === key && this.#current(origin));
+  has({ key, source, element, attribute, html }) {
+    if (html) return html.current();
+    const matches = (node) => !!node && !!this.#origins.get(node)?.some((origin) => origin.key === key && this.#current(origin) && (source === "attribute" || origin.kind === "text"));
     if (source === "attribute" && attribute) return matches(element.getAttributeNode(attribute));
     return source === "text" && [...element.childNodes].some(matches);
   }
@@ -306,22 +378,50 @@ var RenderedMarkers = class {
       }
     }
     const raw = nodes.map((node) => node.nodeValue ?? "").join("");
-    if (raw.includes(MARKER_BOUNDARY)) {
-      const { keys: keys2, text } = decodeKeyMarkers(raw);
-      if (keys2.length && nodes.length === 1) {
-        for (const key of keys2) this.#remember(key, nodes);
-        this.#write(nodes[0], text);
-      } else if (keys2.length) {
-        this.#cleanRun(nodes, raw, keys2);
+    if (raw.includes(MARKER_BOUNDARY)) this.#cleanRun(nodes, raw);
+    return nodes.flatMap((node) => (this.#origins.get(node) ?? []).filter((origin) => node === origin.nodes[0] && this.#current(origin)));
+  }
+  #fragment(element, start, end) {
+    const first = start.nodes[0];
+    const last = end.nodes[0];
+    const parts = textBetween(element, first, last).map((node) => {
+      const revision = this.#revisions.get(node) ?? { value: node.data };
+      this.#revisions.set(node, revision);
+      return { node, revision, start: node === first ? start.offset : 0, end: node === last ? end.offset : void 0 };
+    });
+    return {
+      parts,
+      current: () => {
+        if (!this.#current(start) || !this.#current(end)) return false;
+        const live = textBetween(element, first, last);
+        return live.length === parts.length && parts.every(({ node, revision }, i) => node === live[i] && node.data === revision.value && this.#revisions.get(node) === revision);
+      }
+    };
+  }
+  *textBindings(element) {
+    const stack = [];
+    for (let child = element.firstChild; child; ) {
+      if (child.nodeType !== 3) {
+        child = child.nextSibling;
+        continue;
+      }
+      const run = [];
+      while (child?.nodeType === 3) {
+        run.push(child);
+        child = child.nextSibling;
+      }
+      for (const origin of this.read(run)) {
+        const { key, kind } = origin;
+        if (kind === "text") yield { key, element, source: "text" };
+        else if (kind === "htmlStart") stack.push(origin);
+        else {
+          const start = stack.pop();
+          if (start?.key !== key) continue;
+          start.fragment ??= this.#fragment(element, start, origin);
+          yield { key, element, source: "text", html: start.fragment };
+        }
       }
     }
-    const keys = /* @__PURE__ */ new Set();
-    for (const node of nodes) {
-      for (const origin of this.#origins.get(node) ?? []) {
-        if (this.#current(origin)) keys.add(origin.key);
-      }
-    }
-    return keys;
   }
 };
 
@@ -347,7 +447,7 @@ function scanElement(registry, markers, element) {
   const button = tag === "INPUT" && ["button", "submit", "reset"].includes(input.type);
   for (const attribute of element.attributes) {
     if (TEXT_ATTRIBUTES.has(attribute.name) || button && attribute.name === "value") {
-      for (const key of markers.read([attribute])) {
+      for (const { key } of markers.read([attribute])) {
         registry.register({ key, element, source: "attribute", attribute: attribute.name });
       }
     }
@@ -358,17 +458,7 @@ function scanElement(registry, markers, element) {
     }
   }
   if (tag === "TEXTAREA" || tag === "INPUT") return;
-  let text = [];
-  const flush = () => {
-    if (!text.length) return;
-    for (const key of markers.read(text)) registry.register({ key, element, source: "text" });
-    text = [];
-  };
-  for (const node of element.childNodes) {
-    if (node.nodeType === 3) text.push(node);
-    else flush();
-  }
-  flush();
+  for (const binding of markers.textBindings(element)) registry.register(binding);
 }
 function createKeyScanner(options = {}) {
   const documentRef = options.document ?? globalThis.document;
@@ -453,9 +543,10 @@ function createKeyScanner(options = {}) {
     containsTextTarget(root, key, rect) {
       const entry = registry.get(key);
       if (!entry) return false;
-      for (const { element, source } of entry.bindings) {
-        if (source !== "text" || !root.contains(element) || !isVisible(element)) continue;
-        const box = element.getBoundingClientRect();
+      for (const binding of entry.bindings) {
+        if (binding.source !== "text" || !root.contains(binding.element)) continue;
+        const { visible, rect: box } = snapshot(binding);
+        if (!visible || !box) continue;
         if (Math.abs(box.x - rect.x) <= 1 && Math.abs(box.y - rect.y) <= 1 && Math.abs(box.width - rect.width) <= 1 && Math.abs(box.height - rect.height) <= 1) return true;
       }
       return false;
@@ -463,7 +554,7 @@ function createKeyScanner(options = {}) {
     getSnapshot: () => registry.getSnapshot(),
     focus(target) {
       const key = typeof target === "string" ? target : target.key ?? "";
-      const binding = [...registry.get(key)?.bindings ?? []].find((item) => isVisible(item.element));
+      const binding = [...registry.get(key)?.bindings ?? []].find((item) => snapshot(item).visible);
       if (!binding) return void 0;
       binding.element.scrollIntoView?.({ block: "center", inline: "nearest" });
       return find(key);
@@ -617,6 +708,7 @@ export {
   createKeyScanner,
   installI18nKeyCapture,
   installKeyCapture,
-  isVisible
+  isVisible,
+  snapshot
 };
 //# sourceMappingURL=index.js.map

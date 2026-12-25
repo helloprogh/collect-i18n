@@ -1,9 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { appendKeyMarker, decodeKeyMarkers, encodeKeyMarker } from './index.js'
+import { appendKeyMarker, decodeKeyMarkers, encodeKeyMarker, keyMarkerSpans } from './index.js'
 
 describe('key marker protocol', () => {
   it('appends markers without changing visible text', () => {
     expect(decodeKeyMarkers(appendKeyMarker('保存', 'save'))).toEqual({ text: '保存', keys: ['save'] })
+  })
+
+  it('bounds translated HTML while preserving the v1 suffix for plain text', () => {
+    expect(appendKeyMarker('价格 < 5', 'price')).toBe('价格 < 5' + encodeKeyMarker('price'))
+    const html = '确认<strong class="name">报表</strong><br/>吗？'
+    const marked = appendKeyMarker(html, 'body')
+    const spans = [...keyMarkerSpans(marked)]
+    expect(spans).toMatchObject([{ kind: 'htmlStart', key: 'body' }, { kind: 'htmlEnd', key: 'body' }])
+    expect(marked.slice(spans[0]!.end, spans[1]!.start)).toBe(html)
+    expect(decodeKeyMarkers(marked)).toEqual({ text: html, keys: ['body'] })
   })
 
   it('preserves a BOM key and rejects lossy lone surrogate keys', () => {

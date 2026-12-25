@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { JSDOM } from 'jsdom'
-import { encodeKeyMarker } from '@collect-i18n/marker'
+import { appendKeyMarker, encodeKeyMarker } from '@collect-i18n/marker'
 import { createKeyScanner } from './key-scanner.js'
 
 const doms: JSDOM[] = []
@@ -18,11 +18,94 @@ function createDom(html: string): JSDOM {
     configurable: true,
     value() { return { x: 0, y: 0, left: 0, top: 0, right: 120, bottom: 32, width: 120, height: 32 } },
   })
+  // jsdom has no layout. The headless MessageBox test covers real geometry.
+  Object.defineProperty(dom.window.Range.prototype, 'getClientRects', {
+    value(this: Range) { return this.startContainer.parentElement!.getClientRects() },
+  })
   doms.push(dom)
   return dom
 }
 
 describe('Key DOM scanner', () => {
+  it('reads bounded HTML siblings without borrowing adjacent text or exposing markers', () => {
+    const first = appendKeyMarker('删除<strong>甲&amp;乙</strong>吗？', 'dialog.body')
+    const second = appendKeyMarker('可在<em>回收站</em>恢复。', 'dialog.note')
+    const dom = createDom('<main>前缀' + first + '分隔' + second + '后缀</main>')
+    const { document } = dom.window
+    const scanner = createKeyScanner({ document })
+    expect(document.querySelector('main')!.innerHTML).toBe('前缀删除<strong>甲&amp;乙</strong>吗？分隔可在<em>回收站</em>恢复。后缀')
+    const expected = [{ key: 'dialog.body', text: '删除甲&乙吗？' }, { key: 'dialog.note', text: '可在回收站恢复。' }]
+    expect(scanner.api.targets()).toMatchObject(expected)
+    scanner.scan()
+    expect(scanner.registry.sampleViewport()).toEqual(expected)
+    scanner.destroy()
+  })
+
+  it('recognizes a nested translated parameter on the very first scan even across split text', () => {
+    const item = appendKeyMarker('季度报表', 'item')
+    const dialog = appendKeyMarker('<p>归档<strong>' + item + '</strong>吗？</p>', 'body')
+    const { document } = createDom('<main>' + dialog + '</main>').window
+    const text = document.querySelector('strong')!.firstChild as Text
+    text.splitText(8)
+    const scanner = createKeyScanner({ document })
+    expect(scanner.api.targets('body')).toMatchObject([{ text: '归档季度报表吗？' }])
+    expect(scanner.api.targets('item')).toMatchObject([{ text: '季度报表' }])
+    expect(document.querySelector('main')!.textContent).toBe('归档季度报表吗？')
+    scanner.destroy()
+  })
+
+  it('only measures rendered text, including a hidden fragment made visible later', () => {
+    const html = '<span hidden>正文</span><script>代码</script><style>样式</style><template>模板</template><i style="opacity:0">不可见</i>'
+    const dom = createDom('<main>标题' + appendKeyMarker(html, 'body') + '取消</main>')
+    const { document } = dom.window
+    const scanner = createKeyScanner({ document })
+    expect(scanner.api.targets()).toEqual([])
+    expect(scanner.registry.sampleViewport()).toEqual([])
+    document.querySelector('span')!.hidden = false
+    expect(scanner.api.targets()).toMatchObject([{ key: 'body', text: '正文' }])
+    scanner.destroy()
+  })
+
+  it('invalidates replaced and rewritten descendants until fresh HTML is rendered', () => {
+    const dom = createDom('<main></main>')
+    const { document } = dom.window
+    const scanner = createKeyScanner({ document })
+    const host = document.querySelector('main')!
+    const render = () => { host.innerHTML = appendKeyMarker('<strong>相同的内容</strong>', 'body') }
+    render()
+    expect(scanner.api.targets('body')).toHaveLength(1)
+    host.querySelector('strong')!.textContent = '相同的内容'
+    expect(scanner.api.targets('body')).toEqual([])
+    scanner.scan()
+    expect(scanner.api.targets('body')).toEqual([])
+    expect(scanner.registry.getPendingKeys()).toEqual([])
+    render()
+    expect(scanner.api.targets('body')).toHaveLength(1)
+    host.querySelector('strong')!.firstChild!.nodeValue = '相同的内容'
+    scanner.scan()
+    expect(scanner.api.targets('body')).toEqual([])
+    expect(scanner.registry.getPendingKeys()).toEqual([])
+    render()
+    expect(scanner.api.targets('body')).toHaveLength(1)
+    host.innerHTML = host.innerHTML
+    expect(scanner.api.targets('body')).toEqual([])
+    scanner.destroy()
+  })
+
+  it('keeps HTML rendered literally safe and rejects unmatched marker ends', () => {
+    const dom = createDom('<main></main><aside></aside>')
+    const { document } = dom.window
+    const html = '<b>文案</b>'
+    const marked = appendKeyMarker(html, 'body')
+    document.querySelector('main')!.textContent = marked
+    document.querySelector('aside')!.innerHTML = marked.slice(marked.indexOf('<'))
+    const scanner = createKeyScanner({ document })
+    expect(scanner.api.targets()).toMatchObject([{ key: 'body', text: html }])
+    expect(document.querySelector('main b')).toBeNull()
+    expect(document.querySelector('aside')!.innerHTML).toBe(html)
+    scanner.destroy()
+  })
+
   it('identifies a live title and invalidates a same-value rewrite without a new marker', () => {
     const dom = createDom(`<button title="查看详情${encodeKeyMarker('detail.tip')}">?</button>`)
     const { document } = dom.window

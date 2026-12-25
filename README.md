@@ -61,6 +61,8 @@ collect-i18n run --key form.save form.cancel --output /tmp/form.xlsx
 
 默认采集会逐层尝试打开详情、切换页签、进入嵌套弹窗，并在支持抓手平移的画布上拖动查看其他区域。对于自定义画布，可通过 `browser.sweep.panSelector` 指定可安全平移的背景。自动平移时，采集器会在松手前检查可见词条。仅绘制在画布像素中的文字没有可定位的 Key 标记。
 
+**HTML 正文**也可以采集。如果项目已通过 `v-html` 或开启了 `dangerouslyUseHTMLString` 的 `ElMessageBox` 渲染整条 HTML 译文，采集器会根据有效的 Key 标记定位可见正文，包括嵌套标签中的文字。仅凭相同文案无法认定命中。
+
 **落点提示一松手就消失时**，末尾的 `drag` 会尝试在松手前截取拖动中新出现的目标。需要分段移动或等待异步提示时，用[分步拖拽计划](docs/cli-reference.md#在松手前截图)指定要拖动的节点。在同一计划里执行 `mouseDown → mouseMove → waitForKey → capture → mouseUp`，先保存提示截图再松手。拖动节点可能保存修改，请使用隔离、可还原的测试数据。
 
 **其他短暂状态**也可以在主 Key 可见时用 `waitForKey → capture` 保留第一张目标截图，再移开鼠标、失焦、关闭弹窗或翻页。支持用 `focus`、`blur` 触发表单提示，用 `keyDown`、`keyUp` 按住按键并配合拖动。详见[在提示消失前截图](docs/cli-reference.md#在提示消失前截图)。

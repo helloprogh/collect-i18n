@@ -256,6 +256,9 @@ importers:
       '@collect-i18n/core':
         specifier: workspace:*
         version: link:../core
+      entities:
+        specifier: ^7.0.1
+        version: 7.0.1
       playwright-core:
         specifier: ^1.55.0
         version: 1.61.1

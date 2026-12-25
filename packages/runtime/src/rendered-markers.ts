@@ -1,14 +1,41 @@
 import type { KeyBinding } from './key-registry.js'
-import { decodeKeyMarkers, encodeKeyMarker, MARKER_BOUNDARY } from '@collect-i18n/marker'
+import { keyMarkerSpans, MARKER_BOUNDARY, type MarkerKind } from '@collect-i18n/marker'
 
 // Provenance belongs to the particular DOM nodes that carried a valid marker,
 // never to the translated string. Keep it out of HTML, ARIA and copied text.
-interface Origin { key: string; nodes: Node[] }
+interface Origin {
+  key: string
+  kind: MarkerKind
+  nodes: Node[]
+  offset: number
+  fragment?: HtmlFragment
+}
+
+export interface HtmlFragment {
+  parts: { node: Text; start: number; end?: number }[]
+  current(): boolean
+}
+
+// A translated HTML string may be surrounded by unrelated siblings or even
+// share its first/last text node with another translation. Walk only its span.
+function textBetween(element: Element, first: Node, last: Node): Text[] {
+  if (first.parentNode !== element || last.parentNode !== element) return []
+  const walker = element.ownerDocument.createTreeWalker(element, 4 /* SHOW_TEXT */)
+  walker.currentNode = first
+  const nodes = [first as Text]
+  while (walker.currentNode !== last) {
+    const next = walker.nextNode()
+    if (!next) return []
+    nodes.push(next as Text)
+  }
+  return nodes
+}
 
 export class RenderedMarkers {
   readonly #origins = new WeakMap<Node, Origin[]>()
   readonly #clean = new WeakMap<Node, string>()
   readonly #writes = new WeakSet<Node>()
+  readonly #revisions = new WeakMap<Node, { value: string }>()
 
   // Observe our own cleanup too. Ignore exactly its mutation, not an application
   // write of the same clean string immediately afterwards.
@@ -20,54 +47,50 @@ export class RenderedMarkers {
     if (this.#writes.delete(node)) return true
     this.#origins.delete(node)
     this.#clean.delete(node)
+    this.#revisions.delete(node)
     return false
   }
 
-  #remember(key: string, nodes: Node[]): void {
-    const origin = { key, nodes }
-    for (const node of nodes) {
+  #remember(origin: Origin): void {
+    for (const node of origin.nodes) {
       const entries = this.#origins.get(node) ?? []
       entries.push(origin)
       this.#origins.set(node, entries)
     }
   }
 
-  #write(node: Node, clean: string): void {
-    this.#clean.set(node, clean)
-    this.#writes.add(node)
-    node.nodeValue = clean
-  }
-
-  // Preserve Text node boundaries (Vue holds references to the individual
-  // nodes). A marker may span several adjacent nodes after splitText().
-  #cleanRun(nodes: Node[], raw: string, keys: string[]): void {
-    const spans: { start: number; end: number; key: string }[] = []
-    for (const key of keys) {
-      const marker = encodeKeyMarker(key)
-      for (let i = raw.indexOf(marker); i >= 0; i = raw.indexOf(marker, i + marker.length)) {
-        spans.push({ start: i, end: i + marker.length, key })
-      }
-    }
+  // Preserve Vue's Text node identities, including markers split across nodes.
+  // Offsets refer to the clean text after removing all earlier markers.
+  #cleanRun(nodes: Node[], raw: string): void {
     const values = nodes.map(node => node.nodeValue ?? '')
-    for (const { start, end, key } of spans.sort((a, b) => b.start - a.start)) {
-      const parts: Node[] = []
+    for (const { start, end, key, kind } of keyMarkerSpans(raw)) {
+      const origin: Origin = { key, kind, nodes: [], offset: 0 }
       let offset = 0
       nodes.forEach((node, i) => {
         const next = offset + (node.nodeValue?.length ?? 0)
         if (offset < end && next > start) {
-          parts.push(node)
           const value = values[i]!
-          values[i] = value.slice(0, Math.max(0, start - offset)) + value.slice(end - offset)
+          const removed = next - offset - value.length
+          const from = Math.max(0, start - offset) - removed
+          const to = Math.min(next, end) - offset - removed
+          if (!origin.nodes.length) origin.offset = from
+          origin.nodes.push(node)
+          values[i] = value.slice(0, from) + value.slice(to)
         }
         offset = next
       })
-      this.#remember(key, parts)
+      this.#remember(origin)
     }
     nodes.forEach((node, i) => {
-      if (node.nodeValue !== values[i]) this.#write(node, values[i]!)
-      // An empty node can sit inside a split marker. Track it without
-      // manufacturing a characterData mutation.
-      else if (this.#origins.has(node)) this.#clean.set(node, values[i]!)
+      if (!this.#origins.has(node)) return
+      const value = values[i]!
+      this.#clean.set(node, value)
+      // An outer HTML translation can contain an independently marked child.
+      const revision = this.#revisions.get(node)
+      if (revision) revision.value = value
+      if (node.nodeValue === value) return
+      this.#writes.add(node)
+      node.nodeValue = value
     })
   }
 
@@ -77,14 +100,16 @@ export class RenderedMarkers {
       && (index === 0 || node.previousSibling === origin.nodes[index - 1]))
   }
 
-  has({ key, source, element, attribute }: KeyBinding): boolean {
+  has({ key, source, element, attribute, html }: KeyBinding): boolean {
+    if (html) return html.current()
     const matches = (node: Node | null): boolean => !!node &&
-      !!this.#origins.get(node)?.some(origin => origin.key === key && this.#current(origin))
+      !!this.#origins.get(node)?.some(origin => origin.key === key && this.#current(origin)
+        && (source === 'attribute' || origin.kind === 'text'))
     if (source === 'attribute' && attribute) return matches(element.getAttributeNode(attribute))
     return source === 'text' && [...element.childNodes].some(matches)
   }
 
-  read(nodes: Node[]): Set<string> {
+  read(nodes: Node[]): Origin[] {
     // A detached subtree can change outside the document observer.
     for (const node of nodes) {
       if (this.#origins.has(node) && this.#clean.get(node) !== node.nodeValue) {
@@ -93,21 +118,51 @@ export class RenderedMarkers {
       }
     }
     const raw = nodes.map(node => node.nodeValue ?? '').join('')
-    if (raw.includes(MARKER_BOUNDARY)) {
-      const { keys, text } = decodeKeyMarkers(raw)
-      if (keys.length && nodes.length === 1) {
-        for (const key of keys) this.#remember(key, nodes)
-        this.#write(nodes[0]!, text)
-      } else if (keys.length) {
-        this.#cleanRun(nodes, raw, keys)
+    if (raw.includes(MARKER_BOUNDARY)) this.#cleanRun(nodes, raw)
+    return nodes.flatMap(node => (this.#origins.get(node) ?? [])
+      .filter(origin => node === origin.nodes[0] && this.#current(origin)))
+  }
+
+  #fragment(element: Element, start: Origin, end: Origin): HtmlFragment {
+    const first = start.nodes[0]!
+    const last = end.nodes[0]!
+    const parts = textBetween(element, first, last).map(node => {
+      const revision = this.#revisions.get(node) ?? { value: node.data }
+      this.#revisions.set(node, revision)
+      return { node, revision, start: node === first ? start.offset : 0, end: node === last ? end.offset : undefined }
+    })
+    return {
+      parts,
+      current: () => {
+        if (!this.#current(start) || !this.#current(end)) return false
+        const live = textBetween(element, first, last)
+        return live.length === parts.length && parts.every(({ node, revision }, i) =>
+          node === live[i] && node.data === revision.value && this.#revisions.get(node) === revision)
+      },
+    }
+  }
+
+  *textBindings(element: Element): Generator<KeyBinding> {
+    const stack: Origin[] = []
+    for (let child = element.firstChild; child;) {
+      if (child.nodeType !== 3) { child = child.nextSibling; continue }
+      const run: Node[] = []
+      while (child?.nodeType === 3) {
+        run.push(child)
+        child = child.nextSibling
+      }
+      for (const origin of this.read(run)) {
+        const { key, kind } = origin
+        if (kind === 'text') yield { key, element, source: 'text' }
+        else if (kind === 'htmlStart') stack.push(origin)
+        else {
+          const start = stack.pop()
+          if (start?.key !== key) continue
+          // Rescans must not grant an old pair to new, unmarked descendants.
+          start.fragment ??= this.#fragment(element, start, origin)
+          yield { key, element, source: 'text', html: start.fragment }
+        }
       }
     }
-    const keys = new Set<string>()
-    for (const node of nodes) {
-      for (const origin of this.#origins.get(node) ?? []) {
-        if (this.#current(origin)) keys.add(origin.key)
-      }
-    }
-    return keys
   }
 }

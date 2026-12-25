@@ -1,4 +1,4 @@
-import { MARKER_BOUNDARY, MARKER_DIGITS, MARKER_VERSION, MAX_KEY_BYTES } from './protocol.js'
+import { MARKER_BOUNDARY, MARKER_CODES, MARKER_DIGITS, MAX_KEY_BYTES, type MarkerKind } from './protocol.js'
 
 function checksum(bytes: Uint8Array): number {
   let value = 0x811c9dc5
@@ -24,7 +24,7 @@ function uint32Bytes(value: number): number[] {
  * Deterministic, reversible key marker. The key is encoded directly; no
  * process-local token table or occurrence registry is required.
  */
-export function encodeKeyMarker(key: string): string {
+function encode(key: string, kind: MarkerKind): string {
   if (typeof key !== 'string' || !key) throw new TypeError('i18n key must be a non-empty string')
   if (key.length > MAX_KEY_BYTES) throw new RangeError('i18n key is too long')
   const keyBytes = new TextEncoder().encode(key)
@@ -36,7 +36,7 @@ export function encodeKeyMarker(key: string): string {
   }
 
   const payload = [
-    MARKER_VERSION,
+    MARKER_CODES[kind],
     (keyBytes.length >>> 8) & 255,
     keyBytes.length & 255,
     ...keyBytes,
@@ -46,6 +46,15 @@ export function encodeKeyMarker(key: string): string {
   return MARKER_BOUNDARY + payload.map(byteToDigits).join('') + MARKER_BOUNDARY
 }
 
+export function encodeKeyMarker(key: string): string {
+  return encode(key, 'text')
+}
+
 export function appendKeyMarker(text: string, key: string): string {
+  // innerHTML can put the suffix in an otherwise empty text node after a
+  // closing tag. Bound the whole translation without introducing DOM wrappers.
+  if (/<[a-zA-Z][\w:.-]*(?=[\s/>])/u.test(text)) {
+    return encode(key, 'htmlStart') + text + encode(key, 'htmlEnd')
+  }
   return text + encodeKeyMarker(key)
 }

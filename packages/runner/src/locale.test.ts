@@ -32,6 +32,45 @@ describe("capture language", () => {
       { key: "product", text: "API" })).toContain("en-US");
   });
 
+  it("ignores tags and quoted attributes without losing the fixed parts of a dialog", () => {
+    const source = '确认删除<strong title="提示 > 3 | 备份">{name}</strong>和<em>当前图层</em>吗？';
+    const messages = new Map([["body", source]]);
+    for (const text of ["确认删除示例和当前图层吗？", source]) {
+      expect(localeIssue(messages, chinese, { key: "body", text })).toBeUndefined();
+    }
+    for (const text of ["Delete 示例?", "确认删除示例和another layer吗？", "备份"]) {
+      expect(localeIssue(messages, chinese, { key: "body", text })).toContain("body");
+      expect(localeIssue(messages, { ...chinese, samples: [{ key: "body", text }] })).toContain("body");
+    }
+  });
+
+  it("matches decoded HTML references as well as literal text, decoding only once", () => {
+    const source = "确认&nbsp;&ldquo;甲&amp;乙&rdquo;&#x3001;&quot;丙&apos;&hellip;&lt;b&gt;&#124;保存&amp;lt;";
+    const rendered = "确认\u00a0“甲&乙”、\"丙'…<b>|保存&lt;";
+    const messages = new Map([["body", source]]);
+    for (const text of [source, rendered]) {
+      expect(localeIssue(messages, chinese, { key: "body", text })).toBeUndefined();
+    }
+    for (const text of ["保存&lt;", rendered.replace("<b>", ""), rendered.replace("&lt;", "<")]) {
+      expect(localeIssue(messages, chinese, { key: "body", text })).toContain("body");
+    }
+  });
+
+  it("checks numeric Han references even without literal Han and respects the Composer veto", () => {
+    const messages = new Map([["body", "&#X4E2D;&#25991;&#x1F4C2;"]]);
+    const target = { key: "body", text: "中文📂" };
+    expect(localeIssue(messages, { locales: [], samples: [] }, target)).toBeUndefined();
+    expect(localeIssue(messages, chinese, { key: "body", text: "English" })).toContain("body");
+    expect(localeIssue(messages, { samples: [], locales: [{ active: "en", chinese: false }] }, target)).toContain("en");
+  });
+
+  it("preserves literal comparisons and unknown or invalid character references", () => {
+    const source = "金额 3 < 5 且 7 > 2&#0;&#xD800;&#1114112;&unknown;";
+    const messages = new Map([["body", source]]);
+    expect(localeIssue(messages, chinese, { key: "body", text: source })).toBeUndefined();
+    expect(localeIssue(messages, chinese, { key: "body", text: source.replace("< 5 且 7 >", ">") })).toContain("body");
+  });
+
   it("handles interpolated labels, plural variants, punctuation and language-neutral sources", () => {
     for (const [key, text] of [["count", "共3个"], ["plural", "4 条消息"], ["product", "API"],
       ["greeting", "你好, Alice"], ["number", "42"]]) {

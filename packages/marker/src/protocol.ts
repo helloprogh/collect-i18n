@@ -1,4 +1,12 @@
 export const MARKER_VERSION = 1
+// The top two bits of the checksummed version byte distinguish range ends.
+// Plain text retains the original v1 wire format.
+export const MARKER_CODES = {
+  text: MARKER_VERSION,
+  htmlStart: MARKER_VERSION | 0x40,
+  htmlEnd: MARKER_VERSION | 0x80,
+} as const
+export type MarkerKind = keyof typeof MARKER_CODES
 export const MARKER_BOUNDARY = '\u2064'
 export const MARKER_DIGITS = ['\u2060', '\u2061', '\u2062', '\u2063'] as const
 
