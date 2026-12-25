@@ -1,6 +1,6 @@
 {
   "name": "@collect-i18n/dsh-plugin",
-  "version": "0.19.0",
+  "version": "0.19.1",
   "description": "Collect UI translation screenshots with the bundled CLI and Studio in DeepSeek Harness. Export Excel and offline HTML, and import translated Excel workbooks.",
   "type": "module",
   "main": "lib/index.js",
