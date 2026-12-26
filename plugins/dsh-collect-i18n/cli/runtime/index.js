@@ -564,6 +564,7 @@ function createKeyScanner(options = {}) {
   documentRef.addEventListener("input", onInput, true);
   documentRef.addEventListener("change", onInput, true);
   const api = {
+    stripKeyMarkers: (value) => decodeKeyMarkers(value).text,
     targets: (key) => key === void 0 ? registry.getAllVisibleTargets() : registry.getVisibleTargets(key),
     containsTextTarget(root, key, rect) {
       const entry = registry.get(key);

@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { BrowserContext, ConsoleMessage, Locator, Page, Route } from "playwright-core";
+import { isClipboardStep, PlanClipboard } from "./clipboard.js";
+import { bounded } from "./timeout.js";
 import { nextInteraction, type SweepOptions } from "./sweep.js";
 import { moveHeldMouse, performGesture } from "./gestures.js";
 import { matchMock } from "./mock-match.js";
@@ -602,20 +604,6 @@ function safeFilePart(value: string): string {
   return value.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 120);
 }
 
-async function bounded<T>(operation: Promise<T>, timeoutMs: number, message: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      operation,
-      new Promise<T>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
 /**
  * True when a Playwright operation failed because the browser process or its
  * persistent context died (crash, forced quit, resource exhaustion). These
@@ -1053,6 +1041,8 @@ export class BrowserCollector {
   ): Promise<CollectedEvidence> {
     const plan = parseTriggerPlan(rawPlan);
     const executingPage = this.activePage;
+    const clipboardStep = plan.steps.findIndex(isClipboardStep);
+    let clipboard: PlanClipboard | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadlineMs = this.options.planTimeoutMs ?? 90_000;
     // Leave time for releasing inputs and finishing the primary task.
@@ -1113,6 +1103,13 @@ export class BrowserCollector {
     this.requests = [];
     const execution = (async () => {
       this.setMockRules(plan.mocks, new Set(plan.steps.flatMap(step => step.type === "waitForMockPending" ? [step.id] : [])));
+      if (clipboardStep >= 0) {
+        this.assertSameOrigin(executingPage);
+        failedStep = { index: clipboardStep + 1, type: plan.steps[clipboardStep]!.type };
+        clipboard = new PlanClipboard(executingPage, new URL(this.options.baseUrl).origin);
+        await clipboard.begin();
+        failedStep = { index: 0, type: "open" };
+      }
       // Keep fast route reuse for ordinary plans. A leading navigation
       // already initializes the document and must not consume a once rule twice.
       const first = plan.steps[0];
@@ -1129,9 +1126,18 @@ export class BrowserCollector {
         if (opened && step === first && step.type === "reload") continue;
         this.assertSameOrigin();
         switch (step.type) {
-          case "goto": await this.open(step.path); break;
+          case "goto": {
+            // A fragment-only navigation would skip mount-time reads of the seed.
+            if (index > 0 && plan.steps.slice(0, index).every(s => s.type === "setClipboard")) this.refreshOnNextOpen = true;
+            await this.open(step.path);
+            break;
+          }
           case "click": await this.clickControl(step.locator, this.stepTimeout(step.timeoutMs)); break;
           case "fill": await this.fillInput(this.locator(step.locator), step.value, step.timeoutMs); break;
+          case "setClipboard": case "copy": case "paste": case "waitForClipboard": {
+            await clipboard!.perform(step, this.stepTimeout(step.timeoutMs), spec => this.buildLocator(executingPage, spec));
+            break;
+          }
           case "press": await (await this.resolveEditable(this.locator(step.locator), this.stepTimeout(step.timeoutMs))).press(step.key, { timeout: step.timeoutMs }); break;
           case "select": await this.selectOption(this.locator(step.locator), step.value, step.timeoutMs); break;
           case "hover": await this.locator(step.locator).hover({ timeout: step.timeoutMs }); break;
@@ -1305,6 +1311,14 @@ export class BrowserCollector {
       }
       if (heldKey && !executingPage.isClosed()) {
         await executingPage.keyboard.up(heldKey).catch(() => executingPage.close().catch(() => undefined));
+      }
+      if (clipboard) {
+        try {
+          await bounded(clipboard.end(), 5_000, "清理剪贴板超时");
+        } catch {
+          // A failed cleanup must never expose stale data to a subsequent plan.
+          await executingPage.context().close().catch(() => undefined);
+        }
       }
       this.requests = undefined;
       this.setMockRules([]);

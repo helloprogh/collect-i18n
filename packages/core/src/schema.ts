@@ -340,12 +340,29 @@ const PointSchema = z.object({
   y: z.number().min(0).max(100_000),
 }).strict()
 
+const ClipboardText = z.string().max(10_000)
+const ClipboardHtml = z.string().min(1).max(10_000).optional()
+const ClipboardTimeout = PlanTargetStepSchema.shape.timeoutMs
+
 const HeldKeySchema = z.enum(['Shift', 'Control', 'Alt', 'Meta', 'Space'])
 
 export const PlanStepSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('goto'), path: z.string().min(1).max(1_000) }).strict(),
   z.object({ type: z.literal('click'), ...PlanTargetStepSchema.shape }).strict(),
   z.object({ type: z.literal('fill'), ...PlanTargetStepSchema.shape, value: z.string().max(10_000) }).strict(),
+  z.object({
+    type: z.literal('setClipboard'), text: ClipboardText, html: ClipboardHtml, timeoutMs: ClipboardTimeout,
+  }).strict(),
+  z.object({
+    type: z.literal('copy'), locator: PlanLocatorSchema.optional(), selectAll: z.boolean().optional(), timeoutMs: ClipboardTimeout,
+  }).strict().refine(step => step.locator || step.selectAll === undefined, 'copy.selectAll requires a locator'),
+  z.object({
+    type: z.literal('paste'), locator: PlanLocatorSchema.optional(), text: ClipboardText.optional(),
+    html: ClipboardHtml, timeoutMs: ClipboardTimeout,
+  }).strict().refine(step => step.html === undefined || step.text !== undefined, 'paste.html requires a text fallback'),
+  z.object({
+    type: z.literal('waitForClipboard'), text: ClipboardText.optional(), timeoutMs: ClipboardTimeout,
+  }).strict(),
   z.object({ type: z.literal('press'), ...PlanTargetStepSchema.shape, key: z.string().min(1).max(50) }).strict(),
   z.object({ type: z.literal('select'), ...PlanTargetStepSchema.shape, value: z.string().max(1_000) }).strict(),
   z.object({ type: z.literal('hover'), ...PlanTargetStepSchema.shape }).strict(),

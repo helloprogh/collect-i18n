@@ -715,6 +715,7 @@ agent.command("next")
           : `${deadlineReached ? "本轮工具时限已到" : "Agent 队列已空"}，仍有词条未采集。若用户未要求停止且未到用户硬截止，核对 status，等自动任务结束后在原会话按 remainingKeys 逐条用 manual capture --session <id> --key <key> --plan-file <file> 补采。`,
         "按接口结构分批构造 mocks，拆解复杂路径，用 explore、waitForLocator、drag、wheel、clickAt 逐层进入。拖动中才显示的提示用 mouseDown → mouseMove → waitForKey → capture → mouseUp，截图后再松手。",
         "悬停、弹窗、焦点和短暂提示在消失前用 waitForKey → capture 保存主图。可配对使用 focus/blur、keyDown/keyUp。加载文案用延迟 Mock 配合 waitForMockPending → waitForKey → capture → waitForMock。",
+        "剪贴板场景用 setClipboard 预置脱敏文本或富文本，paste 触发真实粘贴。可用 copy 或点击页面复制按钮，再用 waitForClipboard 等待复制完成。同一计划内完成复制和粘贴，提示出现后立即 capture。",
         "失败时检查 details.failedStep、requests、mockHits，修正数据或路径后重试。只认可真实可见的中文目标 Marker。仅在确实受阻或用户要求停止、截止时，逐条说明已尝试的方法、失败依据和所缺条件。",
       ].join("") : undefined,
       task,

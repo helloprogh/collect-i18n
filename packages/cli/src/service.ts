@@ -12,6 +12,7 @@ import { BrowserCollector, CollectorError, collectorErrorCode, isBrowserGoneErro
 import { exportTranslationWorkbook, htmlPathForWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
 import type { ProjectConfig } from "@collect-i18n/core";
 import { resolveBrowserSettings } from "./config.js";
+import { hasInitialNavigation } from "./interactions.js";
 import { resolveStateRoot } from "./state-root.js";
 import { preferredAgentRoute, StateStore, type StoredTask, type TaskStatus } from "./store.js";
 import { acquireServiceLock, type AcquiredServiceLock } from "./service-lock.js";
@@ -1110,7 +1111,7 @@ export class LocalService {
       return await this.exclusive(() => this.withBrowser(sessionId, async (collector) => {
         if (generation !== this.manualGeneration) throw new Error("手动采集已切换到其他任务");
         let manualPlan = plan;
-        if (!plan?.route && plan?.steps[0]?.type !== "goto") {
+        if (!plan || !hasInitialNavigation(plan)) {
           if (collector.isBlank()) {
             const route = preferredAgentRoute(task) ?? "/";
             // Install mocks before the first request on a fresh page.

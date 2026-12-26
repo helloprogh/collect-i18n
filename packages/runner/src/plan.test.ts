@@ -18,6 +18,27 @@ describe("TriggerPlan", () => {
     expect(plan.steps[0]).toEqual({ type: "capture" });
   });
 
+  it("validates bounded clipboard steps and keeps them separate from held inputs", () => {
+    const locator = { kind: "css", value: "#board" };
+    const parse = (steps: unknown[]) => parseTriggerPlan({ version: 1, targetKey: "hint", steps });
+    const steps = [
+      { type: "setClipboard", text: "" }, { type: "copy" }, { type: "copy", locator, selectAll: false },
+      { type: "waitForClipboard", timeoutMs: 500 }, { type: "waitForClipboard", text: "图层" },
+      { type: "paste" }, { type: "paste", text: "图层", html: "<b>图层</b>", locator },
+      { type: "setClipboard", text: "a".repeat(10_000), html: "<p>示例</p>" },
+    ];
+    expect(parse(steps).steps).toEqual(steps);
+    for (const step of [
+      { type: "copy", selectAll: true }, { type: "paste", html: "<b>图层</b>" },
+      { type: "paste", text: "x", html: "" }, { type: "paste", text: "x".repeat(10_001) },
+      { type: "setClipboard" }, { type: "setClipboard", text: "x", html: "x".repeat(10_001) },
+      { type: "setClipboard", text: "x", path: "/tmp/file" }, { type: "paste", timeoutMs: 10 },
+      { type: "waitForClipboard", text: 1 }, { type: "waitForClipboard", timeoutMs: 30_001 },
+    ]) expect(() => parse([step])).toThrow();
+    expect(() => parse([{ type: "mouseDown", locator }, { type: "paste" }, { type: "mouseUp" }])).toThrow();
+    expect(() => parse([{ type: "keyDown", key: "Alt" }, { type: "copy" }, { type: "keyUp", key: "Alt" }])).toThrow();
+  });
+
   it("accepts a bounded zero-based index for intentionally repeated locators", () => {
     const plan = parseTriggerPlan({
       version: 1,

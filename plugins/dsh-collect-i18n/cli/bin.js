@@ -1260,7 +1260,7 @@ var require_command = __commonJS({
         this._outputConfiguration = {
           writeOut: (str) => process3.stdout.write(str),
           writeErr: (str) => process3.stderr.write(str),
-          outputError: (str, write) => write(str),
+          outputError: (str, write2) => write2(str),
           getOutHelpWidth: () => process3.stdout.isTTY ? process3.stdout.columns : void 0,
           getErrHelpWidth: () => process3.stderr.isTTY ? process3.stderr.columns : void 0,
           getOutHasColors: () => useColor() ?? (process3.stdout.isTTY && process3.stdout.hasColors?.()),
@@ -3241,11 +3241,11 @@ Expecting one of '${allowedValues.join("', '")}'`);
           hasColors = this._outputConfiguration.getOutHasColors();
           helpWidth = this._outputConfiguration.getOutHelpWidth();
         }
-        const write = (str) => {
+        const write2 = (str) => {
           if (!hasColors) str = this._outputConfiguration.stripColor(str);
           return baseWrite(str);
         };
-        return { error: error51, write, hasColors, helpWidth };
+        return { error: error51, write: write2, hasColors, helpWidth };
       }
       /**
        * Output help information for this command.
@@ -40595,14 +40595,14 @@ var require_stream_buf = __commonJS({
         return buf;
       },
       async _pipe(chunk) {
-        const write = function(pipe2) {
+        const write2 = function(pipe2) {
           return new Promise((resolve15) => {
             pipe2.write(chunk.toBuffer(), () => {
               resolve15();
             });
           });
         };
-        await Promise.all(this.pipes.map(write));
+        await Promise.all(this.pipes.map(write2));
       },
       _writeToBuffers(chunk) {
         let inPos = 0;
@@ -97530,11 +97530,38 @@ var PointSchema = external_exports.object({
   x: external_exports.number().min(0).max(1e5),
   y: external_exports.number().min(0).max(1e5)
 }).strict();
+var ClipboardText = external_exports.string().max(1e4);
+var ClipboardHtml = external_exports.string().min(1).max(1e4).optional();
+var ClipboardTimeout = PlanTargetStepSchema.shape.timeoutMs;
 var HeldKeySchema = external_exports.enum(["Shift", "Control", "Alt", "Meta", "Space"]);
 var PlanStepSchema = external_exports.discriminatedUnion("type", [
   external_exports.object({ type: external_exports.literal("goto"), path: external_exports.string().min(1).max(1e3) }).strict(),
   external_exports.object({ type: external_exports.literal("click"), ...PlanTargetStepSchema.shape }).strict(),
   external_exports.object({ type: external_exports.literal("fill"), ...PlanTargetStepSchema.shape, value: external_exports.string().max(1e4) }).strict(),
+  external_exports.object({
+    type: external_exports.literal("setClipboard"),
+    text: ClipboardText,
+    html: ClipboardHtml,
+    timeoutMs: ClipboardTimeout
+  }).strict(),
+  external_exports.object({
+    type: external_exports.literal("copy"),
+    locator: PlanLocatorSchema.optional(),
+    selectAll: external_exports.boolean().optional(),
+    timeoutMs: ClipboardTimeout
+  }).strict().refine((step) => step.locator || step.selectAll === void 0, "copy.selectAll requires a locator"),
+  external_exports.object({
+    type: external_exports.literal("paste"),
+    locator: PlanLocatorSchema.optional(),
+    text: ClipboardText.optional(),
+    html: ClipboardHtml,
+    timeoutMs: ClipboardTimeout
+  }).strict().refine((step) => step.html === void 0 || step.text !== void 0, "paste.html requires a text fallback"),
+  external_exports.object({
+    type: external_exports.literal("waitForClipboard"),
+    text: ClipboardText.optional(),
+    timeoutMs: ClipboardTimeout
+  }).strict(),
   external_exports.object({ type: external_exports.literal("press"), ...PlanTargetStepSchema.shape, key: external_exports.string().min(1).max(50) }).strict(),
   external_exports.object({ type: external_exports.literal("select"), ...PlanTargetStepSchema.shape, value: external_exports.string().max(1e3) }).strict(),
   external_exports.object({ type: external_exports.literal("hover"), ...PlanTargetStepSchema.shape }).strict(),
@@ -98437,8 +98464,8 @@ function inspectSettings(file2, program3, settings, uses, resolve15) {
       return left && right && left !== right ? void 0 : left ?? right;
     }
   }
-  function record2(key, value, write = false) {
-    if (key && isLocaleKey(key)) uses.push({ key, file: file2, write, value: value && chinese.test(value) ? value : void 0 });
+  function record2(key, value, write2 = false) {
+    if (key && isLocaleKey(key)) uses.push({ key, file: file2, write: write2, value: value && chinese.test(value) ? value : void 0 });
   }
   walk(program3, (node, parent2) => {
     if (node.type === "AssignmentExpression" && memberName(node.left) === "document.cookie") {
@@ -100200,6 +100227,183 @@ var triggerPlanSchema = TriggerPlanSchema;
 function parseTriggerPlan(value) {
   return triggerPlanSchema.parse(value);
 }
+async function bounded(operation, timeoutMs, message) {
+  let timer;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise((_resolve, reject2) => {
+        timer = setTimeout(() => reject2(new Error(message)), timeoutMs);
+      })
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+function isClipboardStep(step) {
+  return step.type === "setClipboard" || step.type === "copy" || step.type === "paste" || step.type === "waitForClipboard";
+}
+var unavailable = "\u65E0\u6CD5\u8BBF\u95EE\u526A\u8D34\u677F\uFF0C\u8BF7\u4F7F\u7528 HTTPS \u6216 localhost\uFF0C\u5E76\u68C0\u67E5\u91C7\u96C6\u9875\u9762\u7684\u7126\u70B9\u548C\u526A\u8D34\u677F\u6743\u9650";
+var waitTimeout = "\u7B49\u5F85\u526A\u8D34\u677F\u6587\u672C\u8D85\u65F6\uFF0C\u8BF7\u68C0\u67E5\u590D\u5236\u64CD\u4F5C\u548C\u9884\u671F\u5185\u5BB9";
+var actionTimeout = "\u526A\u8D34\u677F\u64CD\u4F5C\u8D85\u65F6";
+async function send(page, budget, operation) {
+  try {
+    await bounded(operation(), budget, actionTimeout);
+  } catch (error51) {
+    if (error51 instanceof Error && error51.message === actionTimeout) await page.close().catch(() => void 0);
+    throw error51;
+  }
+}
+async function write(page, origin, text2, html) {
+  const ok = await page.evaluate(async ({ origin: origin2, text: text22, html: html2 }) => {
+    if (location.origin !== origin2 || !isSecureContext || !navigator.clipboard) return false;
+    try {
+      if (html2 === void 0) {
+        await navigator.clipboard.writeText(text22);
+      } else {
+        await navigator.clipboard.write([new ClipboardItem({
+          "text/plain": new Blob([text22], { type: "text/plain" }),
+          "text/html": new Blob([html2], { type: "text/html" })
+        })]);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }, { origin, text: text2, html });
+  if (!ok) throw new Error(unavailable);
+}
+async function waitForText(page, origin, expected, remaining) {
+  for (; ; ) {
+    const budget = remaining();
+    const matches = await bounded(page.evaluate(async ({ origin: origin2, expected: expected2 }) => {
+      if (location.origin !== origin2 || !isSecureContext || !navigator.clipboard) return null;
+      try {
+        const raw = await navigator.clipboard.readText();
+        const scanner = window.__COLLECT_I18N__;
+        const text2 = scanner?.stripKeyMarkers?.(raw) ?? raw;
+        return expected2 === void 0 ? text2.length > 0 : text2 === expected2;
+      } catch {
+        return null;
+      }
+    }, { origin, expected }), budget, waitTimeout);
+    if (matches === null) throw new Error(unavailable);
+    if (matches) return;
+    await page.waitForTimeout(Math.min(50, remaining()));
+  }
+}
+var TargetError = class extends Error {
+};
+async function prepareTarget(scope, select, remaining) {
+  await scope.waitFor({ state: "visible", timeout: remaining() });
+  let control = scope;
+  if (!await scope.evaluate(
+    (el) => el.matches("input,textarea,select,button,a[href],[tabindex],[contenteditable]"),
+    void 0,
+    { timeout: remaining() }
+  )) {
+    const inner = scope.locator("input:visible, textarea:visible, [contenteditable=true]:visible");
+    if (await inner.count()) control = inner;
+  }
+  if (select) {
+    await control.selectText({ timeout: remaining() });
+    const selected = await control.evaluate((el) => {
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        return el.matches(":focus:enabled") && el.type !== "password" && el.selectionStart !== null && el.selectionEnd !== null && el.selectionEnd > el.selectionStart;
+      }
+      const selection = window.getSelection();
+      return selection && !selection.isCollapsed && el.contains(selection.anchorNode) && el.contains(selection.focusNode) && selection.toString().length > 0;
+    }, void 0, { timeout: remaining() });
+    if (!selected) throw new TargetError("\u590D\u5236\u76EE\u6807\u6CA1\u6709\u53EF\u590D\u5236\u7684\u9009\u533A\uFF0C\u8BF7\u68C0\u67E5\u76EE\u6807\u6216\u4F7F\u7528 selectAll: false \u89E6\u53D1\u81EA\u5B9A\u4E49\u590D\u5236");
+  } else {
+    await control.focus({ timeout: remaining() });
+    if (!await control.evaluate((el) => el.matches(":focus"), void 0, { timeout: remaining() })) {
+      throw new TargetError("\u76EE\u6807\u672A\u83B7\u5F97\u7126\u70B9\uFF0C\u8BF7\u9009\u62E9\u53EF\u805A\u7126\u7684\u63A7\u4EF6\uFF0C\u6216\u5148\u70B9\u51FB\u753B\u5E03\u518D\u7701\u7565 locator");
+    }
+  }
+}
+var PlanClipboard = class {
+  constructor(page, origin) {
+    this.page = page;
+    this.origin = origin;
+  }
+  page;
+  origin;
+  blank;
+  initialized = false;
+  async begin() {
+    const blank = await this.page.context().newPage();
+    if (this.page.isClosed()) {
+      await blank.close();
+      throw new Error(unavailable);
+    }
+    this.blank = blank;
+    await blank.route("**/*", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
+    await blank.goto(this.origin + "/__collect_i18n_clipboard__", { waitUntil: "domcontentloaded", timeout: 3e3 });
+    await blank.bringToFront();
+    await write(blank, this.origin, "");
+    if (this.page.isClosed()) throw new Error(unavailable);
+    this.initialized = true;
+    await this.page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: this.origin });
+    await this.page.bringToFront();
+  }
+  async end() {
+    try {
+      if (this.initialized) {
+        await this.page.context().clearPermissions();
+        await this.blank.bringToFront();
+        await write(this.blank, this.origin, "");
+      }
+    } finally {
+      await this.blank?.close().catch(() => void 0);
+      if (!this.page.isClosed()) await this.page.bringToFront();
+    }
+  }
+  async perform(step, timeout2, locate) {
+    const deadline = Date.now() + timeout2;
+    const timeoutMessage = step.type === "waitForClipboard" ? waitTimeout : actionTimeout;
+    const remaining = () => {
+      const budget2 = deadline - Date.now();
+      if (budget2 <= 0) throw new Error(timeoutMessage);
+      return budget2;
+    };
+    const page = this.page.url() === "about:blank" && (step.type === "setClipboard" || step.type === "waitForClipboard") ? this.blank : this.page;
+    await bounded(page.bringToFront(), timeout2, timeoutMessage);
+    if (step.type === "waitForClipboard") {
+      await waitForText(page, this.origin, step.text, remaining);
+      if (page !== this.page) await this.page.bringToFront();
+      return;
+    }
+    if (step.type !== "copy" && step.text !== void 0) {
+      const { text: text2, html } = step;
+      await send(page, remaining(), () => write(page, this.origin, text2, html));
+    }
+    if (step.type === "setClipboard") {
+      if (page !== this.page) await this.page.bringToFront();
+      return;
+    }
+    if (step.locator) {
+      const select = step.type === "copy" && step.selectAll !== false;
+      const budget2 = remaining();
+      try {
+        await bounded(prepareTarget(locate(step.locator), select, remaining), budget2, actionTimeout);
+      } catch (error51) {
+        if (!(error51 instanceof Error) || error51 instanceof TargetError || page.isClosed()) throw error51;
+        if (error51.message.includes("strict mode violation")) throw new Error("\u526A\u8D34\u677F\u76EE\u6807\u5339\u914D\u591A\u4E2A\u5143\u7D20\uFF0C\u8BF7\u7F29\u5C0F\u5B9A\u4F4D\u8303\u56F4\u6216\u6307\u5B9A index");
+        if (error51.name === "TimeoutError" || error51.message === actionTimeout) throw new Error("\u7B49\u5F85\u526A\u8D34\u677F\u76EE\u6807\u8D85\u65F6");
+        throw new Error("\u65E0\u6CD5\u5B9A\u4F4D\u3001\u805A\u7126\u6216\u9009\u4E2D\u526A\u8D34\u677F\u76EE\u6807\uFF0C\u8BF7\u68C0\u67E5 locator");
+      }
+    }
+    const budget = remaining();
+    if (!await bounded(page.evaluate((origin) => {
+      if (location.origin !== origin) return false;
+      let active = document.activeElement;
+      while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+      return !active?.matches("iframe,frame,embed,object");
+    }, this.origin), budget, actionTimeout)) throw new Error("\u526A\u8D34\u677F\u5FEB\u6377\u952E\u4EC5\u9650\u9879\u76EE\u540C\u6E90\u7684\u9876\u5C42\u9875\u9762");
+    await send(page, remaining(), () => page.keyboard.press(step.type === "copy" ? "ControlOrMeta+c" : "ControlOrMeta+v"));
+  }
+};
 function nextInteraction(page, id, options) {
   return page.evaluate(({ id: id2, options: options2 }) => {
     const unsafe = /删除|移除|销毁|清空|清除|付款|转账|下单|退款|开通|充值|扣款|结算|结账|拒绝|解绑|绑定|安装|卸载|重启|恢复|同步|导入|批量操作|归档|作废|注销|退出|登出|确定|确认|保存|提交|支付|重置|发送|购买|发布|撤销|授权|审批|同意|执行|运行|上传|导出|下载|启用|停用|关闭|取消|\b(?:delete|remove|destroy|confirm|ok|submit|save|send|pay|purchase|checkout|refund|transfer|clear|approve|reject|sync|import|install|uninstall|restart|restore|archive|publish|reset|grant|run|execute|upload|download|export|enable|disable|close|cancel|log\s*out|sign\s*out)\b/i;
@@ -100733,19 +100937,6 @@ function diagnosticPath(raw) {
 function safeFilePart(value) {
   return value.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 120);
 }
-async function bounded(operation, timeoutMs, message) {
-  let timer;
-  try {
-    return await Promise.race([
-      operation,
-      new Promise((_resolve, reject2) => {
-        timer = setTimeout(() => reject2(new Error(message)), timeoutMs);
-      })
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
 var BROWSER_GONE_PATTERNS = [
   /browser has been closed/i,
   /browser has closed/i,
@@ -101105,6 +101296,8 @@ var BrowserCollector = class {
   async executePlan(rawPlan, source = "agent", onCheckpoint) {
     const plan = parseTriggerPlan(rawPlan);
     const executingPage = this.activePage;
+    const clipboardStep = plan.steps.findIndex(isClipboardStep);
+    let clipboard;
     let timer;
     const deadlineMs = this.options.planTimeoutMs ?? 9e4;
     const finishBy = Date.now() + deadlineMs - Math.min(this.stepTimeout(), deadlineMs / 4);
@@ -101155,6 +101348,13 @@ var BrowserCollector = class {
     this.requests = [];
     const execution = (async () => {
       this.setMockRules(plan.mocks, new Set(plan.steps.flatMap((step) => step.type === "waitForMockPending" ? [step.id] : [])));
+      if (clipboardStep >= 0) {
+        this.assertSameOrigin(executingPage);
+        failedStep = { index: clipboardStep + 1, type: plan.steps[clipboardStep].type };
+        clipboard = new PlanClipboard(executingPage, new URL(this.options.baseUrl).origin);
+        await clipboard.begin();
+        failedStep = { index: 0, type: "open" };
+      }
       const first = plan.steps[0];
       const startsOnRoute = first?.type === "goto" && first.path === plan.route;
       let opened = false;
@@ -101167,15 +101367,24 @@ var BrowserCollector = class {
         if (opened && step === first && step.type === "reload") continue;
         this.assertSameOrigin();
         switch (step.type) {
-          case "goto":
+          case "goto": {
+            if (index2 > 0 && plan.steps.slice(0, index2).every((s) => s.type === "setClipboard")) this.refreshOnNextOpen = true;
             await this.open(step.path);
             break;
+          }
           case "click":
             await this.clickControl(step.locator, this.stepTimeout(step.timeoutMs));
             break;
           case "fill":
             await this.fillInput(this.locator(step.locator), step.value, step.timeoutMs);
             break;
+          case "setClipboard":
+          case "copy":
+          case "paste":
+          case "waitForClipboard": {
+            await clipboard.perform(step, this.stepTimeout(step.timeoutMs), (spec) => this.buildLocator(executingPage, spec));
+            break;
+          }
           case "press":
             await (await this.resolveEditable(this.locator(step.locator), this.stepTimeout(step.timeoutMs))).press(step.key, { timeout: step.timeoutMs });
             break;
@@ -101360,6 +101569,13 @@ var BrowserCollector = class {
       }
       if (heldKey && !executingPage.isClosed()) {
         await executingPage.keyboard.up(heldKey).catch(() => executingPage.close().catch(() => void 0));
+      }
+      if (clipboard) {
+        try {
+          await bounded(clipboard.end(), 5e3, "\u6E05\u7406\u526A\u8D34\u677F\u8D85\u65F6");
+        } catch {
+          await executingPage.context().close().catch(() => void 0);
+        }
       }
       this.requests = void 0;
       this.setMockRules([]);
@@ -102552,9 +102768,9 @@ async function callService(projectRoot, path7, init) {
 // src/service.ts
 import { createHash as createHash6, randomBytes as randomBytes2, randomUUID as randomUUID6, timingSafeEqual as timingSafeEqual2 } from "crypto";
 import { createReadStream } from "fs";
-import { mkdir as mkdir6, readFile as readFile9, realpath as realpath2, stat as stat3, writeFile as writeFile5 } from "fs/promises";
+import { mkdir as mkdir6, readFile as readFile10, realpath as realpath2, stat as stat3, writeFile as writeFile5 } from "fs/promises";
 import { createServer as createHttpServer } from "http";
-import { dirname as dirname6, isAbsolute as isAbsolute3, join as join7, normalize, relative as relative3, resolve as resolve12 } from "path";
+import { dirname as dirname6, isAbsolute as isAbsolute3, join as join7, normalize, relative as relative3, resolve as resolve13 } from "path";
 import { createRequire } from "module";
 import { fileURLToPath, pathToFileURL } from "url";
 
@@ -102740,6 +102956,10 @@ function collectI18nKeyPlugin(options) {
     }
   };
 }
+
+// src/interactions.ts
+import { readFile as readFile9 } from "fs/promises";
+import { resolve as resolve10 } from "path";
 
 // src/store.ts
 import { createHash as createHash5, randomUUID as randomUUID4 } from "crypto";
@@ -103779,13 +103999,86 @@ var StateStore = class _StateStore {
   }
 };
 
+// src/interactions.ts
+function withInteractions(command) {
+  for (const type of ["click", "hover"]) {
+    command.option(`--${type} <selector>`, `${type === "click" ? "\u70B9\u51FB" : "\u60AC\u505C"} CSS \u9009\u62E9\u5668\uFF0C\u53EF\u6309\u987A\u5E8F\u91CD\u590D`, (value) => {
+      const previous = command.getOptionValue("actions") ?? [];
+      command.setOptionValue("actions", [...previous, { type, locator: { kind: "css", value } }]);
+      return value;
+    });
+  }
+  return command.option("--route <path>", "\u4EA4\u4E92\u524D\u6253\u5F00\u7684\u5E94\u7528\u8DEF\u7531").option("--plan-file <file>", "\u6307\u5B9A TriggerPlan JSON\uFF0Crun \u4E5F\u63A5\u53D7\u8BA1\u5212\u6570\u7EC4");
+}
+async function interactionPlans(options, targetKey2, allowMany = false) {
+  const { route, actions, planFile } = options;
+  if (planFile) {
+    if (route || actions) throw new Error("--plan-file \u4E0D\u80FD\u4E0E --route\u3001--click \u6216 --hover \u6DF7\u7528");
+    const value = JSON.parse(await readFile9(resolve10(planFile), "utf8"));
+    const plans = (Array.isArray(value) ? value : [value]).map((item) => parseTriggerPlan(item));
+    if (!plans.length || !allowMany && plans.length !== 1) throw new Error("\u4EA4\u4E92\u8BA1\u5212\u6570\u91CF\u65E0\u6548");
+    if (targetKey2 && plans.some((plan) => plan.targetKey !== targetKey2)) throw new Error("\u4EA4\u4E92\u8BA1\u5212\u7684 targetKey \u4E0E\u6307\u5B9A\u8BCD\u6761\u4E0D\u4E00\u81F4");
+    return plans;
+  }
+  if (!route && !actions) return [];
+  if (!targetKey2) throw new Error("\u4F7F\u7528 --click\u3001--hover \u6216 --route \u65F6\uFF0C\u8BF7\u901A\u8FC7 --key \u6307\u5B9A\u76EE\u6807\u8BCD\u6761");
+  return [parseTriggerPlan({
+    version: 1,
+    targetKey: targetKey2,
+    route,
+    steps: [...actions ?? [], { type: "waitForKey", key: targetKey2, timeoutMs: 5e3 }]
+  })];
+}
+function hasInitialNavigation(plan) {
+  return Boolean(plan.route) || plan.steps.find((step) => step.type !== "setClipboard")?.type === "goto";
+}
+function withTaskRoute(plan, task) {
+  if (hasInitialNavigation(plan)) return plan;
+  return { ...plan, route: preferredAgentRoute(task) ?? "/" };
+}
+async function executeRunPlans(store, projectRoot, sessionId, plans, deadlineAt) {
+  const tasks = plans.map((plan) => {
+    const task = store.taskByKey(sessionId, plan.targetKey);
+    if (!task) throw new Error(`\u4EA4\u4E92\u8BA1\u5212\u7684\u8BCD\u6761\u4E0D\u5728\u4F1A\u8BDD\u8303\u56F4\u5185\uFF1A${plan.targetKey}`);
+    return task;
+  });
+  const results = [];
+  for (const [index2, plan] of plans.entries()) {
+    const task = store.task(tasks[index2].id);
+    const keyPath = task.keyPath;
+    if (Date.now() >= Date.parse(deadlineAt)) {
+      results.push({ keyPath, status: "deadline_reached" });
+      break;
+    }
+    if (task.status !== "needs_agent") {
+      results.push({ keyPath, status: task.status });
+      continue;
+    }
+    try {
+      const { evidence } = await callService(projectRoot, "/api/agent/execute", {
+        method: "POST",
+        body: JSON.stringify({ taskId: task.id, plan: withTaskRoute(plan, task) })
+      });
+      results.push({ keyPath, status: "captured", mockHits: evidence.mockHits });
+    } catch (error51) {
+      results.push({
+        keyPath,
+        status: store.task(task.id).status,
+        error: error51 instanceof Error ? error51.message : String(error51),
+        ...error51 instanceof ServicePlanError ? { code: error51.code, details: error51.details } : {}
+      });
+    }
+  }
+  return results;
+}
+
 // src/service-lock.ts
 import { randomUUID as randomUUID5 } from "crypto";
 import { mkdirSync, openSync, readFileSync as readFileSync2, rmSync, writeSync, closeSync } from "fs";
-import { dirname as dirname4, join as join5, resolve as resolve10 } from "path";
+import { dirname as dirname4, join as join5, resolve as resolve11 } from "path";
 var SERVICE_LOCK_FILE = "service.lock";
 function serviceLockPath(projectRoot) {
-  return join5(resolveStateRoot(resolve10(projectRoot)), SERVICE_LOCK_FILE);
+  return join5(resolveStateRoot(resolve11(projectRoot)), SERVICE_LOCK_FILE);
 }
 function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -103867,15 +104160,15 @@ function releaseExitedServiceLock(projectRoot, sessionId, pid) {
 
 // src/vite-cache.ts
 import { lstat as lstat2 } from "fs/promises";
-import { dirname as dirname5, join as join6, resolve as resolve11 } from "path";
+import { dirname as dirname5, join as join6, resolve as resolve12 } from "path";
 function isConfigTempWriteDenied(error51, modules) {
   const { code, path: path7 } = error51 ?? {};
   if (!path7 || code !== "EACCES" && code !== "EROFS" && code !== "EPERM") return false;
   const temp = join6(modules, ".vite-temp");
-  return resolve11(path7) === temp || dirname5(resolve11(path7)) === temp;
+  return resolve12(path7) === temp || dirname5(resolve12(path7)) === temp;
 }
 async function createCollectorViteServer(vite, stateRoot, config2) {
-  const modules = resolve11(config2.root, "node_modules");
+  const modules = resolve12(config2.root, "node_modules");
   const linked = await lstat2(modules).then((info) => info.isSymbolicLink(), (error51) => {
     if (error51.code === "ENOENT") return false;
     throw error51;
@@ -103892,7 +104185,7 @@ async function createCollectorViteServer(vite, stateRoot, config2) {
 
 // src/service.ts
 function resolveProjectVite(projectRoot) {
-  return createRequire(resolve12(projectRoot, "package.json")).resolve("vite");
+  return createRequire(resolve13(projectRoot, "package.json")).resolve("vite");
 }
 function resolveRuntimeAssetPath() {
   try {
@@ -103977,7 +104270,7 @@ function requestAuthorized(request, cookieName, capability, serviceUrl) {
   return fetchSite === void 0 || fetchSite === "same-origin" || fetchSite === "none";
 }
 function isPathInside(root, candidate) {
-  const value = relative3(resolve12(root), resolve12(candidate));
+  const value = relative3(resolve13(root), resolve13(candidate));
   return value === "" || !isAbsolute3(value) && value !== ".." && !value.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`);
 }
 async function nearestExistingDirectory(path7) {
@@ -103994,11 +104287,11 @@ async function nearestExistingDirectory(path7) {
   }
 }
 async function resolveStateFile(projectRoot, input, mustExist) {
-  const stateRoot = resolve12(projectRoot, ".collect-i18n");
+  const stateRoot = resolve13(projectRoot, ".collect-i18n");
   await mkdir6(stateRoot, { recursive: true });
-  const candidate = resolve12(projectRoot, input);
+  const candidate = resolve13(projectRoot, input);
   if (!isPathInside(stateRoot, candidate)) throw new Error("\u5BFC\u5165/\u5BFC\u51FA\u6587\u4EF6\u5FC5\u987B\u4F4D\u4E8E\u9879\u76EE .collect-i18n \u76EE\u5F55\u4E2D");
-  const realProjectRoot = await realpath2(resolve12(projectRoot));
+  const realProjectRoot = await realpath2(resolve13(projectRoot));
   const realRoot = await realpath2(stateRoot);
   if (!isPathInside(realProjectRoot, realRoot)) throw new Error("\u9879\u76EE .collect-i18n \u76EE\u5F55\u4E0D\u80FD\u6307\u5411\u9879\u76EE\u5916\u90E8");
   if (mustExist) {
@@ -104781,7 +105074,7 @@ var LocalService = class {
       return await this.exclusive(() => this.withBrowser(sessionId, async (collector) => {
         if (generation !== this.manualGeneration) throw new Error("\u624B\u52A8\u91C7\u96C6\u5DF2\u5207\u6362\u5230\u5176\u4ED6\u4EFB\u52A1");
         let manualPlan = plan;
-        if (!plan?.route && plan?.steps[0]?.type !== "goto") {
+        if (!plan || !hasInitialNavigation(plan)) {
           if (collector.isBlank()) {
             const route = preferredAgentRoute(task) ?? "/";
             if (plan) manualPlan = { ...plan, route };
@@ -105005,14 +105298,14 @@ var LocalService = class {
         sendJson(response, 404, { ok: false, error: { message: "\u8BC1\u636E\u4E0D\u5B58\u5728" } });
         return;
       }
-      const root = resolve12(resolveStateRoot(this.options.config.projectRoot), "evidence");
-      const file2 = resolve12(String(evidence.screenshot_path));
+      const root = resolve13(resolveStateRoot(this.options.config.projectRoot), "evidence");
+      const file2 = resolve13(String(evidence.screenshot_path));
       if (!isPathInside(root, file2)) {
         sendJson(response, 403, { ok: false });
         return;
       }
       response.writeHead(200, { "content-type": "image/png", "cache-control": "private, max-age=300" });
-      response.end(await readFile9(file2));
+      response.end(await readFile10(file2));
       return;
     }
     if (url2.pathname.startsWith("/api/task/") && request.method === "GET") {
@@ -105125,14 +105418,14 @@ var LocalService = class {
     await this.serveStudio(url2.pathname, response);
   }
   async serveStudio(pathname, response) {
-    const root = this.options.studioDirectory ? resolve12(this.options.studioDirectory) : void 0;
+    const root = this.options.studioDirectory ? resolve13(this.options.studioDirectory) : void 0;
     if (!root) {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       response.end(fallbackStudio(this.options.sessionId));
       return;
     }
     const relativePath = pathname === "/" ? "index.html" : normalize(pathname).replace(/^([/\\])+/, "");
-    const candidate = resolve12(root, relativePath);
+    const candidate = resolve13(root, relativePath);
     if (!isPathInside(root, candidate)) {
       sendJson(response, 403, { ok: false });
       return;
@@ -105148,7 +105441,7 @@ var LocalService = class {
       "x-content-type-options": "nosniff",
       "referrer-policy": "no-referrer"
     });
-    response.end(await readFile9(file2));
+    response.end(await readFile10(file2));
   }
 };
 
@@ -105276,78 +105569,6 @@ async function launchBackground(projectRoot, sessionId, commandLine) {
 function buildServeCommand(executable, projectRoot, sessionId, tsxLoader) {
   const argv = [executable, "--project", projectRoot, "serve", "--session", sessionId];
   return tsxLoader ? ["--import", tsxLoader, ...argv] : argv;
-}
-
-// src/interactions.ts
-import { readFile as readFile10 } from "fs/promises";
-import { resolve as resolve13 } from "path";
-function withInteractions(command) {
-  for (const type of ["click", "hover"]) {
-    command.option(`--${type} <selector>`, `${type === "click" ? "\u70B9\u51FB" : "\u60AC\u505C"} CSS \u9009\u62E9\u5668\uFF0C\u53EF\u6309\u987A\u5E8F\u91CD\u590D`, (value) => {
-      const previous = command.getOptionValue("actions") ?? [];
-      command.setOptionValue("actions", [...previous, { type, locator: { kind: "css", value } }]);
-      return value;
-    });
-  }
-  return command.option("--route <path>", "\u4EA4\u4E92\u524D\u6253\u5F00\u7684\u5E94\u7528\u8DEF\u7531").option("--plan-file <file>", "\u6307\u5B9A TriggerPlan JSON\uFF0Crun \u4E5F\u63A5\u53D7\u8BA1\u5212\u6570\u7EC4");
-}
-async function interactionPlans(options, targetKey2, allowMany = false) {
-  const { route, actions, planFile } = options;
-  if (planFile) {
-    if (route || actions) throw new Error("--plan-file \u4E0D\u80FD\u4E0E --route\u3001--click \u6216 --hover \u6DF7\u7528");
-    const value = JSON.parse(await readFile10(resolve13(planFile), "utf8"));
-    const plans = (Array.isArray(value) ? value : [value]).map((item) => parseTriggerPlan(item));
-    if (!plans.length || !allowMany && plans.length !== 1) throw new Error("\u4EA4\u4E92\u8BA1\u5212\u6570\u91CF\u65E0\u6548");
-    if (targetKey2 && plans.some((plan) => plan.targetKey !== targetKey2)) throw new Error("\u4EA4\u4E92\u8BA1\u5212\u7684 targetKey \u4E0E\u6307\u5B9A\u8BCD\u6761\u4E0D\u4E00\u81F4");
-    return plans;
-  }
-  if (!route && !actions) return [];
-  if (!targetKey2) throw new Error("\u4F7F\u7528 --click\u3001--hover \u6216 --route \u65F6\uFF0C\u8BF7\u901A\u8FC7 --key \u6307\u5B9A\u76EE\u6807\u8BCD\u6761");
-  return [parseTriggerPlan({
-    version: 1,
-    targetKey: targetKey2,
-    route,
-    steps: [...actions ?? [], { type: "waitForKey", key: targetKey2, timeoutMs: 5e3 }]
-  })];
-}
-function withTaskRoute(plan, task) {
-  if (plan.route || plan.steps[0]?.type === "goto") return plan;
-  return { ...plan, route: preferredAgentRoute(task) ?? "/" };
-}
-async function executeRunPlans(store, projectRoot, sessionId, plans, deadlineAt) {
-  const tasks = plans.map((plan) => {
-    const task = store.taskByKey(sessionId, plan.targetKey);
-    if (!task) throw new Error(`\u4EA4\u4E92\u8BA1\u5212\u7684\u8BCD\u6761\u4E0D\u5728\u4F1A\u8BDD\u8303\u56F4\u5185\uFF1A${plan.targetKey}`);
-    return task;
-  });
-  const results = [];
-  for (const [index2, plan] of plans.entries()) {
-    const task = store.task(tasks[index2].id);
-    const keyPath = task.keyPath;
-    if (Date.now() >= Date.parse(deadlineAt)) {
-      results.push({ keyPath, status: "deadline_reached" });
-      break;
-    }
-    if (task.status !== "needs_agent") {
-      results.push({ keyPath, status: task.status });
-      continue;
-    }
-    try {
-      const { evidence } = await callService(projectRoot, "/api/agent/execute", {
-        method: "POST",
-        body: JSON.stringify({ taskId: task.id, plan: withTaskRoute(plan, task) })
-      });
-      results.push({ keyPath, status: "captured", mockHits: evidence.mockHits });
-    } catch (error51) {
-      results.push({
-        keyPath,
-        status: store.task(task.id).status,
-        error: error51 instanceof Error ? error51.message : String(error51),
-        ...error51 instanceof ServicePlanError ? { code: error51.code, details: error51.details } : {}
-      });
-    }
-  }
-  return results;
 }
 
 // src/bin.ts
@@ -106005,6 +106226,7 @@ agent.command("next").requiredOption("--session <id>").action(async (options, co
       task ? "\u7ED3\u5408 locations \u8FFD\u8E2A\u5165\u53E3\u548C\u6E32\u67D3\u6761\u4EF6\uFF0C\u7528 agent execute --plan-file \u6267\u884C\u8BA1\u5212\u3002" : `${deadlineReached ? "\u672C\u8F6E\u5DE5\u5177\u65F6\u9650\u5DF2\u5230" : "Agent \u961F\u5217\u5DF2\u7A7A"}\uFF0C\u4ECD\u6709\u8BCD\u6761\u672A\u91C7\u96C6\u3002\u82E5\u7528\u6237\u672A\u8981\u6C42\u505C\u6B62\u4E14\u672A\u5230\u7528\u6237\u786C\u622A\u6B62\uFF0C\u6838\u5BF9 status\uFF0C\u7B49\u81EA\u52A8\u4EFB\u52A1\u7ED3\u675F\u540E\u5728\u539F\u4F1A\u8BDD\u6309 remainingKeys \u9010\u6761\u7528 manual capture --session <id> --key <key> --plan-file <file> \u8865\u91C7\u3002`,
       "\u6309\u63A5\u53E3\u7ED3\u6784\u5206\u6279\u6784\u9020 mocks\uFF0C\u62C6\u89E3\u590D\u6742\u8DEF\u5F84\uFF0C\u7528 explore\u3001waitForLocator\u3001drag\u3001wheel\u3001clickAt \u9010\u5C42\u8FDB\u5165\u3002\u62D6\u52A8\u4E2D\u624D\u663E\u793A\u7684\u63D0\u793A\u7528 mouseDown \u2192 mouseMove \u2192 waitForKey \u2192 capture \u2192 mouseUp\uFF0C\u622A\u56FE\u540E\u518D\u677E\u624B\u3002",
       "\u60AC\u505C\u3001\u5F39\u7A97\u3001\u7126\u70B9\u548C\u77ED\u6682\u63D0\u793A\u5728\u6D88\u5931\u524D\u7528 waitForKey \u2192 capture \u4FDD\u5B58\u4E3B\u56FE\u3002\u53EF\u914D\u5BF9\u4F7F\u7528 focus/blur\u3001keyDown/keyUp\u3002\u52A0\u8F7D\u6587\u6848\u7528\u5EF6\u8FDF Mock \u914D\u5408 waitForMockPending \u2192 waitForKey \u2192 capture \u2192 waitForMock\u3002",
+      "\u526A\u8D34\u677F\u573A\u666F\u7528 setClipboard \u9884\u7F6E\u8131\u654F\u6587\u672C\u6216\u5BCC\u6587\u672C\uFF0Cpaste \u89E6\u53D1\u771F\u5B9E\u7C98\u8D34\u3002\u53EF\u7528 copy \u6216\u70B9\u51FB\u9875\u9762\u590D\u5236\u6309\u94AE\uFF0C\u518D\u7528 waitForClipboard \u7B49\u5F85\u590D\u5236\u5B8C\u6210\u3002\u540C\u4E00\u8BA1\u5212\u5185\u5B8C\u6210\u590D\u5236\u548C\u7C98\u8D34\uFF0C\u63D0\u793A\u51FA\u73B0\u540E\u7ACB\u5373 capture\u3002",
       "\u5931\u8D25\u65F6\u68C0\u67E5 details.failedStep\u3001requests\u3001mockHits\uFF0C\u4FEE\u6B63\u6570\u636E\u6216\u8DEF\u5F84\u540E\u91CD\u8BD5\u3002\u53EA\u8BA4\u53EF\u771F\u5B9E\u53EF\u89C1\u7684\u4E2D\u6587\u76EE\u6807 Marker\u3002\u4EC5\u5728\u786E\u5B9E\u53D7\u963B\u6216\u7528\u6237\u8981\u6C42\u505C\u6B62\u3001\u622A\u6B62\u65F6\uFF0C\u9010\u6761\u8BF4\u660E\u5DF2\u5C1D\u8BD5\u7684\u65B9\u6CD5\u3001\u5931\u8D25\u4F9D\u636E\u548C\u6240\u7F3A\u6761\u4EF6\u3002"
     ].join("") : void 0,
     task,

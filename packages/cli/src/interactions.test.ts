@@ -3,7 +3,14 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { interactionPlans, withInteractions } from "./interactions.js";
+import { hasInitialNavigation, interactionPlans, withInteractions } from "./interactions.js";
+
+it("keeps explicit navigation after a clipboard seed ahead of the inferred task route", () => {
+  const base = { version: 1 as const, targetKey: "dialog.title", mocks: [] };
+  const seed = { type: "setClipboard", text: "示例" } as const;
+  expect(hasInitialNavigation({ ...base, steps: [seed, { type: "goto", path: "/import" }] })).toBe(true);
+  expect(hasInitialNavigation({ ...base, steps: [seed, { type: "paste" }] })).toBe(false);
+});
 
 it("preserves repeated hover/click order and targets the selected key", async () => {
   const command = withInteractions(new Command());

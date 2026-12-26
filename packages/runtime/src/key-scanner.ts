@@ -20,6 +20,7 @@ const TEXT_ATTRIBUTES = new Set([
 
 export interface KeyRuntimeApi {
   targets(key?: string): KeyTargetSnapshot[]
+  stripKeyMarkers?(value: string): string
   containsTextTarget?(root: Element, key: string, rect: NonNullable<KeyTargetSnapshot['rect']>): boolean
   getSnapshot(): KeyTargetSnapshot[]
   focus(target: string | { key?: string }): KeyTargetSnapshot | undefined
@@ -139,6 +140,7 @@ export function createKeyScanner(options: KeyScannerOptions = {}): KeyScanner {
   documentRef.addEventListener('change', onInput, true)
 
   const api: KeyRuntimeApi = {
+    stripKeyMarkers: value => decodeKeyMarkers(value).text,
     targets: key => key === undefined ? registry.getAllVisibleTargets() : registry.getVisibleTargets(key),
     containsTextTarget(root, key, rect) {
       // Distinguish the overlay's own message from an obscured page label.

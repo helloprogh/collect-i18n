@@ -240,6 +240,38 @@ collect-i18n agent next --session <session-id>
 
 除相对位移的 `mouseMove` 和 `mouseUp` 外，鼠标手势都要指定 `locator`。坐标用 `{"x":100,"y":80}` 表示相对元素外边框左上角的 CSS 像素，依据页面渲染尺寸计算。拖拽前要确保两端同时在视口内且未被遮挡。
 
+#### 采集复制和粘贴提示
+
+先查目标词条由哪个事件触发。页面监听 `paste` 时，用 `paste` 触发浏览器粘贴快捷键，`fill` 无法触发该事件。页面按钮调用 `navigator.clipboard.readText()` 时，用 `setClipboard` 准备测试数据，再点击该按钮。
+
+| 步骤 | 参数与用途 |
+| --- | --- |
+| `setClipboard` | 必填 `text`，传空字符串可清空剪贴板。可同时提供非空 `html` 供富文本编辑器使用 |
+| `copy` | 指定 `locator` 时默认选中目标文字再复制。设 `selectAll: false` 可只聚焦再复制。省略 `locator` 时对当前选区或已聚焦的画布发送复制快捷键，此时不能传 `selectAll` |
+| `waitForClipboard` | 等到剪贴板文本与 `text` 完全一致。比较时忽略采集器的有效 Marker，不改写剪贴板。省略 `text` 时等待非空文本。不会返回剪贴板原文 |
+| `paste` | 可用 `locator` 先聚焦目标，省略时沿用当前焦点。默认粘贴本计划内已有内容。传入 `text` 可先写入再粘贴，非空 `html` 须与 `text` 一起提供 |
+
+四种步骤均可设 `timeoutMs`（100 到 30000 毫秒）。`text` 和 `html` 各最多 10000 个字符。涉及剪贴板的计划会在开始和结束时清空剪贴板，请在同一计划中完成复制和粘贴。仅使用脱敏测试数据，详见[剪贴板安全说明](security-and-limitations.md#剪贴板)。
+
+如果页面一加载就读取剪贴板，省略顶层 `route`，用 `setClipboard → goto` 指定顺序。若画布自行处理复制和粘贴快捷键，先点击选中节点，再用不传 `locator` 的 `copy` 和 `paste`。只在应用确实写入可读取的文本时使用 `waitForClipboard`。应用内部保存的节点数据可通过粘贴后的界面变化验证。
+
+下面的示例点击应用的复制按钮，等异步写入完成后粘贴到输入框，随即截取提示。请按实际项目调整路由、定位器、预期文本和 Key。若目标是复制成功提示，请在复制后直接等待该 Key 并截图，以免粘贴时提示消失。
+
+```json
+{
+  "version": 1,
+  "targetKey": "editor.pasteSuccess",
+  "route": "/editor",
+  "steps": [
+    { "type": "click", "locator": { "kind": "testId", "value": "copy-code" } },
+    { "type": "waitForClipboard", "text": "DEMO-42", "timeoutMs": 3000 },
+    { "type": "paste", "locator": { "kind": "testId", "value": "code-input" } },
+    { "type": "waitForKey", "key": "editor.pasteSuccess" },
+    { "type": "capture" }
+  ]
+}
+```
+
 #### 在提示消失前截图
 
 悬停提示、临时弹窗、Toast 和分页内容出现后，先用 `waitForKey` 等待主 Key，再执行 `{"type":"capture"}`，然后才移开鼠标、关闭弹窗或翻页。计划保留首次成功截到主 Key 的图片，同时可批量采集其他可见词条。如果同一 Key 在更早的状态也可见，请把首次 `capture` 留到目标状态。未提前截到主图时，仍需在计划结束时显示目标。
@@ -354,7 +386,7 @@ collect-i18n agent execute --session "$SESSION_ID" --key users.edit.title --rout
 collect-i18n agent execute --session "$SESSION_ID" --task "$TASK_ID" --plan-file /tmp/edit.json
 ```
 
-`--task` 和 `--key` 必须二选一。可以使用已保存的计划、指定一个计划文件，或按顺序重复传入 `--hover` 和 `--click`。显式计划未指定路由且首步不是 `goto` 时，优先使用任务路由提示，其次使用 `/`。计划文件与交互参数互斥。
+`--task` 和 `--key` 必须二选一。可以使用已保存的计划、指定一个计划文件，或按顺序重复传入 `--hover` 和 `--click`。计划未指定 `route` 且没有以 `goto` 或 `setClipboard → goto` 开头时，优先使用任务路由提示，其次使用 `/`。计划文件与交互参数互斥。
 
 首次执行失败后任务留在 Agent 队列，允许修正一次，再次失败转入人工队列。只在采集浏览器内出现可见目标并成功保存截图后，任务才标为 `captured`。
 

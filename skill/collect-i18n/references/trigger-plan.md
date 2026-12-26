@@ -47,6 +47,7 @@ Use zero-based `index` only when the source proves that the same stable locator 
 - `click`: locator plus optional `timeoutMs`. A semantic role locator that resolves to a covered native radio/checkbox is activated through its visible wrapping label, so prefer `role: radio` / `role: checkbox` over component-library CSS.
 - `fill`: locator and a literal `value`. Resolves to the inner editable control when the locator targets a component-library wrapper (for example an Element Plus `.el-input` whose `data-testid` sits on the wrapper div). Never place credentials or secrets in a plan.
 - `press`: locator and `key`; also resolves to the inner editable control for wrapped inputs.
+- Use [clipboard steps](#clipboard) for copy and paste handlers or a control that reads the clipboard.
 - `select`: locator and `value`, where `value` is the visible option label. Works with native `<select>` and with custom dropdowns (for example Element Plus `el-select`): it opens the dropdown and clicks the option whose label matches.
 - `hover`: locator.
 - `focus` and `blur` give a control focus or remove it. Both take a `locator` and optional `timeoutMs` (100–30000). For hints shown only on focus, use `focus → waitForKey → capture → blur`. For validation triggered on blur, move `blur` before the wait.
@@ -64,6 +65,36 @@ Use zero-based `index` only when the source proves that the same stable locator 
 The engine does not replay plans for evidence verification. A Key is recognized only by decoding its exact Marker from a real DOM node, and a screenshot is accepted only after the marked element is visible.
 
 A plan has at most 40 steps. For persistent targets end with `waitForKey`. For a hover hint, toast, temporary dialog or paginated result, use `waitForKey → capture` before dismissing it or turning the page. The first successful target capture is retained. If the same Key appears earlier in another state, defer the first `capture` until the intended state.
+
+## Clipboard
+
+Trace the event that makes the target Key visible. Use `paste` for a paste handler. `fill` cannot trigger that event. For a button that calls `navigator.clipboard.readText()`, use `setClipboard` followed by `click`. Clipboard API access requires a secure project origin such as HTTPS or localhost.
+
+- `setClipboard` requires `text`. An empty string clears the clipboard. Supply optional nonempty `html` alongside the plain text for rich editors.
+- `copy` selects the text of a supplied `locator` and sends the copy shortcut. With `selectAll: false`, it focuses the target and sends the shortcut without selecting all. Omit both fields to copy the current selection or send the shortcut to an already focused canvas.
+- `waitForClipboard` waits for an exact `text` match, or any nonempty text if omitted. It ignores valid collector markers during comparison and never returns or rewrites the clipboard contents.
+- `paste` sends the native paste shortcut to an optional `locator` or the current focus. Omit `text` to use the current clipboard. Supply `text` to write it first. Nonempty `html` requires `text` in the same step.
+
+If the page reads on load, omit the top-level `route` and start with `setClipboard → goto`. For a canvas that handles shortcuts itself, select the node first and omit both locators. Some editors keep copied nodes in memory. In that case skip `waitForClipboard` and check the resulting UI after `paste`.
+
+Each step accepts optional `timeoutMs` (100–30000). `text` and `html` each accept up to 10000 characters. Plans with clipboard steps clear the clipboard at the beginning and end. Keep the entire interaction in one plan. Plan literals are stored locally. Use only synthetic, non-sensitive values and trusted HTML. Check whether a paste can commit changes before trying it.
+
+For an asynchronous copy button, wait for the expected test value before pasting. Adapt the route, locators, value and Keys to the application. If the copy confirmation itself is the target, capture it before pasting.
+
+```json
+{
+  "version": 1,
+  "targetKey": "editor.pasteSuccess",
+  "route": "/editor",
+  "steps": [
+    { "type": "click", "locator": { "kind": "testId", "value": "copy-code" } },
+    { "type": "waitForClipboard", "text": "DEMO-42", "timeoutMs": 3000 },
+    { "type": "paste", "locator": { "kind": "testId", "value": "code-input" } },
+    { "type": "waitForKey", "key": "editor.pasteSuccess" },
+    { "type": "capture" }
+  ]
+}
+```
 
 ## Nested UI and canvases
 

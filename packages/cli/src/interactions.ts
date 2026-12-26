@@ -44,8 +44,14 @@ export async function interactionPlans(options: InteractionOptions, targetKey?: 
   })];
 }
 
+// Opening an implicit task route before a clipboard seed can consume a
+// one-shot mock or let the app read an empty clipboard during startup.
+export function hasInitialNavigation(plan: ParsedTriggerPlan): boolean {
+  return Boolean(plan.route) || plan.steps.find(step => step.type !== "setClipboard")?.type === "goto";
+}
+
 export function withTaskRoute(plan: ParsedTriggerPlan, task: StoredTask): ParsedTriggerPlan {
-  if (plan.route || plan.steps[0]?.type === "goto") return plan;
+  if (hasInitialNavigation(plan)) return plan;
   return { ...plan, route: preferredAgentRoute(task) ?? "/" };
 }
 
