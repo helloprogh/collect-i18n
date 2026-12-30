@@ -9,11 +9,12 @@ import type { ViteDevServer } from "vite";
 import { discoverLocaleFiles } from "@collect-i18n/analyzer";
 import { collectI18nKeyPlugin, verifyExistingViteServer } from "@collect-i18n/vite-vue";
 import { BrowserCollector, CollectorError, collectorErrorCode, isBrowserGoneError, parseTriggerPlan, type MockHit, type MockRule } from "@collect-i18n/runner";
-import { exportTranslationWorkbook, htmlPathForWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
+import { htmlPathForWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
 import type { ProjectConfig } from "@collect-i18n/core";
 import { resolveBrowserSettings } from "./config.js";
 import { hasInitialNavigation } from "./interactions.js";
-import { resolveStateRoot } from "./state-root.js";
+import { privateDirectory, resolveStateRoot, sessionArtifacts } from "./state-root.js";
+import { archivePlan, exportSessionFiles, refreshArtifacts } from "./artifacts.js";
 import { preferredAgentRoute, StateStore, type StoredTask, type TaskStatus } from "./store.js";
 import { acquireServiceLock, type AcquiredServiceLock } from "./service-lock.js";
 import { createCollectorViteServer } from "./vite-cache.js";
@@ -250,7 +251,7 @@ function fallbackStudio(sessionId: string): string {
 
 export class LocalService {
   private readonly collectors = new Map<string, BrowserCollector>();
-  private readonly downloads = new Map<string, ReturnType<typeof exportTranslationWorkbook>>();
+  private readonly downloads = new Map<string, ReturnType<typeof exportSessionFiles>>();
   private readonly capability: string;
   private readonly capabilityCookie: string;
   private vite?: ViteDevServer;
@@ -367,6 +368,7 @@ export class LocalService {
     this.store = await StateStore.open(config.projectRoot);
     const session = this.store.session(this.options.sessionId);
     if (!session || session.status !== "running") throw new Error(`采集会话不可启动：${this.options.sessionId}`);
+    refreshArtifacts(this.store, this.options.sessionId);
 
     this.http = createHttpServer((request, response) => {
       void this.route(request, response).catch((error) => {
@@ -413,7 +415,10 @@ export class LocalService {
       this.collectors.clear();
       await this.vite?.close().catch(() => undefined);
       if (this.store) {
-        try { this.store.closeSession(this.options.sessionId, "stopped"); }
+        try {
+          this.store.closeSession(this.options.sessionId, "stopped");
+          refreshArtifacts(this.store, this.options.sessionId);
+        }
         catch (error) { console.error("[collect-i18n] failed to finalize session state", error); }
         finally { this.store.close(); this.store = undefined; }
       }
@@ -456,7 +461,7 @@ export class LocalService {
       hashRouter: routerMode === "hash",
       // Evidence screenshots are high-frequency writes: keep them in the
       // external state root so the project's own watcher never sees them.
-      artifactDir: join(this.stateRoot, "evidence", sessionId),
+      artifactDir: privateDirectory(this.stateRoot, sessionArtifacts(this.stateRoot, sessionId).evidenceDir),
       // Keep a versioned persistent profile so cookies survive sessions while
       // avoiding legacy/corrupted layouts created by pre-release collectors.
       // Login-gated apps instead get a fresh profile per session: a leftover
@@ -992,6 +997,7 @@ export class LocalService {
     if (task.sessionId !== this.options.sessionId) throw new Error("任务不属于当前服务");
     const plan = parseTriggerPlan(planValue);
     if (plan.targetKey !== task.keyPath) throw new Error(`计划目标 ${plan.targetKey} 与任务 ${task.keyPath} 不一致`);
+    archivePlan(store, task.sessionId, plan);
     this.cancelManual();
     store.submitPlan(taskId, plan);
     const additionalEvidence: Array<{ taskId: string; keyPath: string; evidenceId: string }> = [];
@@ -1104,6 +1110,7 @@ export class LocalService {
     const plan = planValue === undefined ? undefined : parseTriggerPlan(planValue);
     if (plan && plan.targetKey !== keyPath) throw new Error("计划目标与手动采集词条不一致");
     if (task.status === "captured") return { taskId: task.id, keyPath, captured: true, reused: true };
+    if (plan) archivePlan(store, sessionId, plan);
     store.startManual(task.id);
     const generation = ++this.manualGeneration;
     this.manualActive = true;
@@ -1257,12 +1264,13 @@ export class LocalService {
     return { projectRoot, englishRoot };
   }
 
-  private async exportSession(sessionId: string, destination: string) {
-    const { projectRoot, englishRoot } = await this.localeRoots(sessionId);
+  private async exportSession(sessionId: string, destination?: string) {
+    if (!destination) return exportSessionFiles(this.store!, sessionId);
+    const { projectRoot } = this.options.config;
     // Both files are written together. Check the sibling as well before writing either.
     const output = await resolveStateFile(projectRoot, destination, false);
     await resolveStateFile(projectRoot, htmlPathForWorkbook(output), false);
-    return exportTranslationWorkbook(this.store!.localeCatalog(sessionId, englishRoot), output);
+    return exportSessionFiles(this.store!, sessionId, output);
   }
 
   private async route(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -1337,9 +1345,12 @@ export class LocalService {
     if (url.pathname === "/api/artifact") {
       const evidence = store.evidence(url.searchParams.get("id") ?? "");
       if (!evidence) { sendJson(response, 404, { ok: false, error: { message: "证据不存在" } }); return; }
-      const root = resolve(resolveStateRoot(this.options.config.projectRoot), "evidence");
       const file = resolve(String(evidence.screenshot_path));
-      if (!isPathInside(root, file)) { sendJson(response, 403, { ok: false }); return; }
+      const roots = [join(this.stateRoot, "evidence"), sessionArtifacts(this.stateRoot, String(evidence.session_id)).evidenceDir];
+      const root = roots.find(dir => isPathInside(dir, file));
+      if (!root || !/\.png$/i.test(file) || !isPathInside(join(await realpath(this.stateRoot), relative(this.stateRoot, root)), await realpath(file))) {
+        sendJson(response, 403, { ok: false }); return;
+      }
       response.writeHead(200, { "content-type": "image/png", "cache-control": "private, max-age=300" }); response.end(await readFile(file)); return;
     }
     if (url.pathname.startsWith("/api/task/") && request.method === "GET") {
@@ -1381,7 +1392,7 @@ export class LocalService {
     if (url.pathname === "/api/export" && request.method === "POST") {
       const body = await bodyJson(request);
       const sessionId = String(body.sessionId ?? this.options.sessionId);
-      const output = String(body.output ?? join(".collect-i18n", "translations.xlsx"));
+      const output = body.output === undefined ? undefined : String(body.output);
       sendJson(response, 200, { ok: true, data: await this.exportSession(sessionId, output) }); return;
     }
     if (url.pathname === "/api/export-file" && request.method === "GET") {
@@ -1394,7 +1405,7 @@ export class LocalService {
       // Reuse the same export while concurrent requests for both formats are pending.
       let pending = this.downloads.get(sessionId);
       if (!pending) {
-        pending = this.exportSession(sessionId, join(".collect-i18n", "exports", `${sessionId}.xlsx`))
+        pending = this.exportSession(sessionId)
           .finally(() => this.downloads.delete(sessionId));
         this.downloads.set(sessionId, pending);
       }

@@ -1,6 +1,7 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /**
  * Volatile collection state (SQLite database, evidence screenshots, browser
@@ -24,4 +25,46 @@ export function resolveStateRoot(projectRoot: string): string {
 /** In-project directory used before v0.4.0; migrated to the state root. */
 export function legacyStateRoot(projectRoot: string): string {
   return join(resolve(projectRoot), ".collect-i18n");
+}
+
+export function sessionArtifacts(stateRoot: string, sessionId: string) {
+  if (!/^[A-Za-z0-9_-]+$/.test(sessionId)) throw new Error("会话 ID 无效");
+  const root = join(stateRoot, "sessions", sessionId);
+  return {
+    root,
+    manifest: join(root, "manifest.json"),
+    evidenceDir: join(root, "evidence"),
+    plansDir: join(root, "plans"),
+    exportsDir: join(root, "exports"),
+    importsDir: join(root, "imports"),
+    logPath: join(root, "service.log"),
+  };
+}
+
+/** Check each component before creating descendants. In particular, never
+ * follow a pre-existing symlink out of a session or into another session. */
+export function privateDirectory(stateRoot: string, path: string): string {
+  const suffix = relative(stateRoot, path);
+  if (isAbsolute(suffix) || suffix.split(sep).includes("..")) throw new Error("产物目录超出本地状态目录");
+  mkdirSync(stateRoot, { recursive: true, mode: 0o700 });
+  let current = stateRoot;
+  for (const part of suffix.split(sep)) {
+    current = join(current, part);
+    if (!lstatSync(current, { throwIfNoEntry: false })) {
+      try { mkdirSync(current, { mode: 0o700 }); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    }
+    if (!lstatSync(current).isDirectory()) throw new Error(`产物目录不能是符号链接或文件：${current}`);
+  }
+  return path;
+}
+
+export function writePrivateJson(path: string, value: unknown): void {
+  const temp = path + "." + randomUUID() + ".tmp";
+  try {
+    writeFileSync(temp, JSON.stringify(value, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+    renameSync(temp, path);
+  } finally {
+    rmSync(temp, { force: true });
+  }
 }

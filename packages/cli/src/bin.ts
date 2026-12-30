@@ -6,7 +6,9 @@ import { fileURLToPath } from "node:url";
 import { Command } from "commander";
 import { analyzeProject, discoverLocaleFiles, discoverScenarioSources } from "@collect-i18n/analyzer";
 import { commandFailure, commandSuccess, type LocaleSettings, type ProjectConfig } from "@collect-i18n/core";
-import { exportTranslationWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
+import { importTranslationWorkbook } from "@collect-i18n/excel";
+import { archivePlan, exportSessionFiles, importReports, refreshArtifacts } from "./artifacts.js";
+import { resolveStateRoot, sessionArtifacts } from "./state-root.js";
 import { browserLaunchOptions, parseTriggerPlan, playwrightModule } from "@collect-i18n/runner";
 import { configPath, createDefaultConfig, doctorProject, loadConfig, localePreflight, readLocaleSettings, saveConfig } from "./config.js";
 import { callService, readServiceDescriptor, serviceDescriptorPath, ServicePlanError, type ServiceDescriptor } from "./service-client.js";
@@ -385,7 +387,7 @@ program.command("start")
         throw new Error(`当前服务正在管理另一采集会话：${existing.sessionId}`);
       }
       if (!options.session) await checkScope(projectRoot, existing.sessionId, options.key);
-      output(command, "start", { ...existing, reused: true });
+      output(command, "start", { ...existing, reused: true, artifacts: sessionArtifacts(resolveStateRoot(projectRoot), existing.sessionId) });
       return;
     }
     await new Promise((done) => setTimeout(done, 250));
@@ -396,7 +398,7 @@ program.command("start")
         throw new Error(`当前服务正在管理另一采集会话：${recovered.sessionId}`);
       }
       if (!options.session) await checkScope(projectRoot, recovered.sessionId, options.key);
-      output(command, "start", { ...recovered, reused: true });
+      output(command, "start", { ...recovered, reused: true, artifacts: sessionArtifacts(resolveStateRoot(projectRoot), recovered.sessionId) });
       return;
     }
     await retireStaleDescriptor(projectRoot);
@@ -437,7 +439,7 @@ program.command("start")
         const started = await service.start();
         descriptor = { pid: process.pid, projectRoot, sessionId, ...started, startedAt: new Date().toISOString() };
         await writeDescriptor(projectRoot, descriptor);
-        output(command, "start", descriptor);
+        output(command, "start", { ...descriptor, artifacts: sessionArtifacts(resolveStateRoot(projectRoot), sessionId) });
       } catch (error) {
         await service.stop().catch(() => undefined);
         const failedStore = await StateStore.open(projectRoot);
@@ -455,7 +457,7 @@ program.command("start")
       return;
     }
     try {
-      output(command, "start", await startBackground(projectRoot, sessionId));
+      output(command, "start", { ...await startBackground(projectRoot, sessionId), artifacts: sessionArtifacts(resolveStateRoot(projectRoot), sessionId) });
     } catch (error) {
       const failedStore = await StateStore.open(projectRoot);
       try { failedStore.closeSession(sessionId, options.session ? "interrupted" : "failed"); } finally { failedStore.close(); }
@@ -554,17 +556,20 @@ withInteractions(program.command("run"))
       );
       // Deterministic collection has already visited these routes. Blindly
       // reloading them would exhaust the Agent budget for dialogs and menus.
-      const englishRoot = await findEnglishRoot(workflow.config);
       const store = await StateStore.open(projectRoot);
-      let rows, interactions, status;
+      let exported, interactions, status;
       try {
+        const archived = plans.map(plan => {
+          const task = store.taskByKey(workflow.sessionId, plan.targetKey);
+          return archivePlan(store, workflow.sessionId, task ? withTaskRoute(plan, task) : plan);
+        });
         interactions = initial.deterministicWaitTimedOut || initial.serviceInterrupted
-          ? [] : await executeRunPlans(store, projectRoot, workflow.sessionId, plans, deadlineAt);
+          ? plans.map((plan, i) => ({ keyPath: plan.targetKey, status: "deferred", planFile: archived[i] }))
+          : await executeRunPlans(store, projectRoot, workflow.sessionId, plans, deadlineAt);
         status = { ...initial, ...store.status(workflow.sessionId) };
-        rows = store.localeCatalog(workflow.sessionId, englishRoot);
+        if (!jsonMode) process.stderr.write("[collect-i18n] 自动处理已结束，正在生成 Excel 和离线 HTML…\n");
+        exported = await exportSessionFiles(store, workflow.sessionId, outputPath);
       } finally { store.close(); }
-      if (!jsonMode) process.stderr.write("[collect-i18n] 自动处理已结束，正在生成 Excel 和离线 HTML…\n");
-      const exported = await exportTranslationWorkbook(rows, outputPath ?? join(projectRoot, ".collect-i18n", "collect-i18n-translations.xlsx"));
       const counts = status.counts as Record<string, number>;
       const unresolved = counts.pending + counts.running + counts.needs_agent + counts.needs_manual + counts.failed;
       const nextAction = counts.failed > 0 || String(status.status) === "failed"
@@ -596,11 +601,15 @@ withInteractions(program.command("run"))
         }
       } else if (nextAction === "complete" || nextAction === "failed") {
         const finalStore = await StateStore.open(projectRoot);
-        try { finalStore.closeSession(workflow.sessionId, "stopped"); }
+        try {
+          finalStore.closeSession(workflow.sessionId, "stopped");
+          refreshArtifacts(finalStore, workflow.sessionId);
+        }
         finally { finalStore.close(); }
       }
       output(command, "run", {
         sessionId: workflow.descriptor.sessionId,
+        artifacts: sessionArtifacts(resolveStateRoot(projectRoot), workflow.sessionId),
         studioUrl: workflow.foreground ? undefined : workflow.descriptor.studioUrl,
         foreground: workflow.foreground,
         interactions,
@@ -660,6 +669,28 @@ program.command("status")
     const status = store.status(sessionId); store.close(); output(command, "status", status);
   });
 
+program.command("artifacts")
+  .description("刷新并定位会话产物，默认使用最近的会话")
+  .option("--session <id>", "指定会话")
+  .option("--list", "列出本项目全部采集会话和独立导入报告")
+  .action(async (options: { session?: string; list?: boolean }, command) => {
+    const projectRoot = projectOf(command);
+    const stateRoot = resolveStateRoot(projectRoot);
+    const store = await StateStore.open(projectRoot);
+    try {
+      if (options.list) {
+        output(command, "artifacts", { stateRoot, sessions: store.artifactSessions(), reports: importReports(stateRoot) });
+        return;
+      }
+      const id = options.session ?? String(store.latestSession()?.id ?? "");
+      if (!id) {
+        output(command, "artifacts", { stateRoot, sessions: [], reports: importReports(stateRoot) });
+        return;
+      }
+      output(command, "artifacts", refreshArtifacts(store, id));
+    } finally { store.close(); }
+  });
+
 program.command("finalize")
   .description("收尾 Agent 队列：无源码/仅非视觉词条留空，其余交给人工兜底")
   .requiredOption("--session <id>")
@@ -667,6 +698,7 @@ program.command("finalize")
     const store = await StateStore.open(projectOf(command));
     try {
       const settled = store.finalizeUnresolved(options.session);
+      refreshArtifacts(store, options.session);
       output(command, "finalize", {
         settled: {
           skippedNoSource: settled.skippedNoSource.length,
@@ -707,6 +739,7 @@ agent.command("next")
       routeBatch.sourceFiles = [...new Set([...hints.values()].flat().map(hit => hit.file))];
     }
     output(command, "agent.next", {
+      artifacts: status.artifacts,
       done: !task,
       reason: deadlineReached ? "deadline_reached" : !task ? "queue_empty" : undefined,
       deadlineAt,
@@ -739,7 +772,11 @@ agent.command("submit")
     const task = store.task(options.task);
     if (!task || task.sessionId !== options.session) throw new Error(`任务不属于会话：${options.task}`);
     if (plan.targetKey !== task.keyPath) throw new Error(`计划目标 ${plan.targetKey} 与任务 ${task.keyPath} 不一致`);
-    store.savePlan(task.id, plan); store.close(); output(command, "agent.submit", { accepted: true, taskId: task.id, plan });
+    try {
+      store.savePlan(task.id, plan);
+      const planFile = archivePlan(store, options.session, plan);
+      output(command, "agent.submit", { accepted: true, taskId: task.id, plan, planFile });
+    } finally { store.close(); }
   });
 withInteractions(agent.command("execute"))
   .requiredOption("--session <id>")
@@ -804,17 +841,18 @@ withInteractions(manual.command("capture"))
 program.command("export")
   .description("导出中文、英文、Key Path 三列回稿 Excel 和带原图的离线 HTML")
   .requiredOption("--session <id>")
-  .requiredOption("--output <file>", "Excel 输出路径，同目录同时生成同名 HTML")
+  .option("--output <file>", "Excel 输出路径，默认在会话的 exports 目录，同时生成同名 HTML")
   .option("--key <keyPath...>", "只导出指定的完整 Key Path，可重复")
-  .action(async (options: { session: string; output: string; key?: string[] }, command) => {
-    const projectRoot = projectOf(command); const config = await loadConfig(projectRoot); const englishRoot = await findEnglishRoot(config);
+  .action(async (options: { session: string; output?: string; key?: string[] }, command) => {
+    const projectRoot = projectOf(command);
     const store = await StateStore.open(projectRoot);
-    let rows;
-    try { rows = store.localeCatalog(options.session, englishRoot, options.key); } finally { store.close(); }
-    output(command, "export", {
-      ...await exportTranslationWorkbook(rows, resolve(options.output)),
-      sessionId: options.session, scope: options.key ? "subset" : "session",
-    });
+    try {
+      output(command, "export", {
+        ...await exportSessionFiles(store, options.session, options.output, options.key),
+        artifacts: sessionArtifacts(dirname(store.databasePath), options.session),
+        sessionId: options.session, scope: options.key ? "subset" : "session",
+      });
+    } finally { store.close(); }
   });
 
 program.command("import")

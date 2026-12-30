@@ -14,7 +14,8 @@ export interface LocaleCatalogEntry {
   screenshotSha256?: string;
 }
 
-export interface WorkbookExportRow extends LocaleCatalogEntry {
+export interface WorkbookExportRow extends Omit<LocaleCatalogEntry, "targetFile"> {
+  targetFile?: string;
   english?: string;
   /** Deprecated rows follow dead keys at the end of both exports. */
   deprecated?: boolean;

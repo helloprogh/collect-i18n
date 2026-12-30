@@ -1,7 +1,9 @@
 import type { ProjectConfig } from "@collect-i18n/core";
 import type { CollectedEvidence, RuntimeTargetSnapshot } from "@collect-i18n/runner";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { LocalService } from "./service.js";
+
+vi.mock("./artifacts.js", () => ({ archivePlan: vi.fn() }));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

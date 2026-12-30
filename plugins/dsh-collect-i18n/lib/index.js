@@ -170,7 +170,7 @@ function registerCollectI18nTools(ctx, config) {
       output: {
         type: "string",
 
-        description: "Absolute .xlsx path. Defaults to <project>/.collect-i18n/collect-i18n-translations.xlsx. HTML uses the same name with the .html extension.",
+        description: "Absolute .xlsx path. Defaults to the session exports directory. HTML uses the same name with the .html extension.",
       },
       deadlineMinutes: {
         type: "number",
@@ -234,7 +234,7 @@ function registerCollectI18nTools(ctx, config) {
       },
       output: {
         type: "string",
-        description: "Absolute .xlsx path. Defaults to <project>/.collect-i18n/collect-i18n-export.xlsx with a matching .html file.",
+        description: "Absolute .xlsx path. Defaults to the session exports directory with a matching .html file.",
       },
       session: {
         type: "string",
@@ -247,8 +247,8 @@ function registerCollectI18nTools(ctx, config) {
       render: (args, value) => [{ type: "text", text: renderResult(value) }],
     },
     async execute(args, exec) {
-      const output = args.output || join(args.project, ".collect-i18n", "collect-i18n-export.xlsx");
-      const flags = ["export", "--project", args.project, "--output", output, "--session", args.session];
+      const flags = ["export", "--project", args.project, "--session", args.session];
+      if (args.output) flags.push("--output", args.output);
       const cwd = exec?.agent?.session?.header?.cwd || process.cwd();
       return run([...MANDATORY_FLAGS, ...flags], cwd);
     },

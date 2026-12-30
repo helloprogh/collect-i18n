@@ -2,6 +2,8 @@ import { expect, it, vi } from "vitest";
 import { ProjectConfigSchema } from "@collect-i18n/core";
 import { LocalService } from "./service.js";
 
+vi.mock("./artifacts.js", () => ({ archivePlan: vi.fn() }));
+
 function manualFixture() {
   const sessionId = "test";
   const keyPath = "dialog.confirm";

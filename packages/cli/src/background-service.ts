@@ -1,11 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, openSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { closeSync, existsSync, lstatSync, openSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { callService, readServiceDescriptor, serviceDescriptorPath, type ServiceDescriptor } from "./service-client.js";
 import { releaseExitedServiceLock, serviceLockPath } from "./service-lock.js";
-import { resolveStateRoot } from "./state-root.js";
+import { privateDirectory, resolveStateRoot, sessionArtifacts } from "./state-root.js";
 
 export class BackgroundStartError extends Error {
   constructor(reason: string, logPath: string, readonly canRetryForeground: boolean) {
@@ -53,7 +52,7 @@ export async function launchBackground(
 ): Promise<ServiceDescriptor> {
   const timeout = startupTimeout();
   const stateRoot = resolveStateRoot(projectRoot);
-  const logPath = join(stateRoot, "service.log");
+  const { root, logPath } = sessionArtifacts(stateRoot, sessionId);
   // The log and HTTP error bodies can contain project secrets. Only report
   // process-level status and the log path to the calling CLI.
   const failure = (reason: string, retry: boolean) => new BackgroundStartError(
@@ -61,7 +60,9 @@ export async function launchBackground(
   );
   let log: number;
   try {
-    await mkdir(stateRoot, { recursive: true });
+    privateDirectory(stateRoot, root);
+    const previous = lstatSync(logPath, { throwIfNoEntry: false });
+    if (previous && (!previous.isFile() || previous.nlink !== 1)) throw new Error("服务日志路径无效");
     log = openSync(logPath, "a", 0o600);
   } catch (error) {
     throw failure(`无法打开后台服务日志（${(error as NodeJS.ErrnoException).code ?? "IO"}），请检查状态目录写入权限`, true);

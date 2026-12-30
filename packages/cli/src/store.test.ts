@@ -1,10 +1,12 @@
-import { rm } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ProjectAnalysis } from "@collect-i18n/analyzer";
-import type { CollectedEvidence } from "@collect-i18n/runner";
+import { parseTriggerPlan, type CollectedEvidence } from "@collect-i18n/runner";
+import { archivePlan, exportSessionFiles, refreshArtifacts } from "./artifacts.js";
+import { sessionArtifacts } from "./state-root.js";
 import { EvidenceSchema, SessionCountsSchema, SessionSummarySchema } from "@collect-i18n/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentActionScore, agentTaskPriority, preferredAgentRoute, representativeRouteTasks, StateStore, type StoredTask } from "./store.js";
@@ -122,6 +124,44 @@ describe("StateStore transactions", () => {
       ]));
       store.closeSession(session);
       expect(store.sessionLocaleSettings(store.createSession(projectId, "http://localhost"))).toBeUndefined();
+    } finally { store.close(); }
+  });
+
+  it("isolates session files, redacts the manifest and indexes explicit and subset exports", async () => {
+    const project = root();
+    const store = await StateStore.open(project);
+    try {
+      const id = store.syncProject(project, {}, analysisForKeys(["form.save", "form.cancel"]));
+      const first = store.createSession(id, "http://localhost", "http://localhost/?token=private");
+      const state = dirname(store.databasePath);
+      expect(() => sessionArtifacts(state, "../secret")).toThrow("会话 ID");
+      const paths = sessionArtifacts(state, first);
+      expect(store.status(first).artifacts).toEqual(paths);
+      const plan = parseTriggerPlan({ version: 1, targetKey: "form.save", steps: [
+        { type: "setClipboard", text: "sensitive clipboard" }, { type: "waitForKey", key: "form.save" },
+      ] });
+      const path = archivePlan(store, first, plan);
+      expect(archivePlan(store, first, plan)).toBe(path);
+      expect(JSON.parse(await readFile(path, "utf8"))).toEqual(plan);
+      const whole = await exportSessionFiles(store, first);
+      const subset = await exportSessionFiles(store, first, undefined, ["form.save"]);
+      expect(subset.outputPath).not.toBe(whole.outputPath);
+      expect(whole.rowCount).toBe(2);
+      expect(subset.rowCount).toBe(1);
+      const explicit = await exportSessionFiles(store, first, join(project, "chosen.xlsx"));
+      expect(explicit.outputPath).toBe(join(project, "chosen.xlsx"));
+      const summary = refreshArtifacts(store, first);
+      expect(summary).toMatchObject({ total: 2, remaining: 2, plans: [path] });
+      expect(summary.exports.map(pair => pair.outputPath)).toEqual([explicit.outputPath, subset.outputPath, whole.outputPath]);
+      const manifest = await readFile(paths.manifest, "utf8");
+      expect(manifest).not.toMatch(/private|sensitive clipboard/);
+      expect(JSON.parse(manifest).remainingKeys).toEqual(["form.cancel", "form.save"]);
+      if (process.platform !== "win32") expect((await stat(paths.manifest)).mode & 0o077).toBe(0);
+      store.closeSession(first);
+      const second = store.createSession(id, "http://localhost");
+      expect((await exportSessionFiles(store, second)).outputPath).not.toBe(whole.outputPath);
+      expect(store.artifactSessions().map(item => item.sessionId)).toEqual([second, first]);
+      expect(await readFile(whole.htmlPath, "utf8")).toContain("form.cancel");
     } finally { store.close(); }
   });
 

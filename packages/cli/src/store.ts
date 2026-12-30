@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { cpSync, existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { LocaleSettingsSchema, type LocaleSettings } from "@collect-i18n/core";
 import type { ProjectAnalysis } from "@collect-i18n/analyzer";
 import type { CollectedEvidence } from "@collect-i18n/runner";
-import { legacyStateRoot, resolveStateRoot } from "./state-root.js";
+import { legacyStateRoot, resolveStateRoot, sessionArtifacts } from "./state-root.js";
 
 export type TaskStatus = "pending" | "running" | "captured" | "needs_agent" | "needs_manual" | "failed" | "skipped";
 export const MAX_AGENT_ATTEMPTS = 2;
@@ -272,7 +272,7 @@ export class StateStore {
   static async open(projectRoot: string, options?: { stateRoot?: string }): Promise<StateStore> {
     const resolvedRoot = resolve(projectRoot);
     const stateDirectory = options?.stateRoot ?? resolveStateRoot(resolvedRoot);
-    await mkdir(stateDirectory, { recursive: true });
+    await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
     const databasePath = join(stateDirectory, "state.sqlite");
     await migrateLegacyState(resolvedRoot, stateDirectory, databasePath);
     return new StateStore(databasePath);
@@ -653,7 +653,40 @@ export class StateStore {
   }
 
   latestSession(): Record<string, unknown> | undefined {
-    return this.db.prepare(`SELECT s.*, p.root AS project_root FROM sessions s JOIN projects p ON p.id=s.project_id ORDER BY s.created_at DESC LIMIT 1`).get() as Record<string, unknown> | undefined;
+    return this.db.prepare(`SELECT s.*, p.root AS project_root FROM sessions s JOIN projects p ON p.id=s.project_id ORDER BY s.created_at DESC,s.rowid DESC LIMIT 1`).get() as Record<string, unknown> | undefined;
+  }
+
+  artifactSessions() {
+    const sessions = this.db.prepare(`
+      SELECT id AS sessionId, status, created_at AS createdAt, scope_kind AS scope
+      FROM sessions ORDER BY created_at DESC,rowid DESC
+    `).all() as Array<{ sessionId: string; status: string; createdAt: string; scope: string }>;
+    return sessions.map(session => ({ ...session, artifacts: sessionArtifacts(dirname(this.databasePath), session.sessionId) }));
+  }
+
+  recordExport(sessionId: string, data: { outputPath: string; htmlPath: string; rowCount: number; htmlImageCount: number }) {
+    const { outputPath, htmlPath, rowCount, htmlImageCount } = data;
+    this.addEvent(sessionId, "session.exported", { outputPath, htmlPath, rowCount, htmlImageCount });
+  }
+
+  artifactSnapshot(sessionId: string) {
+    const session = this.session(sessionId);
+    if (!session) throw new Error(`会话不存在：${sessionId}`);
+    const tasks = this.db.prepare(`
+      SELECT t.key_path AS keyPath,t.stage,t.status,t.attempts,t.skip_reason AS reason,
+             e.screenshot_path AS screenshotPath,e.screenshot_sha256 AS sha256
+      FROM tasks t LEFT JOIN evidence e ON e.session_id=t.session_id AND e.key_path=t.key_path AND e.task_id=t.id
+      WHERE t.session_id=? ORDER BY t.key_path
+    `).all(sessionId) as Array<{ keyPath: string; status: TaskStatus }>;
+    const exports = this.db.prepare(`
+      SELECT json_extract(data_json,'$.outputPath') AS outputPath, json_extract(data_json,'$.htmlPath') AS htmlPath,
+             json_extract(data_json,'$.rowCount') AS rowCount, json_extract(data_json,'$.htmlImageCount') AS htmlImageCount,
+             created_at AS exportedAt, max(id) AS eventId
+      FROM events WHERE session_id=? AND type='session.exported' GROUP BY outputPath ORDER BY eventId DESC
+    `).all(sessionId);
+    const remainingKeys = tasks.filter(task => !["captured", "skipped"].includes(task.status)).map(task => task.keyPath);
+    return { sessionId, status: session.status, scope: session.scope_kind, createdAt: session.created_at,
+      updatedAt: new Date().toISOString(), exports, remainingKeys, tasks };
   }
 
   /**
@@ -708,6 +741,7 @@ export class StateStore {
       : Number(((automaticProcessed / counts.total) * 100).toFixed(2));
     return {
       ...session,
+      artifacts: sessionArtifacts(dirname(this.databasePath), sessionId),
       scope: {
         mode: session.scope_kind,
         keyCount: counts.total,
@@ -1100,20 +1134,34 @@ export class StateStore {
     if (task) this.addEvent(task.sessionId, "manual.listening", { taskId, keyPath: task.keyPath, stage: "manual", origin: "manual" });
   }
 
-  localeCatalog(sessionId: string, englishRoot: string, requested?: string[]): Array<{ keyPath: string; chinese: string; english?: string; relativeFile: string; targetFile: string; jsonPath: string[]; screenshotPath?: string; screenshotSha256?: string; deprecated?: boolean; nonVisual?: boolean; deadKey?: boolean; manualReason?: string }> {
+  /** Exports depend only on the immutable session snapshot. Evidence is
+   * unique per session/key, so the hash and file come from one indexed join. */
+  exportRows(sessionId: string, requested?: string[]) {
     if (!this.session(sessionId)) throw new Error(`会话不存在：${sessionId}`);
     const rows = this.db.prepare(`
-      SELECT k.*, t.status AS task_status, t.skip_reason, (
-        SELECT e.screenshot_path FROM evidence e WHERE e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path ORDER BY e.captured_at DESC,e.rowid DESC LIMIT 1
-      ) screenshot_path, (
-        SELECT e.data_json FROM evidence e WHERE e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path ORDER BY e.captured_at DESC,e.rowid DESC LIMIT 1
-      ) evidence_json
+      SELECT k.key_path,k.chinese,k.english,k.relative_file,k.json_path,t.status AS task_status,t.skip_reason,
+             e.screenshot_path,e.screenshot_sha256
       FROM session_locale_keys k
       JOIN tasks t ON t.session_id=k.session_id AND t.key_path=k.key_path
+      LEFT JOIN evidence e ON e.session_id=k.session_id AND e.task_id=t.id AND e.key_path=k.key_path
       WHERE k.session_id=? AND (? IS NULL OR k.key_path IN (SELECT value FROM json_each(?)))
       ORDER BY k.key_path
     `).all(sessionId, requested ? 1 : null, JSON.stringify(requested ?? [])) as Array<Record<string, unknown> & { key_path: string }>;
     validateSelection(requested, rows);
+    return rows.map(row => ({
+      keyPath: row.key_path,
+      chinese: row.chinese as string,
+      english: row.english as string | undefined,
+      manualReason: row.task_status === "needs_manual" ? String(row.skip_reason ?? "no_visible_key_marker") : undefined,
+      relativeFile: row.relative_file as string,
+      jsonPath: parseJson<string[]>(row.json_path, row.key_path.split(".")),
+      screenshotPath: row.screenshot_path as string | undefined,
+      screenshotSha256: row.screenshot_sha256 as string | undefined,
+    }));
+  }
+
+  localeCatalog(sessionId: string, englishRoot: string, requested?: string[]): Array<{ keyPath: string; chinese: string; english?: string; relativeFile: string; targetFile: string; jsonPath: string[]; screenshotPath?: string; screenshotSha256?: string; deprecated?: boolean; nonVisual?: boolean; deadKey?: boolean; manualReason?: string }> {
+    const rows = this.exportRows(sessionId, requested);
     const resolvedEnglishRoot = resolve(englishRoot);
     let singleTargetFileName: string | undefined;
     const resolveSingleTargetName = (): string => {
@@ -1127,24 +1175,10 @@ export class StateStore {
       singleTargetFileName = "en-us.json";
       return singleTargetFileName;
     };
-    return rows.map((row) => {
-      const evidence = parseJson<{ screenshotSha256?: string }>(row.evidence_json, {});
-      const relativeFile = row.relative_file as string;
-      const targetRelativeFile = /^(?:zh[-_]cn)\.json$/i.test(relativeFile)
-        ? resolveSingleTargetName()
-        : relativeFile;
-      return {
-        keyPath: row.key_path as string,
-        chinese: row.chinese as string,
-        english: row.english as string | undefined,
-        manualReason: row.task_status === "needs_manual" ? String(row.skip_reason ?? "no_visible_key_marker") : undefined,
-        relativeFile,
-        targetFile: join(resolvedEnglishRoot, targetRelativeFile),
-        jsonPath: parseJson<string[]>(row.json_path, (row.key_path as string).split(".")),
-        screenshotPath: row.screenshot_path as string | undefined,
-        screenshotSha256: evidence.screenshotSha256,
-      };
-    });
+    return rows.map(row => ({
+      ...row,
+      targetFile: join(resolvedEnglishRoot, /^zh[-_]cn\.json$/i.test(row.relativeFile) ? resolveSingleTargetName() : row.relativeFile),
+    }));
   }
 
   taskByKey(sessionId: string, keyPath: string): StoredTask | undefined {
