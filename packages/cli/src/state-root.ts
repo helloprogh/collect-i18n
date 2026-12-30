@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstat, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -33,12 +34,26 @@ export function sessionArtifacts(stateRoot: string, sessionId: string) {
   return {
     root,
     manifest: join(root, "manifest.json"),
+    verificationPath: join(root, "verification.json"),
     evidenceDir: join(root, "evidence"),
     plansDir: join(root, "plans"),
+    batchesDir: join(root, "batches"),
     exportsDir: join(root, "exports"),
     importsDir: join(root, "imports"),
     logPath: join(root, "service.log"),
   };
+}
+
+/** Read only local PNGs under this session or the legacy evidence root. */
+export async function isEvidenceFile(stateRoot: string, sessionId: string, file: string): Promise<boolean> {
+  if (!/\.png$/i.test(file)) return false;
+  const roots = [join(stateRoot, "evidence"), sessionArtifacts(stateRoot, sessionId).evidenceDir];
+  if (!roots.some(root => {
+    const rel = relative(root, file);
+    return rel && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
+  })) return false;
+  if (!(await lstat(file)).isFile()) return false;
+  return relative(await realpath(stateRoot), await realpath(file)) === relative(stateRoot, file);
 }
 
 /** Check each component before creating descendants. In particular, never

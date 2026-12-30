@@ -73,7 +73,16 @@ export interface AcquiredServiceLock {
  * race-free against concurrent starts.
  */
 export function acquireServiceLock(projectRoot: string, sessionId: string): AcquiredServiceLock {
-  const path = serviceLockPath(projectRoot);
+  return acquireLock(serviceLockPath(projectRoot), sessionId, "service");
+}
+
+/** Studio and CLI may import while collection is running, but two imports
+ * must never stage writes to the same locale files concurrently. */
+export function acquireImportLock(stateRoot: string, id: string): AcquiredServiceLock {
+  return acquireLock(join(stateRoot, "import.lock"), id, "import");
+}
+
+function acquireLock(path: string, sessionId: string, kind: "service" | "import"): AcquiredServiceLock {
   const claim = (): AcquiredServiceLock => {
     const token = randomUUID();
     const lock: ServiceLock = { pid: process.pid, sessionId, startedAt: new Date().toISOString(), token };
@@ -104,6 +113,9 @@ export function acquireServiceLock(projectRoot: string, sessionId: string): Acqu
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
   const existing = readLock(path);
+  if (kind === "import" && (!existing || isPidAlive(existing.pid))) {
+    throw new Error(`已有导入操作正在写入，请稍后重试。导入锁位于 ${path}`);
+  }
   if (existing && isPidAlive(existing.pid)) {
     throw new Error(
       `另一个采集服务正在运行或启动中（PID ${existing.pid}，会话 ${existing.sessionId || "未知"}）。` +
@@ -117,7 +129,7 @@ export function acquireServiceLock(projectRoot: string, sessionId: string): Acqu
     return claim();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    throw new Error(`采集服务锁竞争失败，请重试：${path}`);
+    throw new Error(`${kind === "service" ? "采集服务" : "导入"}锁竞争失败，请重试：${path}`);
   }
 }
 

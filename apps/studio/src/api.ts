@@ -1,5 +1,6 @@
 export interface SessionStatus {
   id: string;
+  artifacts?: { root: string; manifest: string; exportsDir: string };
   project_root: string;
   status: string;
   base_url: string;
@@ -69,8 +70,17 @@ export interface Evidence {
 
 export interface ImportIssue { code: string; keyPath?: string; row?: number; message: string; fatal: boolean }
 export interface ImportReport {
+  previewId: string;
+  uploadId: string;
+  reportPath: string;
+  backupFiles: string[];
+  targetFiles: string[];
+  changes: { row: number; keyPath: string; chinese: string; previousEnglish?: string; english: string; targetFile: string }[];
   totalRows: number;
   translatedRows: number;
+  addedRows: number;
+  updatedRows: number;
+  alreadyCurrentRows: number;
   unchangedRows: number;
   canApply: boolean;
   applied: boolean;
@@ -231,5 +241,12 @@ export const api = {
   evidence: (session: string) => request<Evidence[]>(`/api/evidence?session=${encodeURIComponent(session)}&limit=2000`),
   events,
   manualCapture,
-  importWorkbook: async (session: string, file: File, apply: boolean) => request<ImportReport>(`/api/import-upload?session=${encodeURIComponent(session)}&apply=${apply}`, { method: "POST", headers: { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }, body: await file.arrayBuffer() }),
+  importWorkbook: (session: string, file: File, preview?: ImportReport) => {
+    const query = new URLSearchParams({ session, apply: String(Boolean(preview)) });
+    if (preview) {
+      query.set("previewId", preview.previewId);
+      query.set("uploadId", preview.uploadId);
+    }
+    return request<ImportReport>(`/api/import-upload?${query}`, { method: "POST", body: preview ? undefined : file });
+  },
 };

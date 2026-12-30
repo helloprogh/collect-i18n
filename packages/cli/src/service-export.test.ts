@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -84,4 +85,45 @@ it("checks the HTML sibling and export directory before writing either file", as
   }
   expect(await readdir(outside)).toEqual([]);
   expect(await readdir(directory)).not.toContain("collect-i18n-translations.xlsx");
+});
+
+it("previews one upload, rechecks the approved content, and stores the reports and backups with its session", async () => {
+  const ExcelJS = createRequire(new URL("../../excel/package.json", import.meta.url))("exceljs");
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet("Translations");
+  sheet.addRow(["中文", "英文", "Key Path"]);
+  sheet.addRow(["保存", "Save", "form.save"]);
+  const body = await workbook.xlsx.writeBuffer();
+  const endpoint = `${origin}/api/import-upload?session=${sessionId}`;
+  const preview = async () => {
+    const response = await fetch(endpoint, { method: "POST", body, headers });
+    expect(response.status).toBe(200);
+    return (await response.json() as { data: { previewId: string; uploadId: string; canApply: boolean } }).data;
+  };
+  const check = await preview();
+  expect(check).toMatchObject({ canApply: true, addedRows: 1 });
+  const apply = async (previous: typeof check) => {
+    const response = await fetch(`${endpoint}&apply=true&uploadId=${previous.uploadId}&previewId=${previous.previewId}`, { method: "POST", headers });
+    expect(response.status).toBe(200);
+    return (await response.json() as { data: { backupFiles: string[] } }).data;
+  };
+  const unverified = await fetch(endpoint + "&apply=true", { method: "POST", body, headers });
+  expect(unverified.status).toBe(400);
+  const project = join(root, "project");
+  const dir = join(project, "src/locales/en-us");
+  await mkdir(dir);
+  const target = join(dir, "form.json");
+  await writeFile(target, '{"save":"Before"}');
+  expect(await apply(check)).toMatchObject({ applied: false, issues: [expect.objectContaining({ code: "preview_changed" })] });
+  expect(await readFile(target, "utf8")).toBe('{"save":"Before"}');
+  const refreshed = await preview();
+  expect(refreshed.uploadId).toBe(check.uploadId);
+  const result = await apply(refreshed);
+  expect(result).toMatchObject({ applied: true, updatedRows: 1 });
+  expect(await readFile(target, "utf8")).toBe('{"save":"Save"}');
+  expect(await readFile(result.backupFiles[0]!, "utf8")).toBe('{"save":"Before"}');
+  const { importsDir, manifest } = sessionArtifacts(resolveStateRoot(project), sessionId);
+  expect(await readdir(join(importsDir, "workbooks"))).toEqual([check.uploadId + ".xlsx"]);
+  expect(JSON.parse(await readFile(manifest, "utf8")).reports).toHaveLength(4);
+  expect(await readdir(project)).not.toContain(".collect-i18n");
 });

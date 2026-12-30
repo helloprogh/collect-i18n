@@ -20,6 +20,19 @@ const loading = ref(false);
 const importFile = ref<File>();
 const importReport = ref<ImportReport>();
 const applying = ref(false);
+const issuePage = ref(1);
+const changePage = ref(1);
+const reportPageSize = 20;
+const canWrite = computed(() => {
+  const report = importReport.value;
+  return report?.canApply && !report.applied && report.translatedRows > 0 && Boolean(report.previewId && report.uploadId);
+});
+const reportTitle = computed(() => {
+  const report = importReport.value;
+  if (report?.applied) return "已写入英文语言包";
+  if (!report?.canApply) return "请先修正以下问题";
+  return report.translatedRows ? "请核对即将写入的译文" : "没有需要写入的译文";
+});
 const mockEnabled = ref(false);
 const autoExplore = ref(true);
 let nextMockId = 1;
@@ -217,18 +230,50 @@ async function captureManual() {
   finally { submittingManual.value = false; }
 }
 
-function pickFile(event: Event) {
-  importFile.value = (event.target as HTMLInputElement).files?.[0];
+function chooseImport(files?: FileList | null) {
+  if (applying.value || !files?.length) return;
+  importFile.value = undefined;
   importReport.value = undefined;
+  const file = files[0];
+  if (files.length !== 1 || !file || !/\.xlsx$/i.test(file.name)) {
+    ElMessage.warning("请选择一份 .xlsx 格式的回稿");
+    return;
+  }
+  if (!file.size || file.size > 100 * 1024 * 1024) {
+    ElMessage.warning(file.size ? "回稿大小不能超过 100 MiB" : "回稿文件为空");
+    return;
+  }
+  importFile.value = file;
+}
+
+function pickFile(event: Event) {
+  const input = event.target as HTMLInputElement;
+  chooseImport(input.files);
+  input.value = "";
+}
+
+function relativeTarget(file: string) {
+  const root = status.value?.project_root.replaceAll("\\", "/").replace(/\/$/, "");
+  const path = file.replaceAll("\\", "/");
+  return root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : file;
 }
 
 async function runImport(apply: boolean) {
-  if (!importFile.value) return ElMessage.warning("请先选择回稿 Excel");
+  const file = importFile.value;
+  const session = sessionId.value;
+  if (!file) return ElMessage.warning("请先选择回稿 Excel");
+  if (applying.value || (apply && !canWrite.value)) return;
+  const preview = apply ? importReport.value : undefined;
+  importReport.value = undefined;
   applying.value = true;
   try {
-    importReport.value = await api.importWorkbook(sessionId.value, importFile.value, apply);
+    const report = await api.importWorkbook(session, file, preview);
+    if (file !== importFile.value || session !== sessionId.value) return;
+    importReport.value = report;
+    issuePage.value = 1;
+    changePage.value = 1;
     if (apply && importReport.value.applied) ElMessage.success(`已写入 ${importReport.value.writtenFiles.length} 个语言包文件`);
-    else if (importReport.value.canApply) ElMessage.success("校验通过，可以安全写入英文语言包");
+    else if (importReport.value.canApply) ElMessage.success(reportTitle.value);
     else ElMessage.error("校验未通过，请先处理下方问题");
   } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
   finally { applying.value = false; }
@@ -237,6 +282,7 @@ async function runImport(apply: boolean) {
 const exportUrl = computed(() => `/api/export-file?session=${encodeURIComponent(sessionId.value)}`);
 
 watch(evidenceQuery, () => { evidencePage.value = 1; });
+watch(sessionId, () => { importReport.value = undefined; importFile.value = undefined; });
 watch(page, () => void refresh(true, true));
 onMounted(async () => {
   try { sessionId.value = (await api.health()).sessionId; await refresh(false, true); timer = window.setInterval(() => void refresh(true), 1000); }
@@ -504,10 +550,71 @@ onBeforeUnmount(() => timer && clearInterval(timer));
               <el-button tag="a" download :href="exportUrl" type="primary" size="large" :icon="Download">下载回稿 Excel</el-button>
               <el-button tag="a" download :href="`${exportUrl}&format=html`" size="large" :icon="Download">下载截图 HTML</el-button>
             </div>
+            <p v-if="status?.artifacts" class="artifact-path">本机会话目录 <code>{{ status.artifacts.root }}</code></p>
           </article>
-          <article class="panel delivery-card"><span class="big-icon green"><UploadFilled /></span><h2>导入翻译回稿</h2><p>支持三列 Excel 和旧版四列回稿。校验通过后，仅将非空且与中文不同的译文写入 en-us。</p><label class="file-drop"><UploadFilled /><strong>{{ importFile?.name || '选择 .xlsx 回稿' }}</strong><span>文件只在本机服务中处理</span><input type="file" accept=".xlsx" @change="pickFile" /></label><div class="button-row"><el-button :loading="applying" @click="runImport(false)">仅校验</el-button><el-button type="primary" :disabled="!importReport?.canApply" :loading="applying" @click="runImport(true)">写入英文语言包</el-button></div></article>
+          <article class="panel delivery-card">
+            <span class="big-icon green"><UploadFilled /></span>
+            <h2>导入翻译回稿</h2>
+            <p>支持三列 Excel 和旧版四列回稿。先核对中文、占位符和现有英文，再备份并写入有变化的译文。</p>
+            <label class="file-drop" @dragover.prevent @drop.prevent="chooseImport($event.dataTransfer?.files)">
+              <UploadFilled /><strong :title="importFile?.name">{{ importFile?.name || '点击选择或拖入 .xlsx 回稿' }}</strong>
+              <span>单份文件最多 100 MiB，仅在本机处理</span>
+              <input type="file" accept=".xlsx" :disabled="applying" @change="pickFile" />
+            </label>
+            <div class="button-row">
+              <el-button :loading="applying" :disabled="!importFile" @click="runImport(false)">预检回稿</el-button>
+              <el-button type="primary" :disabled="!canWrite" :loading="applying" @click="runImport(true)">写入英文语言包</el-button>
+            </div>
+          </article>
         </section>
-        <section v-if="importReport" class="panel import-report"><div class="panel-title"><div><span class="section-kicker">回稿检查结果</span><h3>{{ importReport.canApply ? '可以安全导入' : '需要先修正问题' }}</h3></div><el-tag :type="importReport.canApply ? 'success' : 'danger'">{{ importReport.translatedRows }} 条新翻译</el-tag></div><div class="report-metrics"><span>总行数<strong>{{ importReport.totalRows }}</strong></span><span>未翻译<strong>{{ importReport.unchangedRows }}</strong></span><span>问题<strong>{{ importReport.issues.length }}</strong></span></div><el-table v-if="importReport.issues.length" :data="importReport.issues"><el-table-column prop="row" label="行" width="80" /><el-table-column prop="keyPath" label="Key Path" min-width="240" /><el-table-column prop="message" label="问题" min-width="360" /><el-table-column label="影响" width="110"><template #default="scope"><el-tag :type="scope.row.fatal ? 'danger' : 'warning'">{{ scope.row.fatal ? '阻止导入' : '提醒' }}</el-tag></template></el-table-column></el-table></section>
+        <section v-if="importReport" class="panel import-report">
+          <div class="panel-title">
+            <div><span class="section-kicker">回稿检查结果</span><h3>{{ reportTitle }}</h3></div>
+            <el-tag :type="importReport.canApply ? 'success' : 'danger'">
+              {{ importReport.applied ? '已写入' : '涉及' }} {{ importReport.targetFiles.length }} 个英文文件
+            </el-tag>
+          </div>
+          <div class="report-metrics">
+            <span>总行数<strong>{{ importReport.totalRows }}</strong></span>
+            <span>新增<strong>{{ importReport.addedRows }}</strong></span>
+            <span>修改<strong>{{ importReport.updatedRows }}</strong></span>
+            <span>已一致<strong>{{ importReport.alreadyCurrentRows }}</strong></span>
+            <span>空白或同中文<strong>{{ importReport.unchangedRows - importReport.alreadyCurrentRows }}</strong></span>
+            <span>问题<strong>{{ importReport.issues.length }}</strong></span>
+          </div>
+          <template v-if="importReport.issues.length">
+            <el-table :data="importReport.issues.slice((issuePage - 1) * reportPageSize, issuePage * reportPageSize)">
+              <el-table-column prop="row" label="行" width="80" />
+              <el-table-column prop="keyPath" label="Key Path" min-width="230" />
+              <el-table-column prop="message" label="问题" min-width="340" />
+              <el-table-column label="影响" width="110">
+                <template #default="{ row }"><el-tag :type="row.fatal ? 'danger' : 'warning'">{{ row.fatal ? '阻止导入' : '提醒' }}</el-tag></template>
+              </el-table-column>
+            </el-table>
+            <el-pagination v-model:current-page="issuePage" hide-on-single-page :page-size="reportPageSize" :total="importReport.issues.length" layout="prev, pager, next" />
+          </template>
+          <template v-if="importReport.changes.length">
+            <h4>译文差异</h4>
+            <el-table :data="importReport.changes.slice((changePage - 1) * reportPageSize, changePage * reportPageSize)">
+              <el-table-column prop="row" label="行" width="70" />
+              <el-table-column prop="keyPath" label="Key Path" min-width="180" />
+              <el-table-column prop="chinese" label="中文" min-width="160" />
+              <el-table-column label="原英文" min-width="170">
+                <template #default="{ row }"><el-tag v-if="row.previousEnglish === undefined" type="success">新增</el-tag><span v-else>{{ row.previousEnglish }}</span></template>
+              </el-table-column>
+              <el-table-column prop="english" label="回稿英文" min-width="180" />
+              <el-table-column label="目标文件" min-width="200">
+                <template #default="{ row }"><span :title="row.targetFile">{{ relativeTarget(row.targetFile) }}</span></template>
+              </el-table-column>
+            </el-table>
+            <el-pagination v-model:current-page="changePage" hide-on-single-page :page-size="reportPageSize" :total="importReport.changes.length" layout="prev, pager, next" />
+          </template>
+          <p class="artifact-path">完整报告 <code>{{ importReport.reportPath }}</code></p>
+          <details v-if="importReport.backupFiles.length" class="artifact-path">
+            <summary>原文件备份（{{ importReport.backupFiles.length }}）</summary>
+            <code v-for="file in importReport.backupFiles" :key="file">{{ file }}</code>
+          </details>
+        </section>
       </template>
     </main>
   </div>

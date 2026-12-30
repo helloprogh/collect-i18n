@@ -49,6 +49,28 @@ describe("packaged skill browser driver bootstrap", () => {
     });
   }
 
+  it("runs a source checkout from its matching checked-in distribution with no package manager or build", () => {
+    const original = dirname(bootstrap);
+    bootstrap = join(root, "skill/collect-i18n/cli/bootstrap.mjs");
+    const bundled = join(root, "plugins/dsh-collect-i18n/cli");
+    mkdirSync(dirname(bootstrap), { recursive: true });
+    mkdirSync(bundled, { recursive: true });
+    copyFileSync(join(original, "bootstrap.mjs"), bootstrap);
+    copyFileSync(join(original, "bin.js"), join(bundled, "bin.js"));
+    const expected = driver(join(bundled, "driver"));
+    writeFileSync(join(bundled, "package.json"), JSON.stringify({
+      name: "@collect-i18n/skill-cli", type: "module", version: "1.2.3", bundledDriver: { version: "1.55.1" },
+    }));
+    const invoke = () => run(["--project", project, "run"], { PATH: "" });
+    expect(invoke().status).toBe(1);
+    writeFileSync(join(root, "pnpm-workspace.yaml"), "packages: []");
+    writeFileSync(join(root, "package.json"), '{"name":"collect-i18n","version":"0.0.0"}');
+    expect(invoke().status).toBe(1);
+    writeFileSync(join(root, "package.json"), '{"name":"collect-i18n","version":"1.2.3"}');
+    expect(JSON.parse(invoke().stdout).driver).toBe(pathToFileURL(expected).href);
+    expect(existsSync(cache)).toBe(false);
+  });
+
   it("does not bootstrap a browser for help, or command names used as arguments", () => {
     for (const args of [["run", "--help"], ["--project", "start", "doctor"], ["export", "--key", "run"]]) {
       expect(run(args).status).toBe(0);

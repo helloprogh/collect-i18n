@@ -1,19 +1,18 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ViteDevServer } from "vite";
-import { discoverLocaleFiles } from "@collect-i18n/analyzer";
+import { runImport } from "./imports.js";
 import { collectI18nKeyPlugin, verifyExistingViteServer } from "@collect-i18n/vite-vue";
 import { BrowserCollector, CollectorError, collectorErrorCode, isBrowserGoneError, parseTriggerPlan, type MockHit, type MockRule } from "@collect-i18n/runner";
-import { htmlPathForWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
 import type { ProjectConfig } from "@collect-i18n/core";
 import { resolveBrowserSettings } from "./config.js";
 import { hasInitialNavigation } from "./interactions.js";
-import { privateDirectory, resolveStateRoot, sessionArtifacts } from "./state-root.js";
+import { isEvidenceFile, privateDirectory, resolveStateRoot, sessionArtifacts } from "./state-root.js";
 import { archivePlan, exportSessionFiles, refreshArtifacts } from "./artifacts.js";
 import { preferredAgentRoute, StateStore, type StoredTask, type TaskStatus } from "./store.js";
 import { acquireServiceLock, type AcquiredServiceLock } from "./service-lock.js";
@@ -1247,25 +1246,9 @@ export class LocalService {
     }
   }
 
-  private async localeRoots(sessionId: string) {
-    const store = this.store!;
-    const session = store.session(sessionId);
-    if (!session) throw new Error(`会话不存在：${sessionId}`);
-    const projectRoot = session.project_root as string;
-    const files = await discoverLocaleFiles({ projectRoot, roots: this.options.config.locales.roots });
-    const targetDirectories = [...new Set(files.filter((file) => file.locale === "en-us").map((file) => file.localeDirectory))];
-    if (targetDirectories.length > 1) throw new Error(`检测到多个 en-us 目录，请缩小 locales.roots：${targetDirectories.join("、")}`);
-    if (targetDirectories.length === 1) return { projectRoot, englishRoot: targetDirectories[0]! };
-    const chineseFile = files.find((file) => file.locale === "zh-cn");
-    if (!chineseFile) throw new Error("未找到 zh-cn 语言包目录");
-    const englishRoot = chineseFile.namespace === ""
-      ? chineseFile.localeDirectory
-      : join(dirname(chineseFile.localeDirectory), "en-us");
-    return { projectRoot, englishRoot };
-  }
-
   private async exportSession(sessionId: string, destination?: string) {
     if (!destination) return exportSessionFiles(this.store!, sessionId);
+    const { htmlPathForWorkbook } = await import("@collect-i18n/excel");
     const { projectRoot } = this.options.config;
     // Both files are written together. Check the sibling as well before writing either.
     const output = await resolveStateFile(projectRoot, destination, false);
@@ -1346,9 +1329,7 @@ export class LocalService {
       const evidence = store.evidence(url.searchParams.get("id") ?? "");
       if (!evidence) { sendJson(response, 404, { ok: false, error: { message: "证据不存在" } }); return; }
       const file = resolve(String(evidence.screenshot_path));
-      const roots = [join(this.stateRoot, "evidence"), sessionArtifacts(this.stateRoot, String(evidence.session_id)).evidenceDir];
-      const root = roots.find(dir => isPathInside(dir, file));
-      if (!root || !/\.png$/i.test(file) || !isPathInside(join(await realpath(this.stateRoot), relative(this.stateRoot, root)), await realpath(file))) {
+      if (!await isEvidenceFile(this.stateRoot, String(evidence.session_id), file).catch(() => false)) {
         sendJson(response, 403, { ok: false }); return;
       }
       response.writeHead(200, { "content-type": "image/png", "cache-control": "private, max-age=300" }); response.end(await readFile(file)); return;
@@ -1435,23 +1416,24 @@ export class LocalService {
     if (url.pathname === "/api/import" && request.method === "POST") {
       const body = await bodyJson(request);
       const sessionId = String(body.sessionId ?? this.options.sessionId);
-      const roots = await this.localeRoots(sessionId);
-      const catalog = store.localeCatalog(sessionId, roots.englishRoot);
-      const workbookPath = await resolveStateFile(roots.projectRoot, String(body.file ?? ""), true);
-      const result = await importTranslationWorkbook({ workbookPath, catalog, englishRoot: roots.englishRoot, apply: body.apply === true, backup: true });
+      const { projectRoot, locales } = this.options.config;
+      const file = await resolveStateFile(projectRoot, String(body.file ?? ""), true);
+      const result = await runImport({ projectRoot, file, rootPatterns: locales.roots, session: { store, id: sessionId },
+        apply: body.apply === true, previewId: typeof body.previewId === "string" ? body.previewId : undefined });
       sendJson(response, 200, { ok: true, data: result }); return;
     }
     if (url.pathname === "/api/import-upload" && request.method === "POST") {
       const sessionId = url.searchParams.get("session") ?? this.options.sessionId;
-      const roots = await this.localeRoots(sessionId);
-      const uploadDirectory = join(roots.projectRoot, ".collect-i18n", "imports");
-      await mkdir(uploadDirectory, { recursive: true });
-      // Random suffix: two uploads in the same millisecond (or a replayed
-      // request) must not silently overwrite each other's workbook.
-      const file = join(uploadDirectory, `${Date.now()}-${randomUUID().slice(0, 8)}-translation-return.xlsx`);
-      await writeFile(file, await bodyBuffer(request));
-      const catalog = store.localeCatalog(sessionId, roots.englishRoot);
-      const result = await importTranslationWorkbook({ workbookPath: file, catalog, englishRoot: roots.englishRoot, apply: url.searchParams.get("apply") === "true", backup: true });
+      const { projectRoot, locales } = this.options.config;
+      const apply = url.searchParams.get("apply") === "true";
+      const uploadId = url.searchParams.get("uploadId");
+      const previewId = url.searchParams.get("previewId") ?? undefined;
+      if (apply && !previewId) {
+        sendJson(response, 400, { ok: false, error: { code: "preview_required", message: "写入前请先预检回稿" } });
+        return;
+      }
+      const source = uploadId ? { uploadId } : { upload: await bodyBuffer(request) };
+      const result = await runImport({ projectRoot, ...source, rootPatterns: locales.roots, session: { store, id: sessionId }, apply, previewId });
       sendJson(response, 200, { ok: true, data: result }); return;
     }
     if (url.pathname.startsWith("/api/")) { sendJson(response, 404, { ok: false, error: { code: "not_found", message: "接口不存在" } }); return; }

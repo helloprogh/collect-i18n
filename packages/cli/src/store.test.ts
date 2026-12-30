@@ -1,11 +1,11 @@
-import { readFile, rm, stat } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ProjectAnalysis } from "@collect-i18n/analyzer";
 import { parseTriggerPlan, type CollectedEvidence } from "@collect-i18n/runner";
-import { archivePlan, exportSessionFiles, refreshArtifacts } from "./artifacts.js";
+import { archivePlan, exportSessionFiles, refreshArtifacts, verifyArtifacts } from "./artifacts.js";
 import { sessionArtifacts } from "./state-root.js";
 import { EvidenceSchema, SessionCountsSchema, SessionSummarySchema } from "@collect-i18n/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -97,6 +97,74 @@ function evidence(source: CollectedEvidence["source"] = "deterministic"): Collec
 }
 
 describe("StateStore transactions", () => {
+  it("verifies original bytes and identifies missing, corrupted, replaced or out-of-scope evidence", async () => {
+    const project = root();
+    const store = await StateStore.open(project);
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4//8/AwAI/AL+DvVQAAAAAElFTkSuQmCC", "base64");
+    try {
+      const keys = ["ok", "gone", "corrupt", "changed", "outside"];
+      const id = store.syncProject(project, {}, analysisForKeys(keys));
+      const session = store.createSession(id, "http://localhost");
+      const paths = sessionArtifacts(dirname(store.databasePath), session);
+      await mkdir(paths.evidenceDir, { recursive: true });
+      for (const key of keys) {
+        const file = join(key === "outside" ? paths.root : paths.evidenceDir, key + ".png");
+        if (key !== "gone") await writeFile(file, key === "corrupt" ? "not PNG" : png);
+        const screenshotSha256 = key === "changed" ? "f".repeat(64) : createHash("sha256").update(png).digest("hex");
+        store.addEvidence(store.taskByKey(session, key)!.id, { ...evidence(), key, screenshotPath: file, screenshotSha256 });
+      }
+      const result = await verifyArtifacts(store, session);
+      expect(result).toMatchObject({ checked: 5, verified: 1, ok: false,
+        problems: [
+          { keyPath: "changed", reason: "hash_mismatch" },
+          { keyPath: "corrupt", reason: "invalid_png" },
+          { keyPath: "gone", reason: "missing" },
+          { keyPath: "outside", reason: "invalid_path" },
+        ],
+      });
+      expect(JSON.parse(await readFile(paths.verificationPath, "utf8"))).toEqual({ sessionId: session, ...result });
+      expect(store.status(session)).toMatchObject({ counts: { captured: 5 } });
+    } finally { store.close(); }
+  });
+
+  it("preserves an earlier HTML and restores only absent session PNGs with verified bytes", async () => {
+    const project = root();
+    const store = await StateStore.open(project);
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4//8/AwAI/AL+DvVQAAAAAElFTkSuQmCC", "base64");
+    try {
+      const keys = ["a", "b", "c"];
+      const id = store.syncProject(project, {}, analysisForKeys(keys));
+      const session = store.createSession(id, "http://localhost");
+      const paths = sessionArtifacts(dirname(store.databasePath), session);
+      await mkdir(paths.evidenceDir, { recursive: true });
+      const file = (key: string) => join(paths.evidenceDir, key + ".png");
+      for (const key of keys) {
+        await writeFile(file(key), png);
+        store.addEvidence(store.taskByKey(session, key)!.id, { ...evidence(), key, screenshotPath: file(key),
+          screenshotSha256: createHash("sha256").update(png).digest("hex") });
+      }
+      const output = await exportSessionFiles(store, session);
+      const original = await readFile(output.htmlPath, "utf8");
+      await rm(file("a"));
+      await rm(file("b"));
+      await expect(exportSessionFiles(store, session)).rejects.toThrow("--restore-from");
+      expect(await readFile(output.htmlPath, "utf8")).toBe(original);
+      await writeFile(file("c"), "user replacement");
+      const other = join(paths.root, "different.html");
+      const changed = Buffer.from(png);
+      changed[changed.length - 1] = 0;
+      await writeFile(other, original.replaceAll(png.toString("base64"), changed.toString("base64")));
+      expect(await verifyArtifacts(store, session, other)).toMatchObject({ restored: 0, problemCount: 3 });
+      expect(await verifyArtifacts(store, session, output.htmlPath)).toMatchObject({
+        ok: false, verified: 2, restored: 2, restoredKeys: ["a", "b"], problems: [{ keyPath: "c", reason: "invalid_png" }],
+      });
+      expect(await readFile(file("a"))).toEqual(png);
+      expect(await readFile(file("b"))).toEqual(png);
+      expect(await readFile(file("c"), "utf8")).toBe("user replacement");
+      expect(await verifyArtifacts(store, session, output.htmlPath)).toMatchObject({ restored: 0 });
+    } finally { store.close(); }
+  });
+
   it("persists preferences for resume and retries only language mismatches after a correction", async () => {
     const project = root();
     const store = await StateStore.open(project);
@@ -124,6 +192,27 @@ describe("StateStore transactions", () => {
       ]));
       store.closeSession(session);
       expect(store.sessionLocaleSettings(store.createSession(projectId, "http://localhost"))).toBeUndefined();
+    } finally { store.close(); }
+  });
+
+  it("protects an edited translation workbook and reuses only unchanged generated pairs", async () => {
+    const project = root();
+    const store = await StateStore.open(project);
+    try {
+      const id = store.syncProject(project, {}, analysisForKeys(["form.save"]));
+      const session = store.createSession(id, "http://localhost");
+      const first = await exportSessionFiles(store, session);
+      expect(store.exportHistory(session)[0]?.workbookSha256).toBe(
+        createHash("sha256").update(await readFile(first.outputPath)).digest("hex"));
+      await writeFile(first.outputPath, "edited by translator");
+      const html = await readFile(first.htmlPath);
+      const next = await exportSessionFiles(store, session);
+      expect(next.outputPath).toBe(first.outputPath.replace(/\.xlsx$/, "-2.xlsx"));
+      expect(next.htmlPath).toBe(first.htmlPath.replace(/\.html$/, "-2.html"));
+      expect((await exportSessionFiles(store, session)).outputPath).toBe(next.outputPath);
+      expect(await readFile(first.outputPath, "utf8")).toBe("edited by translator");
+      expect(await readFile(first.htmlPath)).toEqual(html);
+      expect(store.exportHistory(session)).toHaveLength(2);
     } finally { store.close(); }
   });
 

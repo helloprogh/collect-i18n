@@ -1,7 +1,9 @@
-import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
+import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { discoverLocaleSettings } from "@collect-i18n/analyzer";
+import { jsonInput } from "./input.js";
 import { LocaleSettingsSchema, ProjectConfigSchema, type LocaleSettings, type ProjectConfig } from "@collect-i18n/core";
 
 export const CONFIG_DIRECTORY = ".collect-i18n";
@@ -106,10 +108,9 @@ export async function loadConfig(projectRoot: string): Promise<ProjectConfig> {
 
 export async function readLocaleSettings(file?: string): Promise<LocaleSettings | undefined> {
   if (file === undefined) return;
-  const info = await stat(file);
-  if (!info.isFile() || info.size > 16_384) throw new Error("--locale-file 需要不超过 16 KiB 的 JSON 文件");
+  const source = await jsonInput(file, 16_384);
   try {
-    return LocaleSettingsSchema.parse(JSON.parse(await readFile(file, "utf8")));
+    return LocaleSettingsSchema.parse(JSON.parse(source));
   } catch {
     // Parser messages may include literal values. Never echo them.
     throw new Error("--locale-file 格式无效。仅支持 localeCookie 或 localeStorage，请使用非敏感的语言键和简短语言值");
@@ -166,7 +167,7 @@ export async function doctorProject(projectRootInput: string): Promise<{ project
   const checks: DoctorCheck[] = [];
   const fileChecks: Array<[string, string, boolean]> = [
     ["package", "package.json", true],
-    ["vite", "vite.config", true],
+    ["vite", "vite.config", false],
     ["source", "src", true],
     ["config", join(CONFIG_DIRECTORY, CONFIG_FILE), false],
   ];
@@ -174,24 +175,32 @@ export async function doctorProject(projectRootInput: string): Promise<{ project
     let ok = false;
     let found = relativeFile;
     if (id === "vite") {
-      const candidates = ["vite.config.ts", "vite.config.js", "vite.config.mts", "vite.config.mjs"];
+      const candidates = ["vite.config.ts", "vite.config.js", "vite.config.mts", "vite.config.mjs", "vite.config.cts", "vite.config.cjs"];
       const match = await Promise.all(candidates.map(async (candidate) => [candidate, await exists(join(projectRoot, candidate))] as const));
       found = match.find(([, present]) => present)?.[0] ?? candidates.join(" / ");
       ok = match.some(([, present]) => present);
     } else {
       ok = await exists(join(projectRoot, relativeFile));
     }
-    checks.push({ id, label: relativeFile, ok, required, detail: ok ? found : `未找到 ${found}` });
+    checks.push({ id, label: relativeFile, ok, required,
+      detail: ok ? found : id === "vite" ? "未指定 Vite 配置，使用项目 Vite 默认配置" : `未找到 ${found}` });
   }
 
   try {
     const manifest = JSON.parse(await readFile(join(projectRoot, "package.json"), "utf8")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
     const dependencies = { ...manifest.dependencies, ...manifest.devDependencies };
+    const fromProject = createRequire(join(projectRoot, "package.json"));
     for (const name of ["vue", "vite", "vue-i18n", "element-plus"]) {
-      checks.push({ id: `dependency:${name}`, label: name, ok: Boolean(dependencies[name]), required: name === "vue" || name === "vite", detail: dependencies[name] ?? "未在项目依赖中声明" });
+      let installed: string | undefined;
+      try { installed = fromProject.resolve(name); } catch { /* A static scan can still use declared dependencies. */ }
+      checks.push({ id: `dependency:${name}`, label: name, ok: Boolean(installed || dependencies[name]),
+        required: name === "vue" || name === "vite", detail: dependencies[name] ?? installed ?? "未声明且无法从项目解析" });
+      if (dependencies[name] && !installed) checks.push({ id: `resolution:${name}`, label: name, ok: false,
+        required: false, detail: "项目已声明依赖，但当前工作树无法解析，请检查工作树依赖路径" });
     }
   } catch {
-    // The package.json check above is authoritative.
+    const pkg = checks.find(check => check.id === "package");
+    if (pkg?.ok) { pkg.ok = false; pkg.detail = "package.json 不是有效的 JSON"; }
   }
 
   const [major, minor] = process.versions.node.split(".").map(Number);

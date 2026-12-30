@@ -10,6 +10,18 @@ function response(data: unknown): Response {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Studio API client", () => {
+  it("uploads once and applies the exact preview without sending another workbook", async () => {
+    const file = new File(["fake workbook"], "return.xlsx");
+    const fetchMock = vi.fn().mockResolvedValueOnce(response({ previewId: "preview", uploadId: "upload" }))
+      .mockResolvedValueOnce(response({ applied: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const preview = await api.importWorkbook("session", file);
+    await api.importWorkbook("session", file, preview);
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/import-upload?session=session&apply=false", { method: "POST", body: file });
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/import-upload?session=session&apply=true&previewId=preview&uploadId=upload",
+      { method: "POST", body: undefined });
+  });
+
   it("loads every event page instead of stopping at the service page limit", async () => {
     const firstPage = Array.from({ length: 200 }, (_, index): SessionEvent => ({
       id: index + 1,

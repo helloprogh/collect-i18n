@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { cpSync, existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { LocaleSettingsSchema, type LocaleSettings } from "@collect-i18n/core";
 import type { ProjectAnalysis } from "@collect-i18n/analyzer";
 import type { CollectedEvidence } from "@collect-i18n/runner";
@@ -21,7 +21,8 @@ export const MAX_AGENT_ANCHORS_PER_ROUTE = 5;
  * state root and rewrite recorded evidence paths. Idempotent — it only runs
  * while the external database does not exist and the legacy database does.
  */
-function migrateLegacyState(projectRoot: string, stateDirectory: string, databasePath: string): void {
+function migrateLegacyState(projectRoot: string, stateDirectory: string, databasePath: string,
+  Database: typeof DatabaseSync): void {
   if (existsSync(databasePath)) return;
   const legacy = legacyStateRoot(projectRoot);
   const legacyDatabase = join(legacy, "state.sqlite");
@@ -36,7 +37,7 @@ function migrateLegacyState(projectRoot: string, stateDirectory: string, databas
   const from = legacy.endsWith("\\") ? legacy : legacy + "\\";
   const to = stateDirectory.endsWith("\\") ? stateDirectory : stateDirectory + "\\";
   try {
-    const db = new DatabaseSync(databasePath);
+    const db = new Database(databasePath);
     db.prepare("UPDATE evidence SET screenshot_path = ? || substr(screenshot_path, ?) WHERE substr(screenshot_path, 1, ?) = ?")
       .run(to, from.length + 1, from.length, from);
     db.close();
@@ -254,9 +255,9 @@ export class StateStore {
   readonly databasePath: string;
   private readonly db: DatabaseSync;
 
-  private constructor(databasePath: string) {
+  private constructor(databasePath: string, db: DatabaseSync) {
     this.databasePath = databasePath;
-    this.db = new DatabaseSync(databasePath);
+    this.db = db;
     this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
     this.migrate();
   }
@@ -270,12 +271,19 @@ export class StateStore {
    * recorded evidence paths are rewritten to the new location.
    */
   static async open(projectRoot: string, options?: { stateRoot?: string }): Promise<StateStore> {
+    // Resolve the built-in lazily. A bundled import can lose the mandatory
+    // node: prefix, and neither standalone workbook import nor doctor needs it.
+    const sqlite = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite") | undefined;
+    if (!sqlite?.DatabaseSync) throw new Error("采集会话需要 Node.js 22.13+ 内置的 node:sqlite，请检查版本和启动参数");
+    const { DatabaseSync } = sqlite;
     const resolvedRoot = resolve(projectRoot);
     const stateDirectory = options?.stateRoot ?? resolveStateRoot(resolvedRoot);
     await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
     const databasePath = join(stateDirectory, "state.sqlite");
-    await migrateLegacyState(resolvedRoot, stateDirectory, databasePath);
-    return new StateStore(databasePath);
+    migrateLegacyState(resolvedRoot, stateDirectory, databasePath, DatabaseSync);
+    const db = new DatabaseSync(databasePath);
+    try { return new StateStore(databasePath, db); }
+    catch (error) { db.close(); throw error; }
   }
 
   close(): void { this.db.close(); }
@@ -664,9 +672,20 @@ export class StateStore {
     return sessions.map(session => ({ ...session, artifacts: sessionArtifacts(dirname(this.databasePath), session.sessionId) }));
   }
 
-  recordExport(sessionId: string, data: { outputPath: string; htmlPath: string; rowCount: number; htmlImageCount: number }) {
+  recordExport(sessionId: string, data: { outputPath: string; htmlPath: string; rowCount: number; htmlImageCount: number }, workbookSha256: string) {
     const { outputPath, htmlPath, rowCount, htmlImageCount } = data;
-    this.addEvent(sessionId, "session.exported", { outputPath, htmlPath, rowCount, htmlImageCount });
+    this.addEvent(sessionId, "session.exported", { outputPath, htmlPath, rowCount, htmlImageCount, workbookSha256 });
+  }
+
+  exportHistory(sessionId: string) {
+    return this.db.prepare(`
+      SELECT json_extract(data_json,'$.outputPath') AS outputPath, json_extract(data_json,'$.htmlPath') AS htmlPath,
+             json_extract(data_json,'$.rowCount') AS rowCount, json_extract(data_json,'$.htmlImageCount') AS htmlImageCount,
+             json_extract(data_json,'$.workbookSha256') AS workbookSha256,
+             created_at AS exportedAt, max(id) AS eventId
+      FROM events WHERE session_id=? AND type='session.exported' GROUP BY outputPath ORDER BY eventId DESC
+    `).all(sessionId) as Array<{ outputPath: string; htmlPath: string; rowCount: number; htmlImageCount: number;
+      workbookSha256: string | null; exportedAt: string; eventId: number }>;
   }
 
   artifactSnapshot(sessionId: string) {
@@ -677,13 +696,8 @@ export class StateStore {
              e.screenshot_path AS screenshotPath,e.screenshot_sha256 AS sha256
       FROM tasks t LEFT JOIN evidence e ON e.session_id=t.session_id AND e.key_path=t.key_path AND e.task_id=t.id
       WHERE t.session_id=? ORDER BY t.key_path
-    `).all(sessionId) as Array<{ keyPath: string; status: TaskStatus }>;
-    const exports = this.db.prepare(`
-      SELECT json_extract(data_json,'$.outputPath') AS outputPath, json_extract(data_json,'$.htmlPath') AS htmlPath,
-             json_extract(data_json,'$.rowCount') AS rowCount, json_extract(data_json,'$.htmlImageCount') AS htmlImageCount,
-             created_at AS exportedAt, max(id) AS eventId
-      FROM events WHERE session_id=? AND type='session.exported' GROUP BY outputPath ORDER BY eventId DESC
-    `).all(sessionId);
+    `).all(sessionId) as Array<{ keyPath: string; status: TaskStatus; screenshotPath: string | null; sha256: string | null }>;
+    const exports = this.exportHistory(sessionId);
     const remainingKeys = tasks.filter(task => !["captured", "skipped"].includes(task.status)).map(task => task.keyPath);
     return { sessionId, status: session.status, scope: session.scope_kind, createdAt: session.created_at,
       updatedAt: new Date().toISOString(), exports, remainingKeys, tasks };

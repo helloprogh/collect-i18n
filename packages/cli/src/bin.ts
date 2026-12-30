@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 import { existsSync } from "node:fs";
-import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command } from "commander";
-import { analyzeProject, discoverLocaleFiles, discoverScenarioSources } from "@collect-i18n/analyzer";
+import { analyzeProject, discoverScenarioSources } from "@collect-i18n/analyzer";
 import { commandFailure, commandSuccess, type LocaleSettings, type ProjectConfig } from "@collect-i18n/core";
-import { importTranslationWorkbook } from "@collect-i18n/excel";
-import { archivePlan, exportSessionFiles, importReports, refreshArtifacts } from "./artifacts.js";
-import { resolveStateRoot, sessionArtifacts } from "./state-root.js";
+import { runImport, summarizeImport } from "./imports.js";
+import { archivePlan, artifactSummary, exportSessionFiles, importReports, refreshArtifacts, verifyArtifacts } from "./artifacts.js";
+import { legacyStateRoot, resolveStateRoot, sessionArtifacts } from "./state-root.js";
 import { browserLaunchOptions, parseTriggerPlan, playwrightModule } from "@collect-i18n/runner";
 import { configPath, createDefaultConfig, doctorProject, loadConfig, localePreflight, readLocaleSettings, saveConfig } from "./config.js";
 import { callService, readServiceDescriptor, serviceDescriptorPath, ServicePlanError, type ServiceDescriptor } from "./service-client.js";
@@ -17,7 +17,7 @@ import { hasLiveServiceLock } from "./service-lock.js";
 import { BackgroundStartError, launchBackground, removeDescriptorIfMatches } from "./background-service.js";
 import { buildServeCommand } from "./service-command.js";
 import { preferredAgentRoute, StateStore } from "./store.js";
-import { executeRunPlans, interactionPlans, withInteractions, withTaskRoute, type InteractionOptions } from "./interactions.js";
+import { executeRunPlans, interactionPlans, prepareRunPlans, withInteractions, withTaskRoute, type InteractionOptions } from "./interactions.js";
 
 // The standalone Skill and DSH engine carry the built Studio beside bin.js.
 // Only a workspace CLI should look up the workspace's apps directory.
@@ -42,21 +42,8 @@ async function analyze(config: ProjectConfig) {
   return analyzeProject({
     projectRoot: config.projectRoot,
     roots: config.locales.roots,
+    sourceOnly: true,
   });
-}
-
-async function findEnglishRoot(config: ProjectConfig): Promise<string> {
-  const files = await discoverLocaleFiles({ projectRoot: config.projectRoot, roots: config.locales.roots });
-  const directories = [...new Set(files.filter((file) => file.locale === "en-us").map((file) => file.localeDirectory))];
-  if (directories.length === 1) return directories[0]!;
-  if (directories.length > 1) throw new Error(`检测到多个 en-us 语言包目录，请在项目配置中缩小 locales.roots：${directories.join(", ")}`);
-  const chineseFile = files.find((file) => file.locale === "zh-cn");
-  if (chineseFile) {
-    return chineseFile.namespace === ""
-      ? chineseFile.localeDirectory
-      : join(dirname(chineseFile.localeDirectory), "en-us");
-  }
-  throw new Error("未找到 zh-cn 或 en-us 语言包目录");
 }
 
 async function descriptorAlive(projectRoot: string): Promise<ServiceDescriptor | undefined> {
@@ -163,6 +150,47 @@ async function ensureSessionService(projectRoot: string, sessionId: string): Pro
   }
 }
 
+/** A one-command service, shared by foreground run and batch recovery. */
+async function temporaryService(projectRoot: string, config: ProjectConfig, sessionId: string) {
+  let descriptor: ServiceDescriptor | undefined;
+  const service = new LocalService({
+    config, sessionId, studioDirectory,
+    onShutdownRequest: async () => { await removeDescriptorIfMatches(projectRoot, descriptor); },
+  });
+  try {
+    const started = await service.start();
+    descriptor = { pid: process.pid, projectRoot, sessionId, ...started, startedAt: new Date().toISOString() };
+    await writeDescriptor(projectRoot, descriptor);
+  } catch (error) {
+    await service.stop().catch(() => undefined);
+    const failedStore = await StateStore.open(projectRoot);
+    try { failedStore.closeSession(sessionId, "failed"); } finally { failedStore.close(); }
+    throw error;
+  }
+  let closed = false;
+  return { descriptor, async close() {
+    if (closed) return;
+    closed = true;
+    try { await service.stop(); }
+    finally { await removeDescriptorIfMatches(projectRoot, descriptor); }
+  } };
+}
+
+async function ensureBatchService(projectRoot: string, sessionId: string, foreground?: boolean) {
+  if (!foreground || await descriptorAlive(projectRoot)) {
+    try {
+      await ensureSessionService(projectRoot, sessionId);
+      return;
+    } catch (error) {
+      if (!(error instanceof BackgroundStartError && error.canRetryForeground)) throw error;
+    }
+  }
+  const config = await loadConfig(projectRoot);
+  await retireStaleDescriptor(projectRoot);
+  await resumeStoredSession(projectRoot, sessionId);
+  return temporaryService(projectRoot, config, sessionId);
+}
+
 async function pathExists(path: string): Promise<boolean> {
   try { await access(path); return true; }
   catch { return false; }
@@ -175,12 +203,13 @@ async function checkScope(projectRoot: string, sessionId: string, keys?: string[
 
 async function prepareWorkflow(
   projectRoot: string,
-  opts: { foreground?: boolean; key?: string[]; planKeys: string[]; localeSettings?: LocaleSettings },
+  opts: { foreground?: boolean; session?: string; key?: string[]; planKeys: string[]; localeSettings?: LocaleSettings },
 ): Promise<{ descriptor: ServiceDescriptor; config: ProjectConfig; reused: boolean; foreground: boolean; sessionId: string }> {
   const existing = await descriptorAlive(projectRoot);
   if (existing) {
+    if (opts.session && opts.session !== existing.sessionId) throw new Error(`当前服务正在管理另一采集会话：${existing.sessionId}`);
     if (opts.localeSettings) throw new Error("采集服务运行中，不能替换会话语言设置");
-    await checkScope(projectRoot, existing.sessionId, opts.key);
+    if (!opts.session || opts.key) await checkScope(projectRoot, existing.sessionId, opts.key);
     if (opts.planKeys.length) {
       const store = await StateStore.open(projectRoot);
       try {
@@ -198,27 +227,39 @@ async function prepareWorkflow(
   if (!doctor.ready) {
     throw new Error(`项目环境检查未通过：${doctor.checks.filter((check) => check.required && !check.ok).map((check) => check.label).join("、")}`);
   }
-  const config = await pathExists(configPath(projectRoot))
+  const configured = await pathExists(configPath(projectRoot));
+  const config = configured || opts.session
     ? await loadConfig(projectRoot)
     : await createDefaultConfig(projectRoot);
-  if (!await pathExists(configPath(projectRoot))) await saveConfig(config);
+  if (!configured) await saveConfig(config);
   if (!config.instrumentation.enabled) throw new Error("运行时采集要求 instrumentation.enabled=true，请修改 .collect-i18n/config.json");
 
-  const analysis = await analyze(config);
-  const catalog = new Set(analysis.catalog.keys.map(key => key.keyPath));
-  for (const key of opts.planKeys) {
-    if (!catalog.has(key)) throw new Error(`交互计划包含未知词条：${key}`);
-  }
   const store = await StateStore.open(projectRoot);
   let sessionId: string;
   try {
-    const projectId = store.syncProject(projectRoot, config, analysis);
-    sessionId = store.createSession(projectId, config.app.baseUrl, undefined, opts.key, opts.localeSettings);
-    store.inheritPlans(sessionId, projectId);
+    if (opts.session) {
+      sessionId = opts.session;
+      const session = store.session(sessionId);
+      if (!session || resolve(String(session.project_root)) !== resolve(projectRoot)) throw new Error(`当前项目没有会话：${sessionId}`);
+      if (opts.key) store.assertSessionScope(sessionId, opts.key);
+      for (const key of opts.planKeys) {
+        if (!store.taskByKey(sessionId, key)) throw new Error(`交互计划的词条不在会话范围内：${key}`);
+      }
+      store.resumeSession(sessionId, opts.localeSettings);
+    } else {
+      const analysis = await analyze(config);
+      const catalog = new Set(analysis.catalog.keys.map(key => key.keyPath));
+      for (const key of opts.planKeys) {
+        if (!catalog.has(key)) throw new Error(`交互计划包含未知词条：${key}`);
+      }
+      const projectId = store.syncProject(projectRoot, config, analysis);
+      sessionId = store.createSession(projectId, config.app.baseUrl, undefined, opts.key, opts.localeSettings);
+      store.inheritPlans(sessionId, projectId);
+    }
   } finally { store.close(); }
   if (!opts.foreground) {
     try {
-      return { descriptor: await startBackground(projectRoot, sessionId), config, reused: false, foreground: false, sessionId };
+      return { descriptor: await startBackground(projectRoot, sessionId), config, reused: Boolean(opts.session), foreground: false, sessionId };
     } catch (error) {
       if (!(error instanceof BackgroundStartError && error.canRetryForeground)) {
         const failedStore = await StateStore.open(projectRoot);
@@ -231,7 +272,7 @@ async function prepareWorkflow(
   }
   // The in-process service fills in its descriptor immediately after startup.
   return { descriptor: { pid: process.pid, projectRoot, sessionId, startedAt: new Date().toISOString() } as ServiceDescriptor,
-    config, reused: false, foreground: true, sessionId };
+    config, reused: Boolean(opts.session), foreground: true, sessionId };
 }
 
 interface AutomaticProgress {
@@ -467,14 +508,16 @@ program.command("start")
 
 withInteractions(program.command("run"))
   .description("采集词条并生成 Excel 和离线 HTML")
+  .option("--session <id>", "恢复指定会话，保留已采集证据和原词条范围")
   .option("--output <file>", "Excel 输出路径，同目录同时生成同名 HTML")
   .option("--locale-file <file>", "使用按目标项目构造的语言设置 JSON，仅作用于本会话")
   .option("--key <keyPath...>", "只采集指定的完整 Key Path，可重复")
   .option("--deadline-minutes <minutes>", "完整工作流截止时间", "120")
   .option("--deterministic-timeout-minutes <minutes>", "等待静态队列的最长时间(默认 max(15, ceil(词条数/60)) 自适应)")
   .option("--foreground", "在当前进程中运行采集服务(调试/受限环境用，替代后台守护进程)")
-  .action(async (options: InteractionOptions & { localeFile?: string; output?: string; key?: string[]; deadlineMinutes: string; deterministicTimeoutMinutes?: string; foreground?: boolean }, command) => {
+  .action(async (options: InteractionOptions & { session?: string; localeFile?: string; output?: string; key?: string[]; deadlineMinutes: string; deterministicTimeoutMinutes?: string; foreground?: boolean }, command) => {
     const workflowStartedAt = Date.now();
+    if (options.localeFile === "-" && options.planFile === "-") throw new Error("语言设置与计划不能同时使用标准输入");
     const localeSettings = await readLocaleSettings(options.localeFile);
     const plans = await interactionPlans(options, options.planFile ? undefined : options.key?.[0], true);
     const planKeys = plans.map(plan => plan.targetKey);
@@ -490,41 +533,10 @@ withInteractions(program.command("run"))
     const deadlineAt = new Date(workflowStartedAt + deadlineMinutes * 60_000).toISOString();
     const jsonMode = Boolean((command.optsWithGlobals() as GlobalOptions).json);
     if (!jsonMode) process.stderr.write("[collect-i18n] 正在检查项目并启动采集服务…\n");
-    const workflow = await prepareWorkflow(projectRoot, { foreground: options.foreground, key: options.key, planKeys, localeSettings });
-    let foregroundService: LocalService | undefined;
-    if (workflow.foreground) {
-      const service = new LocalService({
-        config: workflow.config,
-        sessionId: workflow.sessionId,
-        studioDirectory,
-        onShutdownRequest: async () => {
-          await removeDescriptorIfMatches(projectRoot, workflow.descriptor).catch(() => undefined);
-        },
-      });
-      try {
-        const started = await service.start();
-        workflow.descriptor = {
-          pid: process.pid,
-          projectRoot,
-          sessionId: workflow.sessionId,
-          ...started,
-          startedAt: new Date().toISOString(),
-        };
-        await writeDescriptor(projectRoot, workflow.descriptor);
-        foregroundService = service;
-      } catch (error) {
-        await service.stop().catch(() => undefined);
-        const failedStore = await StateStore.open(projectRoot);
-        try { failedStore.closeSession(workflow.sessionId, "failed"); } finally { failedStore.close(); }
-        throw error;
-      }
-    }
-    const finishForeground = async () => {
-      if (!foregroundService) return;
-      try { await foregroundService.stop(); }
-      finally { await removeDescriptorIfMatches(projectRoot, workflow.descriptor); }
-      foregroundService = undefined;
-    };
+    const workflow = await prepareWorkflow(projectRoot, { session: options.session, foreground: options.foreground, key: options.key, planKeys, localeSettings });
+    const foreground = workflow.foreground
+      ? await temporaryService(projectRoot, workflow.config, workflow.sessionId) : undefined;
+    if (foreground) workflow.descriptor = foreground.descriptor;
     try {
       const deadlineStore = await StateStore.open(projectRoot);
       let sessionStatus;
@@ -557,15 +569,12 @@ withInteractions(program.command("run"))
       // Deterministic collection has already visited these routes. Blindly
       // reloading them would exhaust the Agent budget for dialogs and menus.
       const store = await StateStore.open(projectRoot);
-      let exported, interactions, status;
+      let exported, execution, status;
       try {
-        const archived = plans.map(plan => {
-          const task = store.taskByKey(workflow.sessionId, plan.targetKey);
-          return archivePlan(store, workflow.sessionId, task ? withTaskRoute(plan, task) : plan);
+        const batch = prepareRunPlans(store, workflow.sessionId, plans);
+        execution = await executeRunPlans(store, projectRoot, workflow.sessionId, batch, {
+          deadlineAt, deferred: Boolean(initial.deterministicWaitTimedOut || initial.serviceInterrupted),
         });
-        interactions = initial.deterministicWaitTimedOut || initial.serviceInterrupted
-          ? plans.map((plan, i) => ({ keyPath: plan.targetKey, status: "deferred", planFile: archived[i] }))
-          : await executeRunPlans(store, projectRoot, workflow.sessionId, plans, deadlineAt);
         status = { ...initial, ...store.status(workflow.sessionId) };
         if (!jsonMode) process.stderr.write("[collect-i18n] 自动处理已结束，正在生成 Excel 和离线 HTML…\n");
         exported = await exportSessionFiles(store, workflow.sessionId, outputPath);
@@ -587,7 +596,7 @@ withInteractions(program.command("run"))
                 ? "manual"
                 : "complete";
       if (workflow.foreground) {
-        await finishForeground();
+        await foreground?.close();
         const finalStore = await StateStore.open(projectRoot);
         try { status = { ...status, ...finalStore.status(workflow.sessionId) }; }
         finally { finalStore.close(); }
@@ -604,6 +613,7 @@ withInteractions(program.command("run"))
         try {
           finalStore.closeSession(workflow.sessionId, "stopped");
           refreshArtifacts(finalStore, workflow.sessionId);
+          status = { ...status, ...finalStore.status(workflow.sessionId) };
         }
         finally { finalStore.close(); }
       }
@@ -612,7 +622,7 @@ withInteractions(program.command("run"))
         artifacts: sessionArtifacts(resolveStateRoot(projectRoot), workflow.sessionId),
         studioUrl: workflow.foreground ? undefined : workflow.descriptor.studioUrl,
         foreground: workflow.foreground,
-        interactions,
+        ...execution,
         appUrl: workflow.descriptor.appUrl,
         reused: workflow.reused,
         deadlineAt,
@@ -621,7 +631,7 @@ withInteractions(program.command("run"))
         workbook: exported,
       });
     } finally {
-      await finishForeground();
+      await foreground?.close();
     }
   });
 
@@ -669,13 +679,56 @@ program.command("status")
     const status = store.status(sessionId); store.close(); output(command, "status", status);
   });
 
+program.command("capture")
+  .description("在已有会话中依次补采指定计划，自动跳过已采集词条，不重复导出")
+  .requiredOption("--session <id>", "需要补采的会话")
+  .requiredOption("--plan-file <file>", "单个 TriggerPlan 或有序数组，- 表示标准输入")
+  .option("--summary", "仅返回批次计数、前 20 个未完成目标及完整报告路径")
+  .option("--foreground", "无现有服务时在当前进程补采，结束即释放端口")
+  .action(async (options: { session: string; planFile: string; foreground?: boolean; summary?: boolean }, command) => {
+    const projectRoot = projectOf(command);
+    const plans = await interactionPlans(options, undefined, true);
+    process.chdir(projectRoot);
+    const store = await StateStore.open(projectRoot);
+    try {
+      const batch = prepareRunPlans(store, options.session, plans);
+      const foreground = batch.some(item => !["captured", "skipped"].includes(item.initialStatus))
+        ? await ensureBatchService(projectRoot, options.session, options.foreground) : undefined;
+      let execution;
+      try {
+        execution = await executeRunPlans(store, projectRoot, options.session, batch, { reportPaths: true });
+      } finally { await foreground?.close(); }
+      const { artifacts, remaining } = refreshArtifacts(store, options.session);
+      const { batch: report, interactions } = execution;
+      output(command, "capture", {
+        sessionId: options.session, artifacts, remaining, status: store.status(options.session),
+        batch: options.summary && report ? { ...report, unresolvedKeys: report.unresolvedKeys.slice(0, 20), recoveredKeys: undefined } : report,
+        interactions: options.summary ? undefined : interactions,
+      });
+    } finally { store.close(); }
+  });
+
 program.command("artifacts")
   .description("刷新并定位会话产物，默认使用最近的会话")
   .option("--session <id>", "指定会话")
   .option("--list", "列出本项目全部采集会话和独立导入报告")
-  .action(async (options: { session?: string; list?: boolean }, command) => {
+  .option("--verify", "逐张核对已采集原图的路径、PNG 格式和 SHA-256")
+  .option("--restore-from <html>", "从指定 HTML 按原图哈希恢复本会话缺失的 PNG 并校验，须指定 --session")
+  .option("--summary", "仅返回会话计数、最新路径和至多 20 个待处理词条及校验示例")
+  .action(async (options: { session?: string; list?: boolean; verify?: boolean; restoreFrom?: string; summary?: boolean }, command) => {
+    if (options.list && (options.session || options.verify || options.restoreFrom || options.summary)) {
+      throw new Error("--list 不能与 --session、--verify、--restore-from 或 --summary 同时使用");
+    }
+    if (options.restoreFrom !== undefined && (!options.session || !options.restoreFrom)) {
+      throw new Error("恢复原图需要显式指定 --session 和 --restore-from <html>");
+    }
     const projectRoot = projectOf(command);
     const stateRoot = resolveStateRoot(projectRoot);
+    if (!options.session && !options.verify && !existsSync(join(stateRoot, "state.sqlite")) &&
+      !existsSync(join(legacyStateRoot(projectRoot), "state.sqlite"))) {
+      output(command, "artifacts", { stateRoot, sessions: [], reports: importReports(stateRoot) });
+      return;
+    }
     const store = await StateStore.open(projectRoot);
     try {
       if (options.list) {
@@ -684,10 +737,13 @@ program.command("artifacts")
       }
       const id = options.session ?? String(store.latestSession()?.id ?? "");
       if (!id) {
+        if (options.verify) throw new Error("项目中没有可校验的采集会话");
         output(command, "artifacts", { stateRoot, sessions: [], reports: importReports(stateRoot) });
         return;
       }
-      output(command, "artifacts", refreshArtifacts(store, id));
+      const result = refreshArtifacts(store, id);
+      const verification = options.verify || options.restoreFrom ? await verifyArtifacts(store, id, options.restoreFrom) : undefined;
+      output(command, "artifacts", options.summary ? artifactSummary(result, verification) : { ...result, verification });
     } finally { store.close(); }
   });
 
@@ -767,7 +823,7 @@ agent.command("submit")
   .requiredOption("--task <id>")
   .requiredOption("--plan-file <file>")
   .action(async (options: { session: string; task: string; planFile: string }, command) => {
-    const plan = parseTriggerPlan(JSON.parse(await readFile(resolve(options.planFile), "utf8")));
+    const plan = (await interactionPlans(options))[0]!;
     const store = await StateStore.open(projectOf(command));
     const task = store.task(options.task);
     if (!task || task.sessionId !== options.session) throw new Error(`任务不属于会话：${options.task}`);
@@ -856,17 +912,32 @@ program.command("export")
   });
 
 program.command("import")
-  .description("校验回稿并按 Key Path 写入 en-us JSON")
-  .requiredOption("--file <file>")
-  .option("--session <id>")
-  .option("--dry-run", "仅校验，不写入", true)
-  .option("--apply", "应用有效翻译")
-  .action(async (options: { file: string; session?: string; apply?: boolean }, command) => {
-    const projectRoot = projectOf(command); const config = await loadConfig(projectRoot); const englishRoot = await findEnglishRoot(config);
-    const store = await StateStore.open(projectRoot); const sessionId = options.session ?? String(store.latestSession()?.id ?? "");
-    if (!sessionId) throw new Error("没有可用于匹配 Key Path 的会话索引");
-    const catalog = store.localeCatalog(sessionId, englishRoot); store.close();
-    output(command, "import", await importTranslationWorkbook({ workbookPath: resolve(options.file), catalog, englishRoot, apply: options.apply === true, backup: true }));
+  .description("按当前中文语言包校验回稿，默认只预检，无需 init、浏览器或历史会话")
+  .requiredOption("--file <file>", "英文回稿 .xlsx")
+  .option("--session <id>", "额外核对采集会话的 Key 范围、源文和 JSON 路径")
+  .option("--locale-root <dir...>", "限定当前项目内语言包所在目录，默认用配置或自动发现")
+  .option("--key <keyPath...>", "仅导入指定词条，缺失则中止")
+  .option("--dry-run", "仅生成校验报告，不写语言包")
+  .option("--apply", "校验通过后应用全部有效翻译并集中备份")
+  .option("--preview-id <id>", "写入前核对上次预检的回稿和语言包版本")
+  .option("--summary", "仅输出汇总、前 20 个问题和前 5 项差异，完整结果保存在 reportPath")
+  .action(async (options: { file: string; session?: string; localeRoot?: string[]; key?: string[];
+    dryRun?: boolean; apply?: boolean; previewId?: string; summary?: boolean }, command) => {
+    if (options.dryRun && options.apply) throw new Error("--dry-run 和 --apply 不能同时使用");
+    if (options.previewId !== undefined && !options.apply) throw new Error("--preview-id 需要与 --apply 一起使用");
+    const projectRoot = projectOf(command);
+    const session = options.session ? { store: await StateStore.open(projectRoot), id: options.session } : undefined;
+    try {
+      const report = await runImport({ projectRoot, session, file: options.file, apply: options.apply,
+        keys: options.key, roots: options.localeRoot, previewId: options.previewId });
+      const data = options.summary ? summarizeImport(report) : report;
+      if (options.apply && !report.applied) {
+        const message = report.issues.find(issue => issue.fatal)?.message ?? "回稿校验未通过";
+        const result = commandFailure("import", { code: "import_blocked", message, details: data, retryable: false });
+        process.stderr.write(command.optsWithGlobals().json ? JSON.stringify(result) + "\n" : JSON.stringify(data, null, 2) + "\n");
+        process.exitCode = 1;
+      } else output(command, "import", data);
+    } finally { session?.store.close(); }
   });
 
 program.command("stop")
