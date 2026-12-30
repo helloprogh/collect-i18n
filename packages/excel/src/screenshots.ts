@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { extname, resolve } from "node:path";
 import type { HtmlRow } from "./html/export.js";
-import type { WorkbookExportRow } from "./types.js";
+import type { ExportInput } from "./types.js";
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -62,7 +62,7 @@ function imageDimensions(
 }
 
 /** Only the offline HTML receives image data. Validate the bytes before embedding. */
-export async function readScreenshot(source: WorkbookExportRow): Promise<HtmlRow["image"]> {
+export async function readScreenshot(source: ExportInput): Promise<HtmlRow["image"]> {
   const file = source.screenshotPath;
   if (!file) return undefined;
   const extension = imageExtension(file);

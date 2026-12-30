@@ -1,421 +1,205 @@
-import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
+import { commitTargets, prepareTargets, PreviewChanged } from "./import-targets.js";
+import { messageMismatch } from "./messages.js";
 import {
-  LEGACY_WORKBOOK_HEADERS,
-  WORKBOOK_HEADERS,
-  type ImportIssue,
-  type ImportWorkbookOptions,
-  type LocaleCatalogEntry,
-  type TranslationChange,
-  type WorkbookImportReport,
+  LEGACY_WORKBOOK_HEADERS, WORKBOOK_HEADERS, type ImportCatalog, type ImportIssue,
+  type ImportWorkbookOptions, type LocaleCatalogEntry, type TranslationChange, type WorkbookImportReport,
 } from "./types.js";
 
-function text(value: ExcelJS.CellValue): string {
+function literal(value: ExcelJS.CellValue): string | undefined {
   if (value == null) return "";
-  if (typeof value === "object") {
-    if ("text" in value && typeof value.text === "string") return value.text;
-    if ("result" in value) return String(value.result ?? "");
-    if ("richText" in value && Array.isArray(value.richText)) {
-      return value.richText.map((part) => part.text).join("");
-    }
+  if (typeof value === "string") return value;
+  if (typeof value === "object" && "richText" in value && Array.isArray(value.richText)) {
+    return value.richText.map(part => part.text).join("");
   }
-  return String(value);
+  // Never trust a formula's cached result, or silently turn an error/date
+  // into "[object Object]" or a machine-specific date string.
+  return undefined;
 }
 
-function targetIsInside(root: string, target: string): boolean {
-  const rel = relative(resolve(root), resolve(target));
-  return rel !== ""
-    && !isAbsolute(rel)
-    && rel !== ".."
-    && !rel.startsWith(`..${sep}`);
-}
-
-function targetKey(target: string): string {
-  const resolved = resolve(target);
-  return process.platform === "win32" ? resolved.toLocaleLowerCase("en-US") : resolved;
-}
-
-function isJsonTarget(target: string): boolean {
-  return extname(target).toLocaleLowerCase("en-US") === ".json";
-}
-
-type JsonContainer = Record<string, unknown> | unknown[];
-
-const MAX_ARRAY_INDEX = 0xffff_fffe;
-
-function arrayIndex(segment: string): number | undefined {
-  if (!/^(?:0|[1-9]\d*)$/.test(segment)) return undefined;
-  const index = Number(segment);
-  return Number.isSafeInteger(index) && index <= MAX_ARRAY_INDEX ? index : undefined;
-}
-
-function setOwn(target: JsonContainer, key: string, value: unknown): void {
-  const property = Array.isArray(target) ? arrayIndex(key) : key;
-  if (property === undefined) {
-    throw new Error(`JSON array path segment must be an index: ${key}`);
-  }
-  Object.defineProperty(target, key, {
-    value,
-    enumerable: true,
-    configurable: true,
-    writable: true,
+async function readTranslationCells(bytes: Buffer): Promise<ExcelJS.Workbook> {
+  const zip = await JSZip.loadAsync(bytes);
+  // Some older editors use drawing XML that ExcelJS cannot parse. Keep every
+  // sheet, including hidden ones. A modern return needs no re-compression.
+  const parts = zip.file(/^\/?xl\/(?:media\/|drawings\/|worksheets\/_rels\/|comments|tables\/)/i);
+  for (const part of parts) zip.remove(part.name);
+  const data = parts.length ? await zip.generateAsync({ type: "arraybuffer", compression: "STORE" })
+    : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) as ArrayBuffer;
+  return new ExcelJS.Workbook().xlsx.load(data, {
+    ignoreNodes: ["drawing", "picture", "hyperlinks", "tableParts"],
   });
 }
 
-function getOwn(target: JsonContainer, key: string): unknown {
-  const property = Array.isArray(target) ? arrayIndex(key) : key;
-  if (property === undefined) {
-    throw new Error(`JSON array path segment must be an index: ${key}`);
+type InputRow = Pick<TranslationChange, "keyPath" | "chinese" | "english" | "row">;
+
+function inputRows(workbook: ExcelJS.Workbook, selected: Set<string> | undefined, report: WorkbookImportReport) {
+  const issues = report.issues;
+  const rows: InputRow[] = [];
+  const sheet = workbook.worksheets[0];
+  if (workbook.worksheets.length !== 1 || sheet?.state !== "visible") {
+    issues.push({ code: "invalid_workbook", message: "回稿必须且只能包含一个可见工作表", fatal: true });
+    return rows;
   }
-  return Object.prototype.hasOwnProperty.call(target, property)
-    ? target[property as keyof JsonContainer]
-    : undefined;
-}
-
-function createContainer(nextSegment: string): JsonContainer {
-  return arrayIndex(nextSegment) === undefined
-    ? Object.create(null) as Record<string, unknown>
-    : [];
-}
-
-function setNested(target: JsonContainer, path: string[], value: string): void {
-  if (path.length === 0) throw new Error("JSON property path cannot be empty");
-  let cursor = target;
-  for (let index = 0; index < path.length - 1; index += 1) {
-    const segment = path[index]!;
-    const current = getOwn(cursor, segment);
-    if (current === undefined) {
-      setOwn(cursor, segment, createContainer(path[index + 1]!));
-    } else if (current === null || typeof current !== "object") {
-      throw new Error(`Target locale JSON has a structural conflict at: ${path.slice(0, index + 1).join(".")}`);
-    }
-    cursor = getOwn(cursor, segment) as JsonContainer;
-  }
-  setOwn(cursor, path.at(-1)!, value);
-}
-
-async function nearestExistingPath(input: string): Promise<string> {
-  let current = resolve(input);
-  while (true) {
-    try {
-      await stat(current);
-      return current;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-    const parent = dirname(current);
-    if (parent === current) return current;
-    current = parent;
-  }
-}
-
-async function targetIsInsideRealRoot(root: string, target: string): Promise<boolean> {
-  if (!targetIsInside(root, target)) return false;
-  const resolvedRoot = resolve(root);
-  const existingRoot = await nearestExistingPath(resolvedRoot);
-  const realExistingRoot = await realpath(existingRoot);
-  const rootSuffix = relative(existingRoot, resolvedRoot);
-  const effectiveRoot = resolve(realExistingRoot, rootSuffix);
-
-  const resolvedTarget = resolve(target);
-  const existingTarget = await nearestExistingPath(resolvedTarget);
-  const realExistingTarget = await realpath(existingTarget);
-  const targetSuffix = relative(existingTarget, resolvedTarget);
-  const effectiveTarget = resolve(realExistingTarget, targetSuffix);
-  return targetIsInside(effectiveRoot, effectiveTarget);
-}
-
-interface StagedFile {
-  targetFile: string;
-  temporary: string;
-  body: string;
-  existed: boolean;
-  original?: Buffer;
-}
-
-function jsonFormatting(original: string | undefined): {
-  bom: string;
-  indent: string | number;
-  newline: "\n" | "\r\n";
-  finalNewline: boolean;
-} {
-  if (original === undefined) {
-    return { bom: "", indent: 2, newline: "\n", finalNewline: true };
-  }
-  const bom = original.startsWith("\uFEFF") ? "\uFEFF" : "";
-  const withoutBom = bom ? original.slice(1) : original;
-  const newline = withoutBom.includes("\r\n") ? "\r\n" : "\n";
-  const indentation = withoutBom.match(/^[\t ]+(?=")/m)?.[0];
-  const indent = indentation?.includes("\t") ? "\t" : (indentation?.length ?? 2);
-  return { bom, indent, newline, finalNewline: /\r?\n$/.test(withoutBom) };
-}
-
-async function writeChanges(
-  changes: TranslationChange[],
-  englishRoot: string,
-  backup: boolean,
-): Promise<string[]> {
-  const grouped = new Map<string, { targetFile: string; changes: TranslationChange[] }>();
-  for (const change of changes) {
-    if (!isJsonTarget(change.targetFile) || !await targetIsInsideRealRoot(englishRoot, change.targetFile)) {
-      throw new Error(`Target locale file escapes en-us root: ${change.targetFile}`);
-    }
-    const resolvedTarget = resolve(change.targetFile);
-    const key = targetKey(resolvedTarget);
-    const group = grouped.get(key) ?? { targetFile: resolvedTarget, changes: [] };
-    group.changes.push(change);
-    grouped.set(key, group);
-  }
-
-  const staged: StagedFile[] = [];
-  for (const { targetFile, changes: fileChanges } of grouped.values()) {
-    let json: JsonContainer = createContainer(fileChanges[0]!.jsonPath[0]!);
-    let original: Buffer | undefined;
-    let originalText: string | undefined;
-    try {
-      original = await readFile(targetFile);
-      originalText = original.toString("utf8");
-      const parsable = originalText.startsWith("\uFEFF") ? originalText.slice(1) : originalText;
-      const parsed = JSON.parse(parsable) as unknown;
-      if (!parsed || typeof parsed !== "object") {
-        throw new Error(`Target locale file must contain a JSON object or array: ${targetFile}`);
-      }
-      json = parsed as JsonContainer;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "ENOENT") throw error;
-    }
-
-    for (const change of fileChanges) setNested(json, change.jsonPath, change.english);
-    const format = jsonFormatting(originalText);
-    const serialized = JSON.stringify(json, null, format.indent).replaceAll("\n", format.newline);
-    const body = `${format.bom}${serialized}${format.finalNewline ? format.newline : ""}`;
-    staged.push({
-      targetFile,
-      temporary: `${targetFile}.${process.pid}.${randomUUID()}.tmp`,
-      body,
-      existed: original !== undefined,
-      original,
+  const headers = literal(sheet.getCell(1, 3).value) === LEGACY_WORKBOOK_HEADERS[2]
+    ? LEGACY_WORKBOOK_HEADERS : WORKBOOK_HEADERS;
+  const keyColumn = headers.length;
+  let validHeaders = headers.every((header, index) => literal(sheet.getCell(1, index + 1).value) === header);
+  const seen = new Set<string>();
+  // Legacy screenshots can span many completely empty rows. Do not create
+  // missing rows or cells up to the last formatted row of a sparse sheet.
+  sheet.eachRow((line, row) => {
+    line.eachCell((cell, column) => {
+      if (column > keyColumn && cell.value != null && cell.value !== "") validHeaders = false;
     });
+    if (row === 1) return;
+    const chinese = literal(line.findCell(1)?.value);
+    const english = literal(line.findCell(2)?.value);
+    const keyPath = literal(line.findCell(keyColumn)?.value)?.trim();
+    if (chinese === "" && english?.trim() === "" && keyPath === "") return;
+    report.totalRows++;
+    if (keyPath && selected && !selected.has(keyPath)) {
+      report.ignoredRows++;
+      return;
+    }
+    // ExcelJS resolves merged followers to the master's value. Treating
+    // that as a translation would silently copy one row to a different key.
+    // A merged legacy screenshot column, however, carries no translations.
+    if ([1, 2, keyColumn].some(column => line.findCell(column)?.isMerged)) {
+      issues.push({ code: "invalid_cell", row, keyPath, fatal: true,
+        message: `第 ${row} 行存在合并单元格，请拆分中文、英文和 Key Path 列，逐行核对译文` });
+      return;
+    }
+    if (keyPath === undefined || chinese === undefined || english === undefined) {
+      const column = keyPath === undefined ? "Key Path" : chinese === undefined ? "中文" : "英文";
+      issues.push({ code: "invalid_cell", row, keyPath, message: `第 ${row} 行${column}列必须为文本，请将公式、日期或错误值转换为纯文本`, fatal: true });
+      return;
+    }
+    if (!keyPath) {
+      issues.push({ code: "invalid_key", row, message: "Key Path 不能为空", fatal: true });
+      return;
+    }
+    if (seen.has(keyPath)) {
+      issues.push({ code: "duplicate_key", keyPath, row, message: `回稿中 Key Path 重复：${keyPath}`, fatal: true });
+      return;
+    }
+    seen.add(keyPath);
+    rows.push({ row, keyPath, chinese, english });
+  });
+  if (!validHeaders) {
+    issues.push({ code: "invalid_headers", row: 1, fatal: true,
+      message: `仅支持按顺序排列的三列（${WORKBOOK_HEADERS.join("、")}）或旧版四列（${LEGACY_WORKBOOK_HEADERS.join("、")}），不能添加其他列` });
   }
-
-  try {
-    for (const file of staged) {
-      await mkdir(dirname(file.targetFile), { recursive: true });
-      await writeFile(file.temporary, file.body, { encoding: "utf8", flag: "wx" });
+  if (!report.totalRows) issues.push({ code: "invalid_workbook", message: "回稿中没有词条", fatal: true });
+  if (selected) {
+    if (!selected.size) issues.push({ code: "invalid_key", message: "必须指定至少一个 Key Path", fatal: true });
+    for (const keyPath of selected) {
+      if (!seen.has(keyPath)) issues.push({ code: "missing_key", keyPath, message: `回稿缺少指定词条：${keyPath}`, fatal: true });
     }
-    if (backup) {
-      for (const file of staged) {
-        if (file.existed) await copyFile(file.targetFile, `${file.targetFile}.bak`);
-      }
-    }
-
-    const committed: StagedFile[] = [];
-    try {
-      for (const file of staged) {
-        await rename(file.temporary, file.targetFile);
-        committed.push(file);
-      }
-    } catch (error) {
-      for (const file of committed.reverse()) {
-        if (file.existed && file.original) {
-          const rollback = `${file.targetFile}.${process.pid}.${randomUUID()}.rollback`;
-          await writeFile(rollback, file.original, { flag: "wx" });
-          await rename(rollback, file.targetFile);
-        } else {
-          await rm(file.targetFile, { force: true });
-        }
-      }
-      throw error;
-    }
-  } finally {
-    await Promise.all(staged.map((file) => rm(file.temporary, { force: true })));
   }
-  return staged.map((file) => resolve(file.targetFile)).sort();
+  return rows;
 }
 
 function catalogMap(entries: LocaleCatalogEntry[], issues: ImportIssue[]) {
   const result = new Map<string, LocaleCatalogEntry>();
   for (const entry of entries) {
     if (!entry.keyPath || entry.jsonPath.length === 0) {
-      issues.push({
-        code: "invalid_key",
-        keyPath: entry.keyPath,
-        message: `目录中的 Key Path 或 JSON 路径无效：${entry.keyPath}`,
-        fatal: true,
-      });
-      continue;
-    }
-    if (result.has(entry.keyPath)) {
-      issues.push({
-        code: "duplicate_key",
-        keyPath: entry.keyPath,
-        message: `语言包中存在重复 Key Path：${entry.keyPath}`,
-        fatal: true,
-      });
-    } else {
-      result.set(entry.keyPath, entry);
-    }
+      issues.push({ code: "invalid_key", keyPath: entry.keyPath, message: `目录中的 Key Path 或 JSON 路径无效：${entry.keyPath}`, fatal: true });
+    } else if (result.has(entry.keyPath)) {
+      issues.push({ code: "duplicate_key", keyPath: entry.keyPath, message: `语言包中存在重复 Key Path：${entry.keyPath}`, fatal: true });
+    } else result.set(entry.keyPath, entry);
   }
   return result;
 }
 
-async function readTranslationCells(path: string): Promise<ExcelJS.Workbook> {
-  const zip = await JSZip.loadAsync(await readFile(path));
-  // ExcelJS parses drawing parts even with ignoreNodes and assumes an xdr:
-  // prefix. Editors such as openpyxl can use the equivalent default namespace.
-  // Strip presentation parts and sheet-level relationships in memory only.
-  // Keep workbook relationships, all sheets (including hidden ones) and cell values.
-  const parts = zip.file(/^\/?xl\/(?:media\/|drawings\/|worksheets\/_rels\/|comments|tables\/)/i);
-  for (const part of parts) zip.remove(part.name);
-  const data = await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
-  return new ExcelJS.Workbook().xlsx.load(data, {
-    ignoreNodes: ["drawing", "picture", "hyperlinks", "tableParts"],
-  });
-}
-
-export async function importTranslationWorkbook(
-  options: ImportWorkbookOptions,
-): Promise<WorkbookImportReport> {
+export async function importTranslationWorkbook(options: ImportWorkbookOptions): Promise<WorkbookImportReport> {
+  const workbookPath = resolve(options.workbookPath);
   const issues: ImportIssue[] = [];
-  const catalog = catalogMap(options.catalog, issues);
-  const workbook = await readTranslationCells(resolve(options.workbookPath));
-
-  if (workbook.worksheets.length !== 1 || workbook.worksheets[0]?.state !== "visible") {
-    issues.push({
-      code: "invalid_workbook",
-      message: "回稿必须且只能包含一个可见工作表",
-      fatal: true,
-    });
+  const report: WorkbookImportReport = {
+    workbookPath, totalRows: 0, translatedRows: 0, unchangedRows: 0,
+    ignoredRows: 0, alreadyCurrentRows: 0, addedRows: 0, updatedRows: 0,
+    changes: [], issues, canApply: false, applied: false, writtenFiles: [], targetFiles: [], backupFiles: [], previewId: "",
+  };
+  const digest = createHash("sha256");
+  const selected = options.keys ? new Set(options.keys) : undefined;
+  let rows: InputRow[];
+  try {
+    const bytes = await readFile(workbookPath);
+    digest.update(bytes).update(JSON.stringify([resolve(options.englishRoot), selected && [...selected].sort()]));
+    rows = inputRows(await readTranslationCells(bytes), selected, report);
+  } catch (error) {
+    issues.push({ code: "invalid_workbook", message: `无法读取回稿，请提供未加密的 .xlsx 文件。${error instanceof Error ? error.message : String(error)}`, fatal: true });
+    return report;
   }
-  const worksheet = workbook.worksheets[0];
-  if (!worksheet) {
-    return {
-      workbookPath: resolve(options.workbookPath), totalRows: 0, translatedRows: 0,
-      unchangedRows: 0, changes: [], issues, canApply: false, applied: false, writtenFiles: [],
-    };
+  if (!rows.length) return report;
+  const keys = new Set(rows.map(row => row.keyPath));
+  let source: ImportCatalog;
+  try {
+    source = typeof options.catalog === "function" ? await options.catalog([...keys]) : { entries: options.catalog };
+  } catch (error) {
+    issues.push({ code: "invalid_source", message: error instanceof Error ? error.message : String(error), fatal: true });
+    return report;
   }
-
-  // Only the original screenshot layout has a fourth column. Determine the
-  // format once per sheet so misplaced cells cannot override a row's Key Path.
-  const headers = text(worksheet.getCell(1, 3).value) === LEGACY_WORKBOOK_HEADERS[2]
-    ? LEGACY_WORKBOOK_HEADERS : WORKBOOK_HEADERS;
-  const keyColumn = headers.length;
-  const validHeaders = headers.every((header, index) => text(worksheet.getCell(1, index + 1).value) === header);
-  let hasExtraColumnContent = false;
-  worksheet.eachRow((row) => {
-    row.eachCell((cell, column) => {
-      if (column > keyColumn && cell.value != null && cell.value !== "") hasExtraColumnContent = true;
-    });
-  });
-  if (!validHeaders || hasExtraColumnContent) {
-    issues.push({
-      code: "invalid_headers",
-      row: 1,
-      message: `仅支持按顺序排列的三列（${WORKBOOK_HEADERS.join("、")}）或旧版四列（${LEGACY_WORKBOOK_HEADERS.join("、")}），不能添加其他列`,
-      fatal: true,
-    });
-  }
-
-  const seen = new Set<string>();
-  const changes: TranslationChange[] = [];
-  let unchangedRows = 0;
-  let totalRows = 0;
-
-  // Legacy screenshots can span blank continuation rows. actualRowCount excludes
-  // those rows and therefore is not the last physical row of the worksheet.
-  for (let rowNumber = 2; rowNumber <= worksheet.rowCount; rowNumber += 1) {
-    const chinese = text(worksheet.getCell(rowNumber, 1).value);
-    const english = text(worksheet.getCell(rowNumber, 2).value);
-    const keyPath = text(worksheet.getCell(rowNumber, keyColumn).value).trim();
-    if (!chinese && !english.trim() && !keyPath) continue;
-    totalRows += 1;
-
-    if (!keyPath) {
-      issues.push({ code: "invalid_key", row: rowNumber, message: "Key Path 不能为空", fatal: true });
-      continue;
+  digest.update(source.fingerprint ?? "");
+  if (source.issues?.length) {
+    const rowNumbers = new Map(rows.map(row => [row.keyPath, row.row]));
+    for (const issue of source.issues) {
+      issues.push({ ...issue, row: issue.row ?? (issue.keyPath ? rowNumbers.get(issue.keyPath) : undefined) });
     }
-    if (seen.has(keyPath)) {
-      issues.push({ code: "duplicate_key", keyPath, row: rowNumber, message: `回稿中 Key Path 重复：${keyPath}`, fatal: true });
-      continue;
-    }
-    seen.add(keyPath);
-
+  }
+  const catalog = catalogMap(source.entries, issues);
+  const invalid = new Set(issues.filter(issue => issue.fatal).map(issue => issue.keyPath));
+  const candidates: TranslationChange[] = [];
+  for (const input of rows) {
+    const { keyPath, row, chinese, english } = input;
+    if (invalid.has(keyPath)) continue;
     const expected = catalog.get(keyPath);
     if (!expected) {
-      issues.push({ code: "unknown_key", keyPath, row: rowNumber, message: `项目中不存在 Key Path：${keyPath}`, fatal: true });
-      continue;
-    }
-    if (chinese !== expected.chinese) {
-      issues.push({ code: "chinese_changed", keyPath, row: rowNumber, message: `中文列已被修改：${keyPath}`, fatal: true });
-      continue;
-    }
-    if (!english.trim() || english === chinese) {
-      unchangedRows += 1;
-      continue;
-    }
-    changes.push({
-      keyPath,
-      chinese,
-      english,
-      targetFile: expected.targetFile,
-      jsonPath: expected.jsonPath,
-      row: rowNumber,
-    });
-  }
-
-  for (const keyPath of catalog.keys()) {
-    if (!seen.has(keyPath)) {
-      issues.push({ code: "missing_key", keyPath, message: `回稿中缺少 Key Path：${keyPath}`, fatal: false });
+      issues.push({ code: "unknown_key", keyPath, row, message: `当前项目或会话中不存在 Key Path：${keyPath}`, fatal: true });
+    } else if (chinese !== expected.chinese) {
+      issues.push({ code: "chinese_changed", keyPath, row, message: `中文列与当前项目不一致：${keyPath}`, fatal: true });
+    } else if (!english.trim() || english === chinese) {
+      report.unchangedRows++;
+    } else {
+      const mismatch = messageMismatch(chinese, english);
+      if (mismatch) {
+        issues.push({ code: "message_mismatch", keyPath, row, message: `${keyPath} · ${mismatch}`, fatal: true });
+        continue;
+      }
+      candidates.push({ ...input, targetFile: expected.targetFile, jsonPath: expected.jsonPath });
     }
   }
-
-  const translatedTargets = new Map(changes.map((change) => [targetKey(change.targetFile), resolve(change.targetFile)]));
-  for (const targetFile of translatedTargets.values()) {
-    let valid = isJsonTarget(targetFile);
+  if (!selected && options.warnMissing !== false) {
+    for (const keyPath of catalog.keys()) {
+      if (!keys.has(keyPath)) issues.push({ code: "missing_key", keyPath, message: `回稿中缺少 Key Path：${keyPath}`, fatal: false });
+    }
+  }
+  const { staged, changes, alreadyCurrentRows } = await prepareTargets(options.englishRoot, candidates, catalog, issues, digest);
+  report.changes = changes;
+  report.alreadyCurrentRows = alreadyCurrentRows;
+  report.unchangedRows += alreadyCurrentRows;
+  report.translatedRows = changes.length;
+  report.addedRows = changes.filter(change => change.previousEnglish === undefined).length;
+  report.updatedRows = changes.length - report.addedRows;
+  report.targetFiles = staged.map(file => file.targetFile).sort();
+  report.previewId = digest.update(JSON.stringify(changes)).digest("hex");
+  if (options.previewId !== undefined && options.previewId !== report.previewId) {
+    issues.push({ code: "preview_changed", message: "预检后回稿、选区或语言包已变化，请重新预检并确认差异", fatal: true });
+  }
+  report.canApply = !issues.some(issue => issue.fatal);
+  if (options.apply && report.canApply) {
     try {
-      valid = valid && await targetIsInsideRealRoot(options.englishRoot, targetFile);
-    } catch {
-      valid = false;
-    }
-    if (!valid) {
-      issues.push({
-        code: "invalid_target",
-        message: `目标语言文件超出 en-us 目录：${targetFile}`,
-        fatal: true,
-      });
-    }
-  }
-
-  let canApply = !issues.some((issue) => issue.fatal);
-  let writtenFiles: string[] = [];
-  let applied = false;
-  if (options.apply && canApply) {
-    try {
-      writtenFiles = await writeChanges(changes, options.englishRoot, options.backup ?? true);
-      applied = true;
+      await commitTargets(options, staged, report.backupFiles, source.verifySources);
+      report.applied = true;
+      report.writtenFiles = report.targetFiles;
     } catch (error) {
-      issues.push({
-        code: "write_failed",
-        message: error instanceof Error ? error.message : String(error),
-        fatal: true,
-      });
-      canApply = false;
+      issues.push({ code: error instanceof PreviewChanged ? "preview_changed" : "write_failed",
+        message: error instanceof Error ? error.message : String(error), fatal: true });
+      report.canApply = false;
     }
   }
-
-  return {
-    workbookPath: resolve(options.workbookPath),
-    totalRows,
-    translatedRows: changes.length,
-    unchangedRows,
-    changes,
-    issues,
-    canApply,
-    applied,
-    writtenFiles,
-  };
+  return report;
 }

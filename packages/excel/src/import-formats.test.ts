@@ -38,6 +38,7 @@ it.each([{ headers: current, columns: 3 }, { headers: legacy, columns: 4 }])(
     if (old) sheet.addRow([]).height = 300;
     sheet.addRow(old ? ["保存", "Save", "待补拍", "orders.save"] : ["保存", "Save", "orders.save"]);
     if (old) {
+      sheet.mergeCells("C2:C3");
       const imageId = workbook.addImage({
         base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
         extension: "png",

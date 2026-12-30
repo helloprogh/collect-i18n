@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import ExcelJS from "exceljs";
-import { checkHtmlDestination, translationHtml, type HtmlRow } from "./html/export.js";
+import { checkHtmlDestination, writeTranslationHtml, type HtmlRow } from "./html/export.js";
 import { readScreenshot } from "./screenshots.js";
 import {
   WORKBOOK_HEADERS,
   WORKSHEET_NAME,
-  type WorkbookExportRow,
+  type ExportInput,
 } from "./types.js";
 
 const THIN_BORDER = {
@@ -17,7 +17,7 @@ const THIN_BORDER = {
   right: { style: "thin" },
 } as const;
 
-function validateRows(rows: WorkbookExportRow[]): void {
+function validateRows(rows: ExportInput[]): void {
   const seen = new Set<string>();
   for (const row of rows) {
     if (!row.keyPath || row.keyPath !== row.keyPath.trim()) {
@@ -47,14 +47,14 @@ export function htmlPathForWorkbook(outputPath: string): string {
 }
 
 export async function exportTranslationWorkbook(
-  rows: WorkbookExportRow[],
+  rows: ExportInput[],
   outputPath: string,
+  beforePublish?: (stagedWorkbook: string) => Promise<void>,
 ): Promise<{ outputPath: string; htmlPath: string; rowCount: number; imageCount: 0; htmlImageCount: number; stats: WorkbookStats }> {
   validateRows(rows);
   const resolvedOutput = resolve(outputPath);
   if (/\.html?$/i.test(resolvedOutput)) throw new Error("请指定 Excel 输出路径（.xlsx），HTML 会同步生成");
   const htmlPath = htmlPathForWorkbook(resolvedOutput);
-  const htmlRows: HtmlRow[] = [];
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "";
   workbook.lastModifiedBy = "";
@@ -116,28 +116,33 @@ export async function exportTranslationWorkbook(
     row.alignment = { vertical: "middle", wrapText: true };
     row.numFmt = "@";
     row.eachCell(cell => { cell.border = THIN_BORDER; });
+  }
 
-    const image = await readScreenshot(source);
-    let annotation = "";
-    if (image) {
-      stats.captured += 1;
-    } else if (!source.screenshotPath) {
-      if (source.deprecated) {
-        annotation = "词条废弃";
-      } else if (source.nonVisual) {
-        stats.nonVisual += 1;
-        annotation = "非可视";
-      } else if (source.deadKey) {
-        annotation = "死键";
-      } else if (source.manualReason === "unresolved_dynamic_source") {
-        stats.dynamic += 1;
-        annotation = "动态键";
-      } else if (source.manualReason) {
-        stats.manual += 1;
-        annotation = "人工";
+  async function* htmlRows(): AsyncGenerator<HtmlRow> {
+    for (const source of orderedRows) {
+      const { chinese, keyPath } = source;
+      const image = await readScreenshot(source);
+      let annotation = "";
+      if (image) {
+        stats.captured += 1;
+      } else if (!source.screenshotPath) {
+        if (source.deprecated) {
+          annotation = "词条废弃";
+        } else if (source.nonVisual) {
+          stats.nonVisual += 1;
+          annotation = "非可视";
+        } else if (source.deadKey) {
+          annotation = "死键";
+        } else if (source.manualReason === "unresolved_dynamic_source") {
+          stats.dynamic += 1;
+          annotation = "动态键";
+        } else if (source.manualReason) {
+          stats.manual += 1;
+          annotation = "人工";
+        }
       }
+      yield { chinese, english: chinese, keyPath, annotation, image };
     }
-    htmlRows.push({ chinese, english: chinese, keyPath, annotation, image });
   }
   worksheet.autoFilter = { from: "A1", to: `C${worksheet.rowCount}` };
   await mkdir(dirname(resolvedOutput), { recursive: true });
@@ -147,10 +152,14 @@ export async function exportTranslationWorkbook(
   const previousHtml = temporaryHtml + ".previous";
   try {
     await workbook.xlsx.writeFile(temporary);
-    await writeFile(temporaryHtml, translationHtml(htmlRows), { flag: "wx", mode: 0o600 });
+    await writeTranslationHtml(temporaryHtml, orderedRows.length, htmlRows());
     // Stage both files first. If Excel has the workbook locked, restore the
     // previous HTML too, so a failed re-export cannot mix two sessions.
     const replacing = await checkHtmlDestination(htmlPath);
+    if (replacing && stats.captured < rows.filter(row => row.screenshotPath).length) {
+      throw new Error(`部分已采集原图丢失，已保护原有导出。可用 artifacts --session <id> --restore-from "${htmlPath}" 恢复，或另选导出路径`);
+    }
+    await beforePublish?.(temporary);
     if (replacing) await rename(htmlPath, previousHtml);
     let publishedHtml = false;
     try {

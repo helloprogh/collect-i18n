@@ -17,6 +17,8 @@
     "test": "vitest run --root ../.. packages/excel/src"
   },
   "dependencies": {
+    "@collect-i18n/analyzer": "workspace:*",
+    "@intlify/message-compiler": "11.4.7",
     "exceljs": "^4.4.0",
     "jszip": "^3.10.1"
   },

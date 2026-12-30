@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import { createStableId, type LocaleKey } from '@collect-i18n/core'
 import fg from 'fast-glob'
+import { parseLocaleDocument } from './locale-json.js'
 
 import type {
   AnalysisDiagnostic,
@@ -74,6 +76,9 @@ function localeFileFromPath(
 export interface DiscoverLocaleFilesOptions {
   projectRoot: string
   roots?: string[]
+  /** Explicit import scopes are directory names, even when they contain glob syntax. */
+  literalRoots?: boolean
+  followSymbolicLinks?: boolean
 }
 
 /** Discover locale JSON by directory identity, independent of nesting depth. */
@@ -83,7 +88,7 @@ export async function discoverLocaleFiles(
   const projectRoot = path.resolve(options.projectRoot)
   const patterns = options.roots?.length
     ? options.roots.map(
-        (root) => `${portable(root).replace(/\/$/, '')}/**/*.json`,
+        (root) => `${(options.literalRoots ? fg.convertPathToPattern(root) : portable(root)).replace(/\/$/, '')}/**/*.json`,
       )
     : ['**/*.json']
   const files = await fg(patterns, {
@@ -91,6 +96,7 @@ export async function discoverLocaleFiles(
     cwd: projectRoot,
     onlyFiles: true,
     unique: true,
+    followSymbolicLinks: options.followSymbolicLinks ?? true,
     ignore: ignoredDirectories,
   })
 
@@ -198,39 +204,54 @@ interface LocaleLeaf {
   path: string[]
   keyPath: string
   value: string
+  /** Depth 0 means the document itself is an array. Numeric object keys stay objects. */
+  arrayDepths: number[]
 }
 
 function collectLocaleLeaves(input: unknown): LocaleLeaf[] {
   const leaves: LocaleLeaf[] = []
 
-  const visit = (value: unknown, currentPath: string[]): void => {
+  const visit = (value: unknown, currentPath: string[], arrayDepths: number[]): void => {
     if (typeof value === 'string') {
       if (currentPath.length > 0) {
         leaves.push({
           path: currentPath,
           keyPath: currentPath.join('.'),
           value,
+          arrayDepths,
         })
       }
       return
     }
 
     if (Array.isArray(value)) {
+      const depths = [...arrayDepths, currentPath.length]
       value.forEach((child, index) => {
-        visit(child, [...currentPath, String(index)])
+        visit(child, [...currentPath, String(index)], depths)
       })
       return
     }
 
     if (value !== null && typeof value === 'object') {
       for (const [key, child] of Object.entries(value)) {
-        visit(child, [...currentPath, key])
+        visit(child, [...currentPath, key], arrayDepths)
       }
     }
   }
 
-  visit(input, [])
+  visit(input, [], [])
   return leaves
+}
+
+/** The import path needs exact JSON segments (including literal dots),
+ * container shapes and the bytes that were actually checked. */
+export async function readLocaleSource(file: LocaleFile) {
+  const bytes = await readFile(file.absolutePath)
+  const { value: content } = parseLocaleDocument(bytes.toString('utf8'))
+  return {
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    leaves: collectLocaleLeaves(content),
+  }
 }
 
 function leafMapKey(jsonPath: readonly string[]): string {
@@ -243,7 +264,7 @@ async function parseLocaleFile(
 ): Promise<LocaleLeaf[]> {
   let parsed: unknown
   try {
-    parsed = JSON.parse(await readFile(file.absolutePath, 'utf8')) as unknown
+    parsed = JSON.parse((await readFile(file.absolutePath, 'utf8')).replace(/^\uFEFF/, '')) as unknown
   } catch (error) {
     diagnostics.push({
       code: 'invalid_json',
@@ -273,6 +294,7 @@ async function parseLocaleFile(
 export interface BuildLocaleCatalogOptions extends DiscoverLocaleFilesOptions {
   sourceLocale?: 'zh-cn' | 'en-us'
   targetLocale?: 'zh-cn' | 'en-us'
+  sourceOnly?: boolean
 }
 
 export async function buildLocaleCatalog(
@@ -285,7 +307,7 @@ export async function buildLocaleCatalog(
   const parsed = new Map<string, LocaleLeaf[]>()
 
   await Promise.all(
-    files.map(async (file) => {
+    files.filter(file => !options.sourceOnly || file.locale === sourceLocale).map(async (file) => {
       parsed.set(file.absolutePath, await parseLocaleFile(file, diagnostics))
     }),
   )

@@ -9,12 +9,16 @@ export interface LocaleCatalogEntry {
   targetFile: string;
   /** Nested JSON property path inside targetFile. */
   jsonPath: string[];
+  /** Array container depths in the source, preserving numeric object keys. */
+  arrayDepths?: number[];
+  /** Optional narrower per-locale boundary for multi-package projects. */
+  targetRoot?: string;
   screenshotPath?: string;
   /** SHA-256 captured with the evidence; verified again before embedding in the offline HTML. */
   screenshotSha256?: string;
 }
 
-export interface WorkbookExportRow extends Omit<LocaleCatalogEntry, "targetFile"> {
+export interface ExportInput extends Omit<LocaleCatalogEntry, "targetFile"> {
   targetFile?: string;
   english?: string;
   /** Deprecated rows follow dead keys at the end of both exports. */
@@ -27,6 +31,11 @@ export interface WorkbookExportRow extends Omit<LocaleCatalogEntry, "targetFile"
   manualReason?: string;
 }
 
+/** A catalog row that can also be re-used for import. */
+export interface WorkbookExportRow extends ExportInput {
+  targetFile: string;
+}
+
 export type ImportIssueCode =
   | "invalid_workbook"
   | "invalid_headers"
@@ -36,6 +45,11 @@ export type ImportIssueCode =
   | "chinese_changed"
   | "invalid_key"
   | "invalid_target"
+  | "invalid_cell"
+  | "invalid_source"
+  | "snapshot_changed"
+  | "message_mismatch"
+  | "preview_changed"
   | "write_failed";
 
 export interface ImportIssue {
@@ -53,6 +67,7 @@ export interface TranslationChange {
   targetFile: string;
   jsonPath: string[];
   row: number;
+  previousEnglish?: string;
 }
 
 export interface WorkbookImportReport {
@@ -60,6 +75,13 @@ export interface WorkbookImportReport {
   totalRows: number;
   translatedRows: number;
   unchangedRows: number;
+  ignoredRows: number;
+  alreadyCurrentRows: number;
+  addedRows: number;
+  updatedRows: number;
+  targetFiles: string[];
+  backupFiles: string[];
+  previewId: string;
   changes: TranslationChange[];
   issues: ImportIssue[];
   canApply: boolean;
@@ -67,10 +89,22 @@ export interface WorkbookImportReport {
   writtenFiles: string[];
 }
 
+export interface ImportCatalog {
+  entries: LocaleCatalogEntry[];
+  issues?: ImportIssue[];
+  /** Immutable source bytes + target mappings included in the preview. */
+  fingerprint?: string;
+  verifySources?: () => Promise<void>;
+}
+
 export interface ImportWorkbookOptions {
   workbookPath: string;
-  catalog: LocaleCatalogEntry[];
+  catalog: LocaleCatalogEntry[] | ((keys: string[]) => Promise<ImportCatalog>);
   englishRoot: string;
   apply?: boolean;
   backup?: boolean;
+  backupRoot?: string;
+  previewId?: string;
+  keys?: string[];
+  warnMissing?: boolean;
 }

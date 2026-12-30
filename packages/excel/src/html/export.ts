@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { lstat, open } from "node:fs/promises";
+import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
 import { viewerScript } from "./interactions.js";
 import { styles } from "./styles.js";
 
@@ -36,39 +39,57 @@ export async function checkHtmlDestination(file: string): Promise<boolean> {
   throw new Error(`同名 HTML 已存在且不属于本工具，请更换 Excel 输出路径：${file}`);
 }
 
+/** One data URL per line in the exported table. Never run viewer scripts or
+ * use text, labels or paths from an HTML file to identify a screenshot. */
+export async function* embeddedPngs(file: string) {
+  if (!await checkHtmlDestination(file)) throw new Error(`未找到截图 HTML：${file}`);
+  const input = createReadStream(file, { encoding: "latin1" });
+  const rows = createInterface({ input, crlfDelay: Infinity });
+  const prefix = 'src="data:image/png;base64,';
+  try {
+    for await (const line of rows) {
+      const start = line.indexOf(prefix);
+      if (start === -1) continue;
+      const data = start + prefix.length;
+      const end = line.indexOf('"', data);
+      if (end > data) yield Buffer.from(line.slice(data, end), "base64");
+    }
+  } finally {
+    rows.close();
+    input.destroy();
+  }
+}
+
 function escape(text: string): string {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 
-function tableRow(row: HtmlRow, index: number): string {
+function tableRow(row: HtmlRow, index: number): Buffer {
   const { image } = row;
   const key = escape(row.keyPath);
-  const shot = image
-    ? `<button type="button" tabindex="-1" class="shot" title="单击选格，双击查看原图" aria-label="双击查看 ${key} 原图"><img draggable="false" src="data:image/${image.extension};base64,${image.base64}" alt="${key}" data-width="${image.width}" data-height="${image.height}" data-ext="${image.extension}"><span aria-hidden="true"><svg><use href="#expand"/></svg></span></button>`
-    : escape(row.annotation);
-  const cells = [escape(row.chinese), escape(row.english), shot, `<code>${key}</code>`];
-  return `<tr><th scope="row" data-row="${index}" title="选择第 ${index} 条">${String(index).padStart(2, "0")}</th>` +
-    cells.map((cell, c) => `<td data-r="${index}" data-c="${c}">${cell}</td>`).join("") + "</tr>\n";
+  const cell = (column: number) => `<td data-r="${index}" data-c="${column}">`;
+  const start = `<tr><th scope="row" data-row="${index}" title="选择第 ${index} 条">${String(index).padStart(2, "0")}</th>` +
+    `${cell(0)}${escape(row.chinese)}</td>${cell(1)}${escape(row.english)}</td>${cell(2)}`;
+  const end = `</td>${cell(3)}<code>${key}</code></td></tr>\n`;
+  if (!image) return Buffer.from(start + escape(row.annotation) + end);
+  // Keep the large ASCII payload separate from the UTF-16 Chinese labels.
+  const before = Buffer.from(start + `<button type="button" tabindex="-1" class="shot" title="单击选格，双击查看原图" aria-label="双击查看 ${key} 原图"><img draggable="false" src="data:image/${image.extension};base64,`);
+  const after = Buffer.from(`" alt="${key}" data-width="${image.width}" data-height="${image.height}" data-ext="${image.extension}"><span aria-hidden="true"><svg><use href="#expand"/></svg></span></button>` + end);
+  const output = Buffer.allocUnsafe(before.length + image.base64.length + after.length);
+  before.copy(output);
+  output.write(image.base64, before.length, "ascii");
+  after.copy(output, before.length + image.base64.length);
+  return output;
 }
 
-// Emit one logical row at a time. Keep image data out of JavaScript and
-// avoid a second workbook-sized string for large collections.
-export function* translationHtml(rows: HtmlRow[]): Generator<string> {
-  const resolutions = new Set<string>();
-  let imageCount = 0;
-  for (const { image } of rows) {
-    if (image) {
-      imageCount++;
-      resolutions.add(`${image.width} × ${image.height}`);
-    }
-  }
+function htmlHeader(total: number, imageCount: number, resolutions: Set<string>) {
   const resolution = resolutions.size === 1 ? `原图 ${[...resolutions][0]} px` : "保留原始尺寸";
   const columnHeaders = HTML_HEADERS.map((name, c) =>
     `<th data-r="0" data-c="${c}" scope="col" tabindex="0" title="选择${name}列"><span class="heading"><i>${"ABCD"[c]}</i><span>${name}</span>${c === 2 ? '<svg><use href="#imageIcon"/></svg>' : ""}</span></th>`,
   ).join("\n");
 
-  yield `${signature}
+  return `${signature}
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -88,7 +109,7 @@ export function* translationHtml(rows: HtmlRow[]): Generator<string> {
 <main>
 <header>
 <div class="brand"><span class="logo"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M3 10V6a3 3 0 0 1 3-3h4m8 0h4a3 3 0 0 1 3 3v4m0 8v4a3 3 0 0 1-3 3h-4m-8 0H6a3 3 0 0 1-3-3v-4M9 11h10v6H9z"/></svg></span><div><small>COLLECT I18N</small><h1>翻译词条与截图</h1></div></div>
-<div class="stats"><span><strong>${rows.length}</strong> 个词条</span><i></i><span><strong>${imageCount}</strong> 张截图</span>${imageCount ? `<i></i><span class="resolution">${resolution}</span>` : ""}</div>
+<div class="stats"><span><strong>${total}</strong> 个词条</span><i></i><span><strong>${imageCount}</strong> 张截图</span>${imageCount ? `<i></i><span class="resolution">${resolution}</span>` : ""}</div>
 </header>
 <section class="tools" aria-label="表格工具">
 <div class="legend" ${imageCount ? "" : 'style="display:none"'}>预览大小<div class="size" role="group" aria-label="截图预览大小"><button data-w="144" aria-pressed="false">小</button><button data-w="208" aria-pressed="true">中</button><button data-w="320" aria-pressed="false">大</button></div><span id="dimensions" class="thin"></span></div>
@@ -102,10 +123,10 @@ export function* translationHtml(rows: HtmlRow[]): Generator<string> {
 <colgroup><col style="width:54px"><col><col><col style="width:calc(var(--shot) + 66px)"><col style="width:24%"></colgroup>
 <thead><tr><th id="corner" tabindex="0" aria-label="选择整表" title="选择整表"><svg><use href="#gridIcon"/></svg></th>
 ${columnHeaders}
-</tr></thead>
-<tbody>`;
-  for (let i = 0; i < rows.length; i++) yield tableRow(rows[i]!, i + 1);
-  yield `</tbody>
+</tr></thead>`;
+}
+
+const footer = `</tbody>
 </table></div>
 <footer><output id="statusText" aria-live="polite"></output><span class="help">单击选格，按住 <kbd>Shift</kbd> 点选另一角，双击截图查看原图。按 <kbd id="shortcut">Ctrl + C</kbd> 复制。</span></footer>
 </main>
@@ -119,4 +140,33 @@ ${columnHeaders}
 </dialog>
 <script>${viewerScript}</script>
 </body></html>`;
+
+/** Overlap file reads and writes with a single row of read-ahead. Leave space at the top for the
+ * final image count and dimensions, which are known only after verifying
+ * and streaming the actual images. The temporary file is published later. */
+export async function writeTranslationHtml(path: string, total: number, rows: AsyncIterable<HtmlRow>) {
+  const file = await open(path, "wx", 0o600);
+  try {
+    const resolutions = new Set<string>();
+    let count = 0;
+    const reserved = Buffer.byteLength(htmlHeader(total, 0, resolutions)) + 256;
+    await file.writeFile(Buffer.alloc(reserved, 32));
+    await file.writeFile("<tbody>");
+    let index = 0;
+    for await (const row of Readable.from(rows, { highWaterMark: 1 })) {
+      if (row.image) {
+        count++;
+        resolutions.add(`${row.image.width} × ${row.image.height}`);
+      }
+      await file.writeFile(tableRow(row, ++index));
+    }
+    await file.writeFile(footer);
+    const header = Buffer.from(htmlHeader(total, count, resolutions));
+    if (header.length > reserved || index !== total) throw new Error("HTML 导出统计与写入行不一致");
+    for (let offset = 0; offset < header.length;) {
+      const { bytesWritten } = await file.write(header, offset, header.length - offset, offset);
+      if (!bytesWritten) throw new Error("HTML 文件头写入失败");
+      offset += bytesWritten;
+    }
+  } finally { await file.close(); }
 }

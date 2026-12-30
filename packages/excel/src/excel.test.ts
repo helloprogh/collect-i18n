@@ -137,6 +137,18 @@ describe("translation workbook export", () => {
     expect(await readFile(exported.htmlPath, "utf8")).toContain(ONE_PIXEL_PNG.toString("base64"));
   });
 
+  it("keeps an in-place return and its original HTML if the pre-publication check fails", async () => {
+    const item = await fixture();
+    const original = await exportTranslationWorkbook(item.catalog, item.workbookPath);
+    const prior = await readFile(original.htmlPath);
+    await expect(exportTranslationWorkbook(item.catalog.slice(1), item.workbookPath, async () => {
+      await writeFile(item.workbookPath, "in-place return");
+      throw new Error("workbook changed");
+    })).rejects.toThrow("workbook changed");
+    expect(await readFile(original.htmlPath)).toEqual(prior);
+    expect(await readFile(item.workbookPath, "utf8")).toBe("in-place return");
+  });
+
   it("rejects duplicate keys and screenshots whose bytes do not match the extension", async () => {
     const item = await fixture();
     await expect(exportTranslationWorkbook(
