@@ -406,6 +406,10 @@ export const PlanStepSchema = z.discriminatedUnion('type', [
     type: z.literal('waitForMockPending'), id: MockRuleSchema.shape.id, timeoutMs: PlanTargetStepSchema.shape.timeoutMs,
   }).strict(),
   z.object({ type: z.literal('explore'), maxSteps: z.number().int().min(1).max(60).optional() }).strict(),
+  z.object({
+    type: z.literal('extendTimer'), fromMs: z.number().int().min(50).max(5_000),
+    toMs: z.number().int().min(51).max(10_000),
+  }).strict().refine(step => step.toMs > step.fromMs, 'extendTimer must increase the original delay'),
   z.object({ type: z.literal('wait'), milliseconds: z.number().int().min(0).max(5_000) }).strict(),
   z.object({ type: z.literal('waitForKey'), key: z.string().min(1).max(500), timeoutMs: z.number().int().min(100).max(60_000).optional() }).strict(),
   z.object({ type: z.literal('waitForText'), text: z.string().min(1).max(500), timeoutMs: z.number().int().min(100).max(30_000).optional() }).strict(),
@@ -432,6 +436,17 @@ export const TriggerPlanSchema = z.object({
   plan.steps.forEach((step, index) => {
     const checkpoint = step.type === 'capture' || step.type.startsWith('wait')
     const issue = (message: string) => ctx.addIssue({ code: 'custom', path: ['steps', index], message })
+    if (step.type === 'extendTimer') {
+      if (plan.steps.slice(0, index).some(s => s.type === 'extendTimer' || s.type === 'capture')) {
+        issue('Use extendTimer only once, before the first capture')
+      }
+      const capture = plan.steps.findIndex(s => s.type === 'capture')
+      const actions = plan.steps.slice(index + 1, capture)
+      if (capture < 0 || !actions.some(s => !s.type.startsWith('wait')) ||
+          actions.some(s => ['goto', 'reload', 'explore'].includes(s.type))) {
+        issue('extendTimer requires a same-page interaction followed by capture')
+      }
+    }
     if (pressedAt !== undefined) {
       if (step.type === 'mouseUp') pressedAt = undefined
       else if (!checkpoint && step.type !== 'mouseMove') issue(`${step.type} is not allowed while the mouse is held`)

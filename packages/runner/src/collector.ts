@@ -5,6 +5,7 @@ import type { BrowserContext, ConsoleMessage, Locator, Page, Route } from "playw
 import { isClipboardStep, PlanClipboard } from "./clipboard.js";
 import { browserLaunchOptions, playwrightModule } from "./browser.js";
 import { bounded } from "./timeout.js";
+import { extendNextTimer } from "./timer.js";
 import { nextInteraction, type SweepOptions } from "./sweep.js";
 import { moveHeldMouse, performGesture } from "./gestures.js";
 import { matchMock } from "./mock-match.js";
@@ -71,6 +72,9 @@ export interface RuntimeTargetSnapshot {
   route: string;
   rect: { x: number; y: number; width: number; height: number };
 }
+
+/** Document-local identity is used only while verifying a live frame. */
+type LiveTarget = RuntimeTargetSnapshot & { markerId?: string };
 
 export interface CollectedEvidence extends RuntimeTargetSnapshot {
   screenshotPath: string;
@@ -204,6 +208,7 @@ export function captureMarkerSpec(
 interface RuntimeMarkerTarget {
   key: string;
   kind: "marker";
+  markerId?: string;
   attribute?: string;
   text: string;
   visible: boolean;
@@ -219,7 +224,7 @@ type RuntimeWindow = Window & {
   __COLLECT_I18N_SETUP__?: "factory-loaded" | "factory-failed" | "missing-export" | "attach-failed";
   __COLLECT_I18N_SETUP_ERROR__?: string;
   __COLLECT_I18N__?: {
-    targets?: (key?: string) => RuntimeMarkerTarget[];
+    targets?: (key?: string, track?: boolean) => RuntimeMarkerTarget[];
     containsTextTarget?: (root: Element, key: string, rect: RuntimeTargetSnapshot["rect"]) => boolean;
     getSnapshot?: () => Array<{
       key?: string;
@@ -477,6 +482,7 @@ export type CollectorErrorCode =
   | "locale_mismatch"
   | "key_not_found"
   | "mock_not_matched"
+  | "timer_not_matched"
   | "plan_step_failed"
   | "target_out_of_viewport"
   | "loading_overlay_timeout"
@@ -509,6 +515,8 @@ export function collectorErrorCode(error: unknown): CollectorErrorCode | undefin
   return error instanceof CollectorError ? error.code : undefined;
 }
 
+type LoadingRect = RuntimeTargetSnapshot["rect"] & { spinner?: boolean };
+
 /**
  * One snapshot of the loading-overlay state around a capture (F2/F3/F4):
  * - frameBlocked: any visible loading overlay is painted anywhere in the
@@ -523,7 +531,20 @@ export interface FrameLoadingSample {
   targetBlocked: boolean;
   targetBlockedPoints: number;
   targetSampledPoints: number;
-  overlayRects: Array<{ x: number; y: number; width: number; height: number }>;
+  overlayRects: LoadingRect[];
+}
+
+/** A rotating square glyph changes its axis-aligned bounds every frame.
+ * Only tolerate that motion for an existing small spinner whose center
+ * stays fixed, well outside the target. Masks still use exact rectangles. */
+function sameOverlayIn(rect: LoadingRect, previous: LoadingRect[], target: RuntimeTargetSnapshot["rect"]) {
+  if (sameRectIn(rect, previous)) return true;
+  const separate = (box: LoadingRect) => box.spinner && Math.max(box.width, box.height) <= 64 &&
+    (box.x + box.width < target.x - 4 || box.y + box.height < target.y - 4 ||
+      box.x > target.x + target.width + 4 || box.y > target.y + target.height + 4);
+  return separate(rect) && previous.some(box => separate(box) &&
+    Math.abs(rect.x + rect.width / 2 - box.x - box.width / 2) <= 1 &&
+    Math.abs(rect.y + rect.height / 2 - box.y - box.height / 2) <= 1);
 }
 
 function sameRectIn(
@@ -1048,6 +1069,7 @@ export class BrowserCollector {
     const executingPage = this.activePage;
     const clipboardStep = plan.steps.findIndex(isClipboardStep);
     let clipboard: PlanClipboard | undefined;
+    let releaseTimer: Awaited<ReturnType<typeof extendNextTimer>> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadlineMs = this.options.planTimeoutMs ?? 90_000;
     // Leave time for releasing inputs and finishing the primary task.
@@ -1060,6 +1082,7 @@ export class BrowserCollector {
     let heldPoint: { x: number; y: number } | undefined;
     let heldKey: string | undefined;
     let primaryFrame: VerifiedFrame | undefined;
+    let lastWait: { index: number; target: LiveTarget } | undefined;
     let pendingRequest: MockRequest | undefined;
     let frameRequest: MockRequest | undefined;
     let closingPage: Promise<void> | undefined;
@@ -1067,7 +1090,7 @@ export class BrowserCollector {
     // on release only qualifies for the terminal interaction.
     const finalInteraction = plan.steps.findLastIndex(step =>
       step.type !== "capture" && !(step.type === "waitForKey" && step.key === plan.targetKey));
-    const checkpoint = async (primary: boolean, pending?: MockRequest) => {
+    const checkpoint = async (primary: boolean, pending?: MockRequest, located?: LiveTarget) => {
       this.assertSameOrigin(executingPage);
       // Normal checkpoints may precede a later required request. A loading
       // checkpoint may defer verification only for its exact in-flight mock.
@@ -1078,7 +1101,10 @@ export class BrowserCollector {
         }
       } else if (!this.requiredMocksReady()) return;
       if (primary && !primaryFrame) {
-        const [target] = await this.captureVisibleTargets([plan.targetKey], executingPage);
+        // A direct waitForKey → capture already has a tracked live node.
+        // Revalidate it at the paint gates without a second full-page scan.
+        const target = located?.markerId && located.key === plan.targetKey
+          ? located : (await this.captureVisibleTargets([plan.targetKey], executingPage))[0];
         if (target) {
           primaryFrame = await this.renderFrame(target, source, plan, !!pending);
           if (pending && pending.state !== "pending") throw new CollectorError("mock_not_matched",
@@ -1236,15 +1262,24 @@ export class BrowserCollector {
             }
             break;
           }
+          case "extendTimer":
+            releaseTimer = await extendNextTimer(executingPage, step.fromMs, step.toMs);
+            break;
           case "wait": await this.activePage.waitForTimeout(step.milliseconds); break;
           case "waitForKey":
             if (!primaryFrame || index <= finalInteraction || step.key !== plan.targetKey) {
-              await this.waitForKey(step.key, step.timeoutMs, executingPage, !heldPoint && !heldKey);
+              lastWait = { index, target: await this.waitForKey(step.key, step.timeoutMs, executingPage, !heldPoint && !heldKey) };
             }
             break;
           case "waitForText": await this.activePage.getByText(stripInlineMarkers(step.text)).first().waitFor({ state: "visible", timeout: step.timeoutMs }); break;
           case "capture":
-            await checkpoint(true, pendingRequest);
+            if (releaseTimer) {
+              const release = releaseTimer;
+              releaseTimer = undefined;
+              if (!await release()) throw new CollectorError("timer_not_matched",
+                "未命中指定的 setTimeout，请核对触发动作和源码中的延时");
+            }
+            await checkpoint(true, pendingRequest, lastWait?.index === index - 1 ? lastWait.target : undefined);
             pendingRequest = undefined;
             break;
           case "reload":
@@ -1311,6 +1346,7 @@ export class BrowserCollector {
       // Release on the original page, with mocks still installed in case
       // pointerup commits the drop. Never carry a press across plans.
       if (closingPage) await closingPage;
+      if (releaseTimer) await releaseTimer().catch(() => undefined);
       if (heldPoint && !executingPage.isClosed()) {
         await executingPage.mouse.up().catch(() => executingPage.close().catch(() => undefined));
       }
@@ -1486,7 +1522,7 @@ export class BrowserCollector {
     }, selectChinese), 3_000, "检查界面语言超时");
   }
 
-  private async verifyCaptureFrame(expected: RuntimeTargetSnapshot): Promise<void> {
+  private async verifyCaptureFrame(expected: LiveTarget): Promise<void> {
     const target = await this.liveTarget(expected.key, expected);
     const catalog = this.options.sourceTexts;
     if (!catalog) return;
@@ -1495,9 +1531,6 @@ export class BrowserCollector {
       throw new CollectorError("locale_mismatch",
         `${issue}，已跳过截图。请核对语言偏好，或用交互计划切换至简体中文后重试。`,
         { key: target.key });
-    }
-    if (target.text !== expected.text) {
-      throw new CollectorError("target_changed", `截图时界面文案发生变化，已跳过 ${target.key}`, { key: target.key });
     }
   }
 
@@ -1714,7 +1747,7 @@ export class BrowserCollector {
           const top = document.elementFromPoint(point.x, point.y);
           if (isLoadingAt(top)) targetBlockedPoints += 1;
         }
-        const overlayRects: Array<{ x: number; y: number; width: number; height: number }> = [];
+        const overlayRects: LoadingRect[] = [];
         for (const selector of selectorsList) {
           for (const element of document.querySelectorAll<HTMLElement>(selector)) {
             const box = element.getBoundingClientRect();
@@ -1723,7 +1756,8 @@ export class BrowserCollector {
             const clippedWidth = Math.min(innerWidth, box.x + box.width) - clippedX;
             const clippedHeight = Math.min(innerHeight, box.y + box.height) - clippedY;
             if (clippedWidth > 0 && clippedHeight > 0) {
-              overlayRects.push({ x: clippedX, y: clippedY, width: clippedWidth, height: clippedHeight });
+              overlayRects.push({ x: clippedX, y: clippedY, width: clippedWidth, height: clippedHeight,
+                spinner: element.matches(".el-icon.is-loading") });
             }
           }
         }
@@ -1752,7 +1786,7 @@ export class BrowserCollector {
    * will capture.
    */
   private async drawMarkerAndSample(
-    target: RuntimeTargetSnapshot,
+    target: LiveTarget,
     marker: CaptureMarkerSpec,
     loadingKey?: string,
   ): Promise<FrameLoadingSample> {
@@ -1859,10 +1893,11 @@ export class BrowserCollector {
         await new Promise<void>((resolveFrame) => {
           requestAnimationFrame(() => requestAnimationFrame(() => resolveFrame()));
         });
-        const live = (collector?.targets?.(target.key) ?? []).some(candidate => {
+        const live = (collector?.targets?.(target.key, true) ?? []).some(candidate => {
           const box = candidate.rect;
           return candidate.key === target.key && candidate.kind === "marker" && candidate.visible === true && box &&
-            candidate.attribute === target.attribute && (!attribute || candidate.text === target.text) &&
+            (!target.markerId || candidate.markerId === target.markerId) &&
+            candidate.attribute === target.attribute && candidate.text === target.text &&
             Math.abs(box.x - target.rect.x) <= 1 && Math.abs(box.y - target.rect.y) <= 1 &&
             Math.abs(box.width - target.rect.width) <= 1 && Math.abs(box.height - target.rect.height) <= 1;
         });
@@ -1881,7 +1916,7 @@ export class BrowserCollector {
           const top = document.elementFromPoint(point.x, point.y);
           if (isLoadingAt(top)) targetBlockedPoints += 1;
         }
-        const overlayRects: Array<{ x: number; y: number; width: number; height: number }> = [];
+        const overlayRects: LoadingRect[] = [];
         for (const selector of selectorsList) {
           for (const element of document.querySelectorAll<HTMLElement>(selector)) {
             const box = element.getBoundingClientRect();
@@ -1890,7 +1925,8 @@ export class BrowserCollector {
             const clippedWidth = Math.min(innerWidth, box.x + box.width) - clippedX;
             const clippedHeight = Math.min(innerHeight, box.y + box.height) - clippedY;
             if (clippedWidth > 0 && clippedHeight > 0) {
-              overlayRects.push({ x: clippedX, y: clippedY, width: clippedWidth, height: clippedHeight });
+              overlayRects.push({ x: clippedX, y: clippedY, width: clippedWidth, height: clippedHeight,
+                spinner: element.matches(".el-icon.is-loading") });
             }
           }
         }
@@ -1990,13 +2026,16 @@ export class BrowserCollector {
       if (currentUrl !== lastUrl) first = true
       const evaluation = page.evaluate(({ targetKey, initialize, allowFocus }) => {
         const collector = (window as RuntimeWindow).__COLLECT_I18N__
-        if (initialize) collector?.rescan?.(document)
         const intersectsViewport = (rect: { x: number; y: number; width: number; height: number }) =>
           rect.width > 0 && rect.height > 0 && rect.x < innerWidth && rect.y < innerHeight &&
           rect.x + rect.width > 0 && rect.y + rect.height > 0
-        const visible = () => collector?.targets?.(targetKey)?.find(item =>
+        const visible = () => collector?.targets?.(targetKey, true)?.find(item =>
           item.key === targetKey && item.kind === "marker" && item.visible === true && item.rect && intersectsViewport(item.rect))
         let candidate = visible()
+        if (!candidate && initialize) {
+          collector?.rescan?.(document)
+          candidate = visible()
+        }
         // Scrolling an already visible trigger can close hover-only UI or
         // displace the dialog an operator just opened in manual mode.
         if (!candidate && initialize && allowFocus && collector?.focus) {
@@ -2007,6 +2046,7 @@ export class BrowserCollector {
           return {
             key: candidate.key ?? targetKey,
             binding: candidate.kind,
+            ...(candidate.markerId ? { markerId: candidate.markerId } : {}),
             ...(candidate.attribute ? { attribute: candidate.attribute } : {}),
             text: candidate.text ?? '',
             route: location.href,
@@ -2030,7 +2070,9 @@ export class BrowserCollector {
       if (snapshot) return snapshot
       first = false
       lastUrl = currentUrl
-      await new Promise((done) => setTimeout(done, 125))
+      // A short first polling window catches transient toasts and lazy
+      // loading text before returning to the lower-frequency long wait.
+      await new Promise((done) => setTimeout(done, Date.now() - startedAt < 500 ? 30 : 125))
     }
     throw new CollectorError('key_not_found', `Timed out waiting for i18n key: ${key}`, { key })
   }
@@ -2038,24 +2080,26 @@ export class BrowserCollector {
   async captureVisibleTargets(
     keys: readonly string[],
     page: Page = this.activePage,
-  ): Promise<RuntimeTargetSnapshot[]> {
+    rescan = true,
+  ): Promise<LiveTarget[]> {
     this.assertSameOrigin(page)
     const targetKeys = [...new Set(keys)].slice(0, 500)
     if (!targetKeys.length) return []
-    const evaluation = page.evaluate(({ targetKeys }) => {
+    const evaluation = page.evaluate(({ targetKeys, rescan }) => {
       const collector = (window as RuntimeWindow).__COLLECT_I18N__
-      collector?.rescan?.(document)
+      if (rescan) collector?.rescan?.(document)
       const inViewport = (rect: { x: number; y: number; width: number; height: number }) =>
         rect.width > 0 && rect.height > 0 && rect.x < innerWidth && rect.y < innerHeight &&
         rect.x + rect.width > 0 && rect.y + rect.height > 0
-      const result: RuntimeTargetSnapshot[] = []
+      const result: LiveTarget[] = []
       for (const key of targetKeys) {
-        const candidate = (collector?.targets?.(key) ?? []).find(item =>
+        const candidate = (collector?.targets?.(key, true) ?? []).find(item =>
           item.key === key && item.kind === "marker" && item.rect && item.visible === true && inViewport(item.rect))
         if (!candidate?.rect) continue
         result.push({
           key,
           binding: candidate.kind,
+          ...(candidate.markerId ? { markerId: candidate.markerId } : {}),
           ...(candidate.attribute ? { attribute: candidate.attribute } : {}),
           text: candidate.text ?? '',
           route: location.href,
@@ -2063,7 +2107,7 @@ export class BrowserCollector {
         })
       }
       return result
-    }, { targetKeys })
+    }, { targetKeys, rescan })
     return bounded(evaluation, 4_000, 'Page became unresponsive while locating i18n keys in batch')
   }
 
@@ -2101,14 +2145,17 @@ export class BrowserCollector {
     return results;
   }
 
-  private async liveTarget(key: string, expected?: RuntimeTargetSnapshot): Promise<RuntimeTargetSnapshot> {
-    const [target] = await this.captureVisibleTargets([key]);
+  private async liveTarget(key: string, expected?: LiveTarget): Promise<LiveTarget> {
+    // Once located, targets() flushes the mutation observer and reads live
+    // geometry, form values and text. Avoid walking the full DOM again at
+    // every paint gate. Keep the full scan for discovery and older runtimes.
+    const [target] = await this.captureVisibleTargets([key], this.activePage, !expected?.markerId);
     if (!target) {
       throw new CollectorError("key_not_found", `No visible live marker for i18n key: ${key}`, { key });
     }
-    if (expected && (target.attribute !== expected.attribute ||
-        (expected.attribute && target.text !== expected.text))) {
-      throw new CollectorError("target_changed", `Live attribute changed while capturing i18n key: ${key}`, { key });
+    if (expected && (target.attribute !== expected.attribute || target.text !== expected.text ||
+        (expected.markerId && target.markerId !== expected.markerId))) {
+      throw new CollectorError("target_changed", `Live marker or text changed while capturing i18n key: ${key}`, { key });
     }
     if (expected && (target.route !== expected.route || !sameRectIn(target.rect, [expected.rect]))) {
       throw new CollectorError("target_changed", `Live marker moved while capturing i18n key: ${key}`, { key });
@@ -2121,18 +2168,7 @@ export class BrowserCollector {
   ): Promise<Array<{ key: string; evidence?: CollectedEvidence; rejected?: string }>> {
     const targetKeys = [...new Set(keys)].slice(0, 250);
     if (targetKeys.length === 0) return [];
-    // Virtual lists register rows lazily; mirror waitForKey's first-poll
-    // rescan so one batch evaluation sees freshly mounted rows instead of
-    // missing them and falling back to per-key polling.
-    await bounded(
-      this.activePage.evaluate(() => {
-        const runtimeWindow = window as RuntimeWindow;
-        const installed = runtimeWindow.__COLLECT_I18N__;
-        installed?.rescan?.(document);
-      }),
-      2_000,
-      "Page became unresponsive while rescanning for batch capture",
-    ).catch(() => undefined);
+    // captureVisibleTargets already rescans for freshly mounted virtual rows.
     const initial = await this.captureVisibleTargets(targetKeys);
     if (initial.length === 0) return [];
     await this.waitForLoadingCleared();
@@ -2346,7 +2382,54 @@ export class BrowserCollector {
   }
 
   private async renderFrame(
-    resolvedTarget: RuntimeTargetSnapshot,
+    target: LiveTarget,
+    source: CollectedEvidence["source"],
+    plan?: ParsedTriggerPlan,
+    duringRequest = false,
+  ): Promise<VerifiedFrame> {
+    // A toast may slide in, then move again as an older toast closes.
+    // Only retry the frame, never the action that opened it. Stable targets
+    // and short-lived states take the original fast path without a delay.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.renderFrameOnce(target, source, plan, duringRequest);
+      } catch (error) {
+        if (attempt >= 2 || !target.markerId || collectorErrorCode(error) !== "target_changed") throw error;
+        const rect = await this.settledMarkerRect(target);
+        if (!rect) throw error;
+        target = { ...target, rect };
+      }
+    }
+  }
+
+  private async settledMarkerRect(target: LiveTarget) {
+    const page = this.activePage;
+    this.assertSameOrigin(page);
+    return bounded(page.evaluate(async expected => {
+      const runtime = (window as RuntimeWindow).__COLLECT_I18N__;
+      const deadline = performance.now() + 900;
+      let previous: RuntimeTargetSnapshot["rect"] | undefined;
+      let since = performance.now();
+      while (performance.now() < deadline) {
+        if (location.href !== expected.route) return;
+        const candidate = runtime?.targets?.(expected.key, true)?.find(item => item.markerId === expected.markerId);
+        const rect = candidate?.rect;
+        if (!candidate?.visible || candidate.kind !== "marker" || candidate.key !== expected.key ||
+            candidate.text !== expected.text || candidate.attribute !== expected.attribute || !rect ||
+            rect.width <= 0 || rect.height <= 0 || rect.x >= innerWidth || rect.y >= innerHeight ||
+            rect.x + rect.width <= 0 || rect.y + rect.height <= 0) return;
+        if (!previous || Math.abs(rect.x - previous.x) > 0.25 || Math.abs(rect.y - previous.y) > 0.25 ||
+            Math.abs(rect.width - previous.width) > 0.25 || Math.abs(rect.height - previous.height) > 0.25) {
+          previous = rect;
+          since = performance.now();
+        } else if (performance.now() - since >= 50) return rect;
+        await new Promise<void>(done => requestAnimationFrame(() => done()));
+      }
+    }, target), 1_200, "等待截图目标位置稳定超时");
+  }
+
+  private async renderFrameOnce(
+    resolvedTarget: LiveTarget,
     source: CollectedEvidence["source"],
     plan?: ParsedTriggerPlan,
     duringRequest = false,
@@ -2407,7 +2490,8 @@ export class BrowserCollector {
             { key: resolvedTarget.key },
           );
         }
-        await page.waitForTimeout(50);
+        // drawMarkerAndSample has already crossed two animation frames.
+        // Start verification now so brief states can survive the screenshot.
         await this.verifyCaptureFrame(resolvedTarget);
         // Always capture the viewport for context, including tiny icons in
         // dialogs. A loading indicator elsewhere must never trigger a crop.
@@ -2434,16 +2518,17 @@ export class BrowserCollector {
       const after = await this.sampleTargetAndFrame(rect, loadingKey);
       // Retry once if the target was covered or a new overlay appeared while
       // the screenshot was in flight. Stable unrelated loaders are allowed.
-      if (after.targetBlocked || after.overlayRects.some(overlay => !sameRectIn(overlay, gate.overlayRects))) continue;
+      if (after.targetBlocked || after.overlayRects.some(overlay => !sameOverlayIn(overlay, gate.overlayRects, rect))) continue;
 
       const screenshotSha256 = createHash("sha256").update(screenshot).digest("hex");
       const screenshotPath = resolve(
         this.options.artifactDir,
         `${safeFilePart(resolvedTarget.key)}-${screenshotSha256}.png`,
       );
+      const { markerId: _markerId, ...snapshot } = resolvedTarget;
       return {
         screenshot,
-        evidence: { ...resolvedTarget, screenshotPath, screenshotSha256, capturedAt: new Date().toISOString(), source, plan },
+        evidence: { ...snapshot, screenshotPath, screenshotSha256, capturedAt: new Date().toISOString(), source, plan },
       };
     }
     throw new CollectorError(

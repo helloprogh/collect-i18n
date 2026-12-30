@@ -198,7 +198,8 @@ describe("Key-only visible target selection", () => {
       expect(rescan).toHaveBeenCalled();
       expect(await collector.waitForKey("wanted", 500)).toMatchObject({ key: "wanted", rect });
       expect(focus).not.toHaveBeenCalled();
-      targets.mockReturnValueOnce([{ ...valid, rect: { ...rect, y: 800 } }]);
+      const offscreen = [{ ...valid, rect: { ...rect, y: 800 } }];
+      targets.mockReturnValueOnce(offscreen).mockReturnValueOnce(offscreen);
       expect(await collector.waitForKey("wanted", 500)).toMatchObject({ key: "wanted", rect });
       expect(focus).toHaveBeenCalledOnce();
       const invalid = [

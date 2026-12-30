@@ -18,6 +18,21 @@ describe("TriggerPlan", () => {
     expect(plan.steps[0]).toEqual({ type: "capture" });
   });
 
+  it("bounds an exact one-shot UI timer extension to a same-page action and capture", () => {
+    const parse = (steps: unknown[]) => parseTriggerPlan({ version: 1, targetKey: "hint", steps });
+    const arm = { type: "extendTimer", fromMs: 250, toMs: 2000 };
+    const click = { type: "click", locator: { kind: "css", value: "#load" } };
+    const capture = { type: "capture" };
+    const steps = [arm, click, { type: "waitForKey", key: "hint" }, capture];
+    expect(parse(steps).steps).toEqual(steps);
+    for (const bad of [
+      [arm, capture], [arm, click], [arm, arm, click, capture], [capture, arm, click, capture],
+      [arm, { type: "reload" }, click, capture], [arm, { type: "explore" }, capture],
+      [{ ...arm, toMs: 100 }, click, capture], [{ ...arm, fromMs: 0 }, click, capture],
+      [{ ...arm, toMs: 10001 }, click, capture], [{ ...arm, code: "foo" }, click, capture],
+    ]) expect(() => parse(bad)).toThrow();
+  });
+
   it("validates bounded clipboard steps and keeps them separate from held inputs", () => {
     const locator = { kind: "css", value: "#board" };
     const parse = (steps: unknown[]) => parseTriggerPlan({ version: 1, targetKey: "hint", steps });

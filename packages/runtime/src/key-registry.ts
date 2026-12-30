@@ -12,6 +12,8 @@ export interface KeyBinding {
 export interface KeyTargetSnapshot {
   key: string
   kind: 'marker'
+  /** Only requested by capture. Never written to the DOM. */
+  markerId?: string
   attribute?: string
   text: string
   visible: boolean
@@ -108,6 +110,8 @@ export function snapshot(binding: KeyBinding): KeyTargetSnapshot {
 
 export class KeyRegistry {
   readonly #bindings = new Map<string, Set<KeyBinding>>()
+  readonly #markerIds = new WeakMap<Node, string>()
+  #nextId = 0
   readonly #byElement = new WeakMap<Element, Set<KeyBinding>>()
   readonly #connectedElements = new Set<Element>()
   readonly #captured = new Set<string>()
@@ -165,9 +169,23 @@ export class KeyRegistry {
     return bindings.size ? { key, bindings, captured: this.#captured.has(key) } : undefined
   }
 
-  getVisibleTargets(key: string): KeyTargetSnapshot[] {
+  getVisibleTargets(key: string, track = false): KeyTargetSnapshot[] {
     this.flushMutations?.()
-    return this.#currentBindings(this.#bindings.get(key)).map(snapshot).filter(target => target.visible)
+    return this.#currentBindings(this.#bindings.get(key)).map(binding => {
+      const target = snapshot(binding)
+      if (track && target.visible) {
+        // Rescanning creates new bindings. Follow the same connected node
+        // across frames, never another instance with the same key and text.
+        const node = binding.fragment?.parts[0]?.node ?? binding.element
+        let id = this.#markerIds.get(node)
+        if (!id) {
+          id = `${performance.timeOrigin}:${++this.#nextId}`
+          this.#markerIds.set(node, id)
+        }
+        target.markerId = id
+      }
+      return target
+    }).filter(target => target.visible)
   }
 
   getAllVisibleTargets(): KeyTargetSnapshot[] {

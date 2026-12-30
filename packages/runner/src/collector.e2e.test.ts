@@ -69,6 +69,7 @@ describe('real browser Key-only collection', () => {
         : `<button data-testid="open-dialog" data-fixture-key="smoke.open">打开</button>
           <section id="dialog" hidden>
             <h1 id="target" data-fixture-key="smoke.dialog.title">采集烟测</h1>
+            ${request.url === '/replacement' ? '<h1 id="other" hidden data-fixture-key="smoke.dialog.title">采集烟测</h1>' : ''}
           </section>
           <dialog id="confirm">
             <p>继续保存？</p>
@@ -560,6 +561,107 @@ describe('real browser Key-only collection', () => {
     await expect(collector.capture(target)).rejects.toMatchObject({ code: 'key_not_found' })
   })
 
+  it('extends just one matching display timer, retaining callbacks and real browser time', async () => {
+    await collector.open('/timer')
+    const page = collector.activePage
+    const button = page.getByTestId('open-dialog')
+    await button.evaluate(el => {
+      const original = window.setTimeout
+      el.addEventListener('click', () => {
+        window.setTimeout(() => { el.dataset.short = 'passed' }, 55)
+        window.setTimeout((value: string) => {
+          document.querySelector<HTMLElement>('#dialog')!.hidden = true
+          el.dataset.received = value
+        }, 115, 'yes')
+        el.dataset.restored = String(original === window.setTimeout)
+        window.setTimeout(() => { el.dataset.ordinary = 'passed' }, 115)
+      })
+    })
+    const evidence = await collector.executePlan({
+      version: 1, targetKey: 'smoke.dialog.title',
+      steps: [
+        { type: 'extendTimer', fromMs: 115, toMs: 2000 },
+        { type: 'click', locator: { kind: 'testId', value: 'open-dialog' } },
+        { type: 'wait', milliseconds: 250 }, { type: 'waitForKey', key: 'smoke.dialog.title', timeoutMs: 500 },
+        { type: 'capture' },
+      ],
+    })
+    expect(evidence.text).toBe('采集烟测')
+    expect(await button.evaluate(el => ({ ...el.dataset }))).toMatchObject({ short: 'passed', ordinary: 'passed', restored: 'true' })
+    await page.locator('#dialog').waitFor({ state: 'hidden', timeout: 3_000 })
+    expect(await button.getAttribute('data-received')).toBe('yes')
+  })
+
+  it('rejects an unmatched timer and restores setTimeout after an earlier failed step', async () => {
+    await collector.open('/timer-miss')
+    const page = collector.activePage
+    const original = await page.evaluateHandle(() => window.setTimeout)
+    const before = await readdir(artifactDir)
+    try {
+      for (const found of [true, false]) {
+        await expect(collector.executePlan({
+          version: 1, targetKey: 'smoke.dialog.title', steps: [
+            { type: 'extendTimer', fromMs: 1717, toMs: 3000 },
+            { type: 'click', locator: { kind: 'testId', value: 'open-dialog' } },
+            { type: 'waitForKey', key: found ? 'smoke.dialog.title' : 'missing', timeoutMs: 160 },
+            { type: 'capture' },
+          ],
+        })).rejects.toMatchObject({ code: found ? 'timer_not_matched' : 'key_not_found' })
+        expect(await original.evaluate(fn => fn === window.setTimeout)).toBe(true)
+      }
+      expect(await readdir(artifactDir)).toEqual(before)
+    } finally { await original.dispose() }
+  })
+
+  it('waits out a sliding dialog on the original marker without repeating the click', async () => {
+    await collector.open('/slide-in')
+    const page = collector.activePage
+    const button = page.getByTestId('open-dialog')
+    await button.evaluate(el => {
+      el.addEventListener('click', () => {
+        el.dataset.clicks = String(Number(el.dataset.clicks ?? 0) + 1)
+        document.querySelector('#dialog')!.animate([
+          { transform: 'translateY(110px)' }, { transform: 'translateY(0)' },
+        ], { duration: 380, fill: 'forwards' })
+      })
+    })
+    const evidence = await collector.executePlan({
+      version: 1, targetKey: 'smoke.dialog.title',
+      steps: [
+        { type: 'click', locator: { kind: 'testId', value: 'open-dialog' } },
+        { type: 'waitForKey', key: 'smoke.dialog.title' }, { type: 'capture' },
+      ],
+    })
+    expect(await button.getAttribute('data-clicks')).toBe('1')
+    expect(evidence.rect).toEqual(await page.locator('#target').boundingBox())
+    expect(evidence).not.toHaveProperty('markerId')
+    expect(await page.locator('[data-collect-i18n-capture-marker]').count()).toBe(0)
+  })
+
+  it('discards a frame if another node takes its place with the same key, text and position', async () => {
+    await collector.open('/replacement')
+    const page = collector.activePage
+    await page.getByTestId('open-dialog').click()
+    const before = await readdir(artifactDir)
+    const original = await page.locator('#target').boundingBox()
+    const screenshot = page.screenshot.bind(page)
+    const spy = vi.spyOn(page, 'screenshot').mockImplementationOnce(async options => {
+      const bytes = await screenshot(options)
+      await page.evaluate(() => {
+        document.querySelector<HTMLElement>('#target')!.hidden = true
+        document.querySelector<HTMLElement>('#other')!.hidden = false
+      })
+      return bytes
+    })
+    try {
+      await expect(collector.capture({ key: 'smoke.dialog.title' })).rejects.toMatchObject({ code: 'target_changed' })
+      expect(await page.locator('#other').boundingBox()).toEqual(original)
+      expect(spy).toHaveBeenCalledOnce()
+      expect(await readdir(artifactDir)).toEqual(before)
+      expect(await page.locator('[data-collect-i18n-capture-marker]').count()).toBe(0)
+    } finally { spy.mockRestore() }
+  })
+
   it('discards screenshots when the marker disappears during screenshot, with no temp artifact leak', async () => {
     await collector.open('/')
     await collector.activePage.getByTestId('open-dialog').click()
@@ -625,6 +727,36 @@ describe('real browser Key-only collection', () => {
     expect(await collector.interactionSweepStep('Blocked')).toBe(true)
     expect(await page.locator('#dialog').isVisible()).toBe(true)
     expect(await collector.interactionSweepStep('Blocked')).toBe(false)
+  })
+
+  it('accepts rotation of an existing distant spinner but still rejects one covering the key', async () => {
+    await collector.open('/rotating')
+    const page = collector.activePage
+    const key = 'smoke.open'
+    const target = await collector.waitForKey(key, 1_000)
+    await page.evaluate(() => {
+      const spinner = document.createElement('div')
+      spinner.className = 'el-icon is-loading'
+      spinner.style.cssText = 'position:fixed;width:22px;height:22px;top:40px;right:30px;z-index:100;background:green'
+      document.body.append(spinner)
+    })
+    const spinner = page.locator('.el-icon.is-loading')
+    const screenshot = page.screenshot.bind(page)
+    const spy = vi.spyOn(page, 'screenshot').mockImplementation(async options => {
+      await spinner.evaluate(el => { (el as HTMLElement).style.transform = (el as HTMLElement).style.transform ? '' : 'rotate(45deg)' })
+      return screenshot(options)
+    })
+    try {
+      expect(await collector.capture(target)).toMatchObject({ key })
+      expect(spy).toHaveBeenCalledOnce()
+      await spinner.evaluate((el, box) => {
+        const style = (el as HTMLElement).style
+        style.left = box.x + box.width / 2 - 11 + 'px'
+        style.top = box.y + box.height / 2 - 11 + 'px'
+      }, target.rect)
+      await expect(collector.capture(target)).rejects.toMatchObject({ code: 'loading_overlay_timeout' })
+      expect(spy).toHaveBeenCalledOnce()
+    } finally { spy.mockRestore() }
   })
 
   it('rejects loading-covered targets but preserves the viewport for unrelated loaders', async () => {
