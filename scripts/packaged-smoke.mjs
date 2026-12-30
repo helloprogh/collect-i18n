@@ -111,6 +111,14 @@ function bootstrap(cliDirectory, args, { timeoutMs } = {}) {
 }
 
 function verifyStudio(cliDirectory) {
+  const manifest = JSON.parse(readFileSync(join(cliDirectory, "package.json"), "utf8"));
+  const driver = JSON.parse(readFileSync(join(cliDirectory, "driver/package.json"), "utf8"));
+  if (manifest.dependencies || driver.name !== "playwright-core" || driver.version !== manifest.bundledDriver?.version) {
+    fail("packaged driver version mismatch or an external runtime dependency");
+  }
+  for (const file of ["index.mjs", "lib/coreBundle.js", "LICENSE", "NOTICE"]) {
+    if (!existsSync(join(cliDirectory, "driver", file))) fail("missing driver file " + file);
+  }
   const root = join(cliDirectory, "studio");
   const page = readFileSync(join(root, "index.html"), "utf8");
   const assets = [...page.matchAll(/(?:src|href)="\/(assets\/[^"]+)"/g)].map(match => match[1]);

@@ -12,7 +12,8 @@
 // └─ cli/
 //    ├─ bootstrap.mjs    skill CLI entry (copied)
 //    ├─ bin.js           bundled engine (packages/cli/bundle/bin.js)
-//    ├─ package.json     @collect-i18n/skill-cli (playwright-core dep)
+//    ├─ package.json     @collect-i18n/skill-cli
+//    ├─ driver/          Playwright runtime and licenses
 //    ├─ runtime/         runtime dist modules + source maps
 //    └─ studio/          Studio index.html and static assets
 //
@@ -25,6 +26,7 @@
 import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { driverFiles, engineManifest } from "./packaged-driver.mjs";
 
 const repositoryRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const pluginDirectory = join(repositoryRoot, "plugins", "dsh-collect-i18n");
@@ -33,6 +35,7 @@ const bundlePath = join(repositoryRoot, "packages", "cli", "bundle", "bin.js");
 const runtimeDirectory = join(repositoryRoot, "packages", "runtime", "dist");
 const studioDirectory = join(repositoryRoot, "apps", "studio", "dist");
 const pluginStudio = join(pluginDirectory, "cli", "studio");
+const pluginDriver = join(pluginDirectory, "cli", "driver");
 
 async function fileExists(path) {
   try { await stat(path); return true; } catch { return false; }
@@ -101,10 +104,21 @@ if (checkOnly) {
     ["references/trigger-plan.md", join(skillDirectory, "references", "trigger-plan.md")],
     ["cli/bootstrap.mjs", join(skillDirectory, "cli", "bootstrap.mjs")],
     ["cli/bin.js", bundlePath],
+    ...driverFiles.map(({ name, source }) => [join("cli", "driver", name), source]),
     ...RUNTIME_NAMES.map((name) => ["cli/runtime/" + name, join(runtimeDirectory, name)]),
     ...studioNames.map((name) => [join("cli", "studio", name), join(studioDirectory, name)]),
   ];
   const drift = [];
+  if (await readFile(join(pluginDirectory, "cli/package.json"), "utf8") !== engineManifest(version)) {
+    drift.push("cli/package.json does not match the engine or driver");
+  }
+  if (await fileExists(join(pluginDriver, "package.json"))) {
+    for (const file of await collect(pluginDriver)) {
+      if (!driverFiles.some(({ name }) => join(pluginDriver, name) === file)) {
+        drift.push(relative(pluginDirectory, file) + ": stale driver artifact");
+      }
+    }
+  }
   for (const name of await readdir(join(pluginDirectory, "cli", "runtime"))) {
     if (!RUNTIME_NAMES.includes(name)) drift.push("cli/runtime/" + name + ": stale runtime artifact");
   }
@@ -136,14 +150,6 @@ if (checkOnly) {
   console.log("Plugin check passed (" + (await readdir(pluginDirectory, { recursive: true })).length + " entries, content matches sources).");
   process.exit(0);
 }
-
-const skillCliPkg = {
-  name: "@collect-i18n/skill-cli",
-  version,
-  private: true,
-  type: "module",
-  dependencies: { "playwright-core": "^1.55.0" },
-};
 
 const pluginPackageJson = {
   name: "@collect-i18n/dsh-plugin",
@@ -219,7 +225,9 @@ for (const name of RUNTIME_NAMES) {
   }
 }
 
-await writeFile(join(pluginDirectory, "cli", "package.json"), JSON.stringify(skillCliPkg, null, 2) + "\n");
+await rm(pluginDriver, { recursive: true, force: true });
+for (const { name, source } of driverFiles) await cp(source, join(pluginDriver, name));
+await writeFile(join(pluginDirectory, "cli", "package.json"), engineManifest(version));
 await writeFile(join(pluginDirectory, "package.json"), JSON.stringify(pluginPackageJson, null, 2) + "\n");
 await writeFile(join(pluginDirectory, "cordis.patch.yml"), cordisPatchYml);
 await writeFile(join(pluginDirectory, "lib", "index.d.ts"), "export interface CollectI18nCliResult {\n  ok: boolean;\n  exitCode: number | null;\n  stdout: string;\n  stderr: string;\n  command: string;\n}\n");
@@ -240,7 +248,7 @@ await writeFile(join(pluginDirectory, "README.md"), [
   "",
   "## Contents",
   "",
-  "- `cli/bootstrap.mjs` starts the bundled CLI in `cli/bin.js` and resolves the browser driver when needed.",
+  "- `cli/bootstrap.mjs` starts the bundled CLI. The Playwright driver is included. Capture uses a local Chrome, Chromium or Edge. No driver installation or network access is required for setup.",
   "- `cli/runtime/` contains the browser runtime. `cli/studio/` contains the local Studio web app.",
   "- `SKILL.md` and `references/` describe the collection workflow.",
   "",

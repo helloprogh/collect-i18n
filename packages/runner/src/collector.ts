@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { BrowserContext, ConsoleMessage, Locator, Page, Route } from "playwright-core";
 import { isClipboardStep, PlanClipboard } from "./clipboard.js";
+import { browserLaunchOptions, playwrightModule } from "./browser.js";
 import { bounded } from "./timeout.js";
 import { nextInteraction, type SweepOptions } from "./sweep.js";
 import { moveHeldMouse, performGesture } from "./gestures.js";
@@ -739,16 +740,20 @@ export class BrowserCollector {
       // Give a freshly crashed Chrome process time to release its profile
       // lock before relaunching into the same userDataDir.
       await new Promise((done) => setTimeout(done, 250));
-      const playwrightModule = process.env.COLLECT_I18N_PLAYWRIGHT_MODULE || "playwright-core";
-      const { chromium } = await import(playwrightModule) as typeof import("playwright-core");
+      const { chromium } = await import(playwrightModule()) as typeof import("playwright-core");
       await mkdir(this.options.userDataDir, { recursive: true });
       await mkdir(this.options.artifactDir, { recursive: true });
       const context = await chromium.launchPersistentContext(this.options.userDataDir, {
-        channel: this.options.channel === "chromium" ? undefined : (this.options.channel ?? "chrome"),
+        ...browserLaunchOptions(this.options.channel, chromium.executablePath?.()),
         // Every capture path, including retries after a browser crash, uses this context.
         headless: true,
         viewport: this.options.viewport ?? { width: 1440, height: 960 },
         locale: this.options.locale,
+      }).catch((error: unknown) => {
+        if (error instanceof Error && /executable doesn't exist|distribution.*not found/i.test(error.message)) {
+          throw new Error("未找到可用的无头浏览器，请检查 browser.channel 或用 COLLECT_I18N_BROWSER_EXECUTABLE 指向本机 Chrome、Chromium 或 Edge");
+        }
+        throw error;
       });
       context.setDefaultTimeout(this.options.defaultTimeoutMs ?? 15_000);
       // Register before the first app script. Never seed unrelated origins,

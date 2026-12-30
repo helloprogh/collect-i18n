@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -12,7 +11,6 @@ import { expect, it } from "vitest";
 const execute = promisify(execFile);
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const cli = join(repo, "plugins/dsh-collect-i18n/cli/bootstrap.mjs");
-const runnerRequire = createRequire(join(repo, "packages/runner/package.json"));
 
 it("captures trusted paste, clipboard import and hash-route startup reads through run --plan-file", async () => {
   const root = await mkdtemp(join(tmpdir(), "collect-clipboard-"));
@@ -23,8 +21,8 @@ it("captures trusted paste, clipboard import and hash-route startup reads throug
       timeout: 50_000,
       env: {
         ...process.env,
-        COLLECT_I18N_PLAYWRIGHT_MODULE: process.env.COLLECT_I18N_PLAYWRIGHT_MODULE || runnerRequire.resolve("playwright-core"),
-        COLLECT_I18N_SKIP_DRIVER_INSTALL: "1", COLLECT_I18N_STATE_DIR: state, COLLECT_I18N_REUSE_SERVER: "0",
+        COLLECT_I18N_PLAYWRIGHT_MODULE: "", COLLECT_I18N_CACHE: join(root, "empty-driver-cache"),
+        COLLECT_I18N_STATE_DIR: state, COLLECT_I18N_REUSE_SERVER: "0",
       },
     });
     return JSON.parse(stdout).data;
@@ -70,6 +68,7 @@ it("captures trusted paste, clipboard import and hash-route startup reads throug
       } })
       app.use(createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': { board } } })).mount('#app')
     `);
+    expect((await run("doctor")).browserRuntime.driver).toBe("bundled");
     const { configFile } = await run("init");
     const config = JSON.parse(await readFile(configFile, "utf8"));
     expect(config.browser.headless).toBe(true);
@@ -113,6 +112,7 @@ it("captures trusted paste, clipboard import and hash-route startup reads throug
     ]);
     expect(result.status.counts).toMatchObject({ total: 3, captured: 3 });
     expect(result.workbook).toMatchObject({ rowCount: 3, htmlImageCount: 3 });
+    await expect(readdir(join(root, "empty-driver-cache"))).rejects.toMatchObject({ code: "ENOENT" });
     const html = await readFile(result.workbook.htmlPath, "utf8");
     const projects = join(state, "projects");
     const db = new DatabaseSync(join(projects, (await readdir(projects))[0], "state.sqlite"), { readOnly: true });

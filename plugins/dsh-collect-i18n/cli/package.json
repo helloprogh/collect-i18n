@@ -3,7 +3,8 @@
   "version": "0.20.0",
   "private": true,
   "type": "module",
-  "dependencies": {
-    "playwright-core": "^1.55.0"
+  "bundledDriver": {
+    "name": "playwright-core",
+    "version": "1.61.1"
   }
 }

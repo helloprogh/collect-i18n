@@ -13,7 +13,7 @@ Use the `collect-i18n` CLI for scanning, browser state, request mocks, evidence,
 
 Resolve one command prefix once and reuse it for the whole run. The Skill ships a fully bundled engine, so the bundled CLI below is the default and needs no separate install:
 
-1. Use the Skill bundled engine: `node <skill-directory>/cli/bootstrap.mjs`. This is the default. The bootstrap reuses an explicitly configured driver, a compatible local dependency or the versioned cache. Set `COLLECT_I18N_PLAYWRIGHT_MODULE` to an absolute Playwright entry and `COLLECT_I18N_SKIP_DRIVER_INSTALL=1` for offline use. When installation is needed, it runs in the external driver cache. Vite is resolved from the target project at runtime.
+1. Run `node <skill-directory>/cli/bootstrap.mjs` with Node.js 22.13+ from the extracted release. The bundled engine includes its Playwright driver. Never install anything in the Skill or app. Capture needs the app's own dependencies and an installed Chrome, Chromium or Edge. Check `doctor` → `browserRuntime`. To select a trusted local browser use `COLLECT_I18N_BROWSER_EXECUTABLE` with its absolute path.
 2. If `COLLECT_I18N_CLI` names an absolute `dist/bin.js`, use `node <that-file>` instead.
 3. Otherwise, if `collect-i18n` is on `PATH`, use it directly.
 4. When this Skill is running from a source checkout, the repository-relative `packages/cli/dist/bin.js` is also valid after confirming it exists.

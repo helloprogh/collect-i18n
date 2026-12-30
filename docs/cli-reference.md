@@ -44,18 +44,16 @@ CLI 命令失败时，stderr 输出错误，退出码非 0。
 
 ### Skill 启动脚本与驱动
 
-发布包使用 `node <skill-directory>/cli/bootstrap.mjs`。以下两个选项由启动脚本处理，仅用于打包入口。
+使用 Node.js 22.13 或更高版本，完整解压发布包，保留 `cli/driver` 目录。Skill 和 DSH 都已包含 Playwright 驱动，无需 npm、pnpm、联网下载或写入驱动缓存，Skill 目录可以只读。
 
 ```bash
-node /opt/collect-i18n/cli/bootstrap.mjs --project /repo/app --json --non-interactive \
-  run --key form.save --skip-driver-install \
-  --playwright-module /opt/drivers/playwright-core/index.mjs
+node /opt/collect-i18n/cli/bootstrap.mjs --project /repo/app --json doctor
+node /opt/collect-i18n/cli/bootstrap.mjs --project /repo/app --json run --key form.save
 ```
 
-- `--playwright-module` 或 `COLLECT_I18N_PLAYWRIGHT_MODULE` 指定可信的本地驱动，支持绝对文件路径、包目录和 `file:` URL。显式路径无效时直接报错。
-- `--skip-driver-install` 或 `COLLECT_I18N_SKIP_DRIVER_INSTALL=1` 禁止自动安装。可用驱动仍会复用，缺少驱动时 `run` 和 `start` 会给出配置提示。
-
-未指定路径时，依次查找项目兼容依赖（包括 `playwright` 或 `@playwright/test` 的嵌套依赖）、工具侧依赖和版本缓存。只有缺少驱动且允许安装时，启动脚本才查找 npm 或 pnpm，支持从 `PATH` 查找。安装目录默认为 `~/.collect-i18n/runtime/<版本>/`，可用 `COLLECT_I18N_CACHE` 指定项目与 Skill 以外的缓存根目录。驱动与浏览器程序需分别准备。`doctor`、`scan`、`export` 和帮助命令不会安装驱动。
+- 截图仍需项目自身的 Vue 和 Vite 依赖、本机 Chrome、Chromium 或 Edge。默认检查系统安装位置，再尝试 Playwright 已有的 Chromium。可用 `browser.channel` 指定通道，或设置 `COLLECT_I18N_BROWSER_EXECUTABLE` 指向可信浏览器的绝对路径。始终无头截图。
+- `doctor` 的 `data.browserRuntime` 报告驱动来源及检测到的系统路径或指定通道。它不会启动浏览器。查看翻译回稿和导入时不需要启动浏览器。
+- `--playwright-module` 或 `COLLECT_I18N_PLAYWRIGHT_MODULE` 可覆盖内置驱动，支持本地绝对文件路径、包目录和 `file:` URL。已有脚本中的 `--skip-driver-install` 可以保留。启动器不会调用包管理器。缺少内置驱动时应重新完整解压发布包。
 
 ## 项目与会话命令
 

@@ -14,7 +14,7 @@ collect-i18n as a DeepSeek Harness server-side plugin (cordis bundle).
 
 ## Contents
 
-- `cli/bootstrap.mjs` starts the bundled CLI in `cli/bin.js` and resolves the browser driver when needed.
+- `cli/bootstrap.mjs` starts the bundled CLI. The Playwright driver is included. Capture uses a local Chrome, Chromium or Edge. No driver installation or network access is required for setup.
 - `cli/runtime/` contains the browser runtime. `cli/studio/` contains the local Studio web app.
 - `SKILL.md` and `references/` describe the collection workflow.
 

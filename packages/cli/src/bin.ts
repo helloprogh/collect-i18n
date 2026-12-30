@@ -7,7 +7,7 @@ import { Command } from "commander";
 import { analyzeProject, discoverLocaleFiles, discoverScenarioSources } from "@collect-i18n/analyzer";
 import { commandFailure, commandSuccess, type LocaleSettings, type ProjectConfig } from "@collect-i18n/core";
 import { exportTranslationWorkbook, importTranslationWorkbook } from "@collect-i18n/excel";
-import { parseTriggerPlan } from "@collect-i18n/runner";
+import { browserLaunchOptions, parseTriggerPlan, playwrightModule } from "@collect-i18n/runner";
 import { configPath, createDefaultConfig, doctorProject, loadConfig, localePreflight, readLocaleSettings, saveConfig } from "./config.js";
 import { callService, readServiceDescriptor, serviceDescriptorPath, ServicePlanError, type ServiceDescriptor } from "./service-client.js";
 import { LocalService } from "./service.js";
@@ -314,7 +314,13 @@ program.command("doctor")
   .action(async (options: { localeFile?: string }, command) => {
     const root = projectOf(command);
     const report = await doctorProject(root);
-    output(command, "doctor", { ...report, localePreflight: await localePreflight(root, await readLocaleSettings(options.localeFile)) });
+    const channel = existsSync(configPath(root)) ? (await loadConfig(root)).browser.channel : undefined;
+    const driver = playwrightModule();
+    const browserRuntime = {
+      driver: driver === new URL("./driver/index.mjs", import.meta.url).href ? "bundled" : driver === "playwright-core" ? "workspace" : "explicit",
+      ...browserLaunchOptions(channel),
+    };
+    output(command, "doctor", { ...report, browserRuntime, localePreflight: await localePreflight(root, await readLocaleSettings(options.localeFile)) });
   });
 
 program.command("init")

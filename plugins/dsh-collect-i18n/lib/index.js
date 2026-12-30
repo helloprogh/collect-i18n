@@ -16,7 +16,7 @@ import { defineTool } from "@deepseek-ai/dsh-tools";
  *
  * The plugin is self-contained: cli/bin.js is the fully bundled engine,
  * cli/runtime/* are its runtime modules, cli/bootstrap.mjs is the skill CLI
- * entry that lazily installs playwright-core into ~/.collect-i18n/runtime.
+ * entry. cli/driver carries the offline Playwright runtime.
  * @module @collect-i18n/dsh-plugin
  */
 const name = "collect-i18n";

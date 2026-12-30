@@ -4,6 +4,8 @@ import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { deflateRawSync } from "node:zlib";
+import { driverFiles, engineManifest } from "./packaged-driver.mjs";
 
 const repositoryRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const skillDirectory = join(repositoryRoot, "skill", "collect-i18n");
@@ -86,32 +88,32 @@ function crc32(buffer) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function localHeader(name, data, crc) {
+function localHeader(name, data, packed, crc) {
   const header = Buffer.alloc(30);
   header.writeUInt32LE(0x04034b50, 0);
   header.writeUInt16LE(20, 4);
   header.writeUInt16LE(0x0800, 6);
-  header.writeUInt16LE(0, 8);
+  header.writeUInt16LE(8, 8);
   header.writeUInt16LE(0, 10);
   header.writeUInt16LE(33, 12);
   header.writeUInt32LE(crc, 14);
-  header.writeUInt32LE(data.length, 18);
+  header.writeUInt32LE(packed.length, 18);
   header.writeUInt32LE(data.length, 22);
   header.writeUInt16LE(name.length, 26);
   return header;
 }
 
-function centralHeader(name, data, crc, offset) {
+function centralHeader(name, data, packed, crc, offset) {
   const header = Buffer.alloc(46);
   header.writeUInt32LE(0x02014b50, 0);
   header.writeUInt16LE(0x0314, 4);
   header.writeUInt16LE(20, 6);
   header.writeUInt16LE(0x0800, 8);
-  header.writeUInt16LE(0, 10);
+  header.writeUInt16LE(8, 10);
   header.writeUInt16LE(0, 12);
   header.writeUInt16LE(33, 14);
   header.writeUInt32LE(crc, 16);
-  header.writeUInt32LE(data.length, 20);
+  header.writeUInt32LE(packed.length, 20);
   header.writeUInt32LE(data.length, 24);
   header.writeUInt16LE(name.length, 28);
   // Unix mode in the external attributes: version-made-by declares unix (3),
@@ -140,10 +142,11 @@ async function createZip(files, output, extraEntries = []) {
   const addEntry = (entryName, data) => {
     const name = Buffer.from(entryName, "utf8");
     const crc = crc32(data);
-    const header = localHeader(name, data, crc);
-    locals.push(header, name, data);
-    centrals.push(centralHeader(name, data, crc, offset), name);
-    offset += header.length + name.length + data.length;
+    const packed = deflateRawSync(data, { level: 9 });
+    const header = localHeader(name, data, packed, crc);
+    locals.push(header, name, packed);
+    centrals.push(centralHeader(name, data, packed, crc, offset), name);
+    offset += header.length + name.length + packed.length;
   };
   for (const file of files) {
     const entryName = portable(join(basename(skillDirectory), relative(skillDirectory, file)));
@@ -175,13 +178,6 @@ async function buildEngineEntries(version) {
       throw new Error(`${label} not found at ${path}. Run "pnpm build" then "pnpm --filter @collect-i18n/cli build:bundle" before packaging the skill.`);
     }
   }
-  const skillPkg = {
-    name: "@collect-i18n/skill-cli",
-    version,
-    private: true,
-    type: "module",
-    dependencies: { "playwright-core": "^1.55.0" },
-  };
   const prefix = portable(basename(skillDirectory));
   const studioFiles = [join(studioDirectory, "index.html"), ...await walk(join(studioDirectory, "assets"))];
   if (studioFiles.length === 1) throw new Error("Studio assets are missing. Run pnpm build before packaging.");
@@ -198,7 +194,10 @@ async function buildEngineEntries(version) {
   }
   return [
     { entryName: `${prefix}/cli/bin.js`, data: await readFile(bundlePath) },
-    { entryName: `${prefix}/cli/package.json`, data: Buffer.from(JSON.stringify(skillPkg, null, 2) + "\n", "utf8") },
+    { entryName: `${prefix}/cli/package.json`, data: Buffer.from(engineManifest(version)) },
+    ...await Promise.all(driverFiles.map(async ({ name, source }) => ({
+      entryName: `${prefix}/cli/driver/${name}`, data: await readFile(source),
+    }))),
     ...await Promise.all(runtimeFiles.map(async (runtimeFile) => ({
       entryName: `${prefix}/cli/runtime/${portable(relative(runtimeDirectory, runtimeFile))}`,
       data: await readFile(runtimeFile),

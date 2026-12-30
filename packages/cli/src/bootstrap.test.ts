@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -100,64 +100,27 @@ describe("packaged skill browser driver bootstrap", () => {
     expect(existsSync(cache)).toBe(false);
   });
 
-  it.skipIf(process.platform === "win32")("finds pnpm on PATH when bundled Node has no npm and npm_execpath is vp", () => {
-    const bin = join(root, "bin");
-    mkdirSync(bin);
-    const node = join(bin, "node");
-    symlinkSync(process.execPath, node);
-    writeFileSync(join(bin, "vp.js"), "process.exit(3);");
-    writeFileSync(join(bin, "pnpm"), `#!/usr/bin/env node
-      const fs = require('node:fs');
-      if (!process.argv.includes('--ignore-workspace')) process.exit(4);
-      fs.mkdirSync('node_modules/playwright-core', {recursive:true});
-      fs.writeFileSync('node_modules/playwright-core/package.json','{"name":"playwright-core","version":"1.55.0"}');
-      fs.writeFileSync('node_modules/playwright-core/index.mjs',"export const chromium = 'available';");
-    `, { mode: 0o755 });
-    // Node normally dereferences its executable path, so point the bootstrap
-    // at a temporary bin directory without copying the runtime.
-    const result = spawnSync(process.execPath, [
-      "--input-type=module", "--eval",
-      `process.execPath = ${JSON.stringify(node)}; await import(${JSON.stringify(pathToFileURL(bootstrap).href)});`,
-      bootstrap, "run", "--project", project,
-    ], {
-      cwd: root, encoding: "utf8",
-      env: { PATH: bin, npm_execpath: join(bin, "vp.js"), COLLECT_I18N_CACHE: cache },
-    });
-    expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout).driver).toBe(pathToFileURL(join(cache, "1.2.3/node_modules/playwright-core/index.mjs")).href);
-  });
-
-  it.each(["npm-cli.js", "pnpm.cjs"])("runs %s only in the versioned cache and keeps stdout clean", name => {
-    const installer = join(root, name);
-    writeFileSync(installer, `
-      const fs = require("node:fs");
-      fs.writeFileSync("args.json", JSON.stringify(process.argv.slice(2)));
-      fs.mkdirSync("node_modules/playwright-core", {recursive:true});
-      fs.writeFileSync("node_modules/playwright-core/package.json", '{"name":"playwright-core","version":"1.56.1"}');
-      fs.writeFileSync("node_modules/playwright-core/index.mjs", "export const chromium = 'available';");
-      console.log("setup output");
-    `);
-    const env = { COLLECT_I18N_SKIP_DRIVER_INSTALL: "0", npm_execpath: installer };
-    const result = run(["--project", project, "run"], env);
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stderr).toContain("setup output");
-    const dir = join(cache, "1.2.3");
-    expect(JSON.parse(result.stdout).driver).toBe(pathToFileURL(join(dir, "node_modules/playwright-core/index.mjs")).href);
-    const args = JSON.parse(readFileSync(join(dir, "args.json"), "utf8"));
-    expect(args).toEqual(expect.arrayContaining(["install", "--ignore-scripts", dir, name === "pnpm.cjs" ? "--ignore-workspace" : "--prefix"]));
-    expect(existsSync(join(project, "node_modules"))).toBe(false);
-    const linkedCache = join(root, "linked-cache");
-    symlinkSync(project, linkedCache, "junction");
-    const unsafe = run(["--project", project, "run"], { ...env, COLLECT_I18N_CACHE: linkedCache });
-    expect(unsafe.status).toBe(1);
-    expect(unsafe.stderr).toContain("outside the project");
-    expect(existsSync(join(project, "1.2.3"))).toBe(false);
-    const cacheWithLinkedModules = join(root, "cache-with-linked-modules");
-    mkdirSync(join(cacheWithLinkedModules, "1.2.3"), { recursive: true });
-    symlinkSync(project, join(cacheWithLinkedModules, "1.2.3", "node_modules"), "junction");
-    const linked = run(["--project", project, "run"], { ...env, COLLECT_I18N_CACHE: cacheWithLinkedModules });
-    expect(linked.status).toBe(1);
-    expect(linked.stderr).toContain("linked driver cache");
-    expect(existsSync(join(project, "playwright-core"))).toBe(false);
+  it("always uses the shipped driver offline, including background restart, without running a package manager", () => {
+    const dir = dirname(bootstrap);
+    const bundled = driver(join(dir, "driver"), "1.61.1");
+    writeFileSync(join(dir, "package.json"), JSON.stringify({
+      type: "module", version: "1.2.3", bundledDriver: { name: "playwright-core", version: "1.61.1" },
+    }));
+    driver(join(project, "node_modules/playwright-core"), "1.70.0");
+    const env = { PATH: "", npm_execpath: join(root, "npm-cli.js"), COLLECT_I18N_SKIP_DRIVER_INSTALL: "" };
+    writeFileSync(env.npm_execpath, 'require("node:fs").writeFileSync(' + JSON.stringify(join(root, "installed")) + ', "bad")');
+    for (const command of [["run"], ["start"], ["serve"], ["manual", "capture"], ["agent", "execute"]]) {
+      const result = run(["--project", project, ...command], env);
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout).driver).toBe(pathToFileURL(bundled).href);
+    }
+    driver(join(dir, "driver"), "1.50.0");
+    expect(run(["run"], env).stderr).toContain("Extract the complete Skill");
+    rmSync(bundled);
+    for (const command of ["import", "export", "status", "scan"]) {
+      expect(run([command], env).status).toBe(0);
+    }
+    expect(existsSync(cache)).toBe(false);
+    expect(existsSync(join(root, "installed"))).toBe(false);
   });
 });

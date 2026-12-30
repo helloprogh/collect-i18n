@@ -5,3 +5,6 @@
 *.jpeg binary
 *.xlsx binary
 *.zip binary
+
+# Generated copies must match the upstream Playwright distribution byte for byte.
+plugins/dsh-collect-i18n/cli/driver/** -text -diff linguist-vendored

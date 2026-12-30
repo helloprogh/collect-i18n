@@ -194,7 +194,7 @@ export async function doctorProject(projectRootInput: string): Promise<{ project
     // The package.json check above is authoritative.
   }
 
-  const version = Number(process.versions.node.split(".")[0]);
-  checks.push({ id: "node", label: "Node.js >= 22", ok: version >= 22, required: true, detail: process.version });
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  checks.push({ id: "node", label: "Node.js >= 22.13", ok: major > 22 || (major === 22 && minor >= 13), required: true, detail: process.version });
   return { projectRoot, ready: checks.every((check) => !check.required || check.ok), checks };
 }

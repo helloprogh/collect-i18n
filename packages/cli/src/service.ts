@@ -475,7 +475,7 @@ export class LocalService {
       // Re-injected before every navigation so the app cannot switch away
       // from the source locale after the profile was first provisioned.
       localeCookie: browser.localeCookie,
-      channel: browser.channel ?? "chrome",
+      channel: browser.channel,
       extraLoadingSelectors: browser.loadingSelectors,
       loadingCropMarginPx: browser.loadingCropMarginPx,
       loadingClearWaitMs: browser.loadingClearWaitMs,
