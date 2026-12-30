@@ -59,7 +59,7 @@ node /opt/collect-i18n/cli/bootstrap.mjs --project /repo/app --json run --key fo
 
 ### `doctor`
 
-只读检查 `package.json`、Vite 配置、`src`、Node 版本和已声明依赖。`vue-i18n` 与 `element-plus` 缺失会提示，但 Vue、Vite、Node 或项目结构不满足时 `ready` 为 false。
+只读检查 `package.json`、`src`、Node 版本和声明或可解析的依赖。未提供 `vite.config` 时使用 Vite 默认配置。`vue-i18n` 与 `element-plus` 缺失会提示，但 Vue、Vite、Node 或项目结构不满足时 `ready` 为 false。
 
 ```text
 collect-i18n doctor
@@ -95,14 +95,15 @@ collect-i18n scan
 ### `run`
 
 ```bash
-collect-i18n run --output /tmp/translations.xlsx --deadline-minutes 120
+collect-i18n run --deadline-minutes 120
+collect-i18n run --session "$SESSION_ID" --foreground
 collect-i18n run --key form.save form.cancel --output /tmp/form.xlsx
 collect-i18n run --key users.edit.title --route /users \
   --hover '[data-testid="actions"]' --click '[data-testid="edit"]'
 collect-i18n run --key users.edit.title users.filter.tip --plan-file /tmp/plans.json
 ```
 
-`run` 检查项目、按需初始化或刷新索引、启动或复用服务、执行自动采集并导出 Excel 和离线 HTML。默认在项目的 `.collect-i18n/` 下生成 `collect-i18n-translations.xlsx` 和 `collect-i18n-translations.html`。JSON 结果中的 `data.workbook.outputPath` 和 `data.workbook.htmlPath` 分别指向这两个文件。非 JSON 模式下，进度写到 stderr。
+`run` 检查项目、按需初始化或刷新索引、启动或复用服务、执行自动采集并导出 Excel 和离线 HTML。默认在会话的 `artifacts.exportsDir` 下生成 `collect-i18n-translations.xlsx` 和 `collect-i18n-translations.html`。JSON 结果中的 `data.workbook.outputPath` 和 `data.workbook.htmlPath` 分别指向这两个文件。非 JSON 模式下，进度写到 stderr。
 
 **词条范围**由 `--key` 决定。`run` 和 `start` 可一次传多个完整 Key Path，也可重复传参。路径按精确值去重，空值或任一未知路径都会使请求失败。省略时创建全量会话。复用活动会话要求词条集合一致。只需从现有会话取部分词条时，可直接使用 `export --key`。
 
@@ -173,6 +174,41 @@ collect-i18n stop --session <session-id>
 
 仅停止匹配指定 ID 的采集服务并删除服务描述。SQLite、截图与浏览器配置保留。若复用了外部 Vite，该服务仍由外部进程管理。
 
+## 会话产物与批量补采
+
+```bash
+collect-i18n artifacts --list
+collect-i18n artifacts --session "$SESSION_ID"
+collect-i18n capture --session "$SESSION_ID" --plan-file "$PLANS"
+collect-i18n artifacts --session "$SESSION_ID" --verify --summary
+collect-i18n export --session "$SESSION_ID"
+```
+
+`run`、`start`、`status`、`agent next`、`capture` 和 `export` 返回 `artifacts`。`artifacts --list` 列出本项目会话和独立导入报告。`artifacts` 省略 ID 时默认刷新最新会话的清单，其他会话用 `--session` 指定。
+
+默认会话目录位于 `~/.collect-i18n/projects/<项目哈希>/sessions/<会话ID>/`。`COLLECT_I18N_STATE_DIR` 可替换 `~/.collect-i18n`。工作树之间独立。项目级索引、浏览器配置和服务凭据留在会话目录外。旧截图沿用历史路径。
+
+| 位置 | 内容 |
+| --- | --- |
+| `manifest.json` | 词条状态、剩余 Key、证据路径和哈希、交付文件、计划与报告索引 |
+| `verification.json` | 最近一次 `--verify` 的时间、已检查和通过的数量、问题 Key 和原因 |
+| `evidence/` | 带高亮的原始视口截图 |
+| `plans/` | 提交过的交互计划。请自行脱敏 Mock 和测试输入 |
+| `batches/` | 每批的执行顺序、计划路径、失败详情、最终状态和仍需补采的目标 |
+| `exports/` | 默认 Excel 与 HTML，子集文件名带选区标识 |
+| `imports/` | 关联会话的回稿上传、各次报告和按项目相对路径排列的备份 |
+| `service.log` | 后台服务输出，前台运行时直接写到终端 |
+
+交付前运行 `artifacts --session "$SESSION_ID" --verify`。该命令会读取会话内所有标记为 `captured` 的原图，检查路径归属、PNG 文件头、非零尺寸和采集时记录的 SHA-256。请同时检查 `verification.ok`、`checked`、`verified`、`problems` 和 `remaining`。退出成功表示检查执行完毕。没有采到的词条不参与原图校验。文件校验不判断界面语言和高亮内容，也不会覆盖图片或修改任务状态。加 `--summary` 时只输出计数、最新路径和各类最多 20 个样例，完整明细仍保存在 `manifest.json` 和 `verification.json`。
+
+若曾经导出过包含原图的 HTML，可运行 `artifacts --session "$SESSION_ID" --restore-from "$HTML" --summary`。它逐行读取用户指定的本地 HTML，按采集时记录的 SHA-256 仅补齐本会话 `evidence/` 下缺失的原图，然后重新校验。检查 `verification.restored` 和 `problems`。工具不会执行 HTML 脚本、使用其中的文件路径、替换已有文件或改变任务状态。若仍有损坏文件或缺图，可用 `run --key` 在新会话重采相关词条。已登记的原图丢失时，重新导出会保护已有的 HTML。需要先交付部分结果时，请改用新的 `--output` 路径。
+
+`capture` 接受单个 TriggerPlan 或有序数组。它先核对整批目标，再逐条执行，在每次操作前跳过已采到的目标。失败不影响后续计划。`needs_manual` 的目标也可以自动补采。查看 `interactions` 的 `additionalKeys`、`mockHits` 和失败详情。`deferred` 表示本轮尚未执行，可在自动队列结束后用返回的 `planFile` 补采。只执行本次明确提供的计划。批次结束后统一导出，避免对每次补采重复生成大文件。
+
+`run` 附带计划时和 `capture` 都会返回 `batch.reportPath`。报告区分已执行次数 `executed` 和去重后的目标数 `targets`。前面失败、后来随同屏词条采到的目标列入 `recoveredKeys`。根据 `batch.unresolvedKeys` 修改下一批的计划。`remaining` 统计整个会话待补采数。大批量处理可给 `capture` 加 `--summary`，只返回计数和前 20 个待补采的目标，完整记录保存在报告中。
+
+没有活动服务时，`capture --foreground` 会临时启动无头采集并在结束后释放端口。`run --session <id>` 可以恢复原会话并重新导出，保留已采集证据和词条范围。`--plan-file -` 或 `--locale-file -` 可通过标准输入传入 JSON，两者不能同时读取同一个输入流。下文的 `$PLANS_DIR` 指已有会话返回的 `artifacts.plansDir`。新会话尚无目录时，可直接用标准输入。避免在业务项目中创建临时脚本、计划和数据文件。
+
 ## Agent 命令
 
 ### `agent next`
@@ -219,12 +255,13 @@ collect-i18n agent next --session <session-id>
 }
 ```
 
-将计划保存到 `.collect-i18n/plans/board.json` 后，执行 `collect-i18n run --key diagram.nodeHint --plan-file .collect-i18n/plans/board.json`。已有会话可用 `agent execute --session "$SESSION_ID" --task "$TASK_ID" --plan-file .collect-i18n/plans/board.json`。只绘制在画布像素中的文字无法通过 DOM 标记识别，需确认平移后实际出现带目标 Key 的 DOM 标签或浮层。
+将计划保存到 `<计划目录>/board.json` 后，执行 `collect-i18n run --key diagram.nodeHint --plan-file "$PLANS_DIR"/board.json`。已有会话可用 `agent execute --session "$SESSION_ID" --task "$TASK_ID" --plan-file "$PLANS_DIR"/board.json`。只绘制在画布像素中的文字无法通过 DOM 标记识别，需确认平移后实际出现带目标 Key 的 DOM 标签或浮层。
 
 | 步骤 | 参数与用途 |
 | --- | --- |
 | `waitForMock` | 等待指定 `id` 返回模拟响应。`count` 默认 1，可设为 1 到 100。规则设为 `once` 时只能等 1 次 |
 | `waitForMockPending` | 等待指定 `id` 的必需请求已匹配且响应仍在延迟中。规则须设正数 `delayMs`，等待步骤可设 `timeoutMs` |
+| `extendTimer` | 仅在隔离测试环境里，对下一次与 `fromMs` 完全匹配的页面 `setTimeout` 使用更长的 `toMs`。适用于源码已确认由本地计时器控制的短暂状态 |
 | `waitForLocator` | 等待 `locator` 对应的元素可见。接口已返回时，组件可能尚未挂载 |
 | `focus`、`blur` | 让 `locator` 定位的控件获得或失去焦点，可设 `timeoutMs` |
 | `keyDown`、`keyUp` | 按住并释放同一个 `key`，可选 `Shift`、`Control`、`Alt`、`Meta`、`Space`。`keyDown` 可用 `locator` 先聚焦，可设 `timeoutMs` |
@@ -297,10 +334,10 @@ collect-i18n agent next --session <session-id>
 }
 ```
 
-根据项目替换路由、两处 Key、节点定位器和位移，保存为 `.collect-i18n/plans/drop-hint.json`。若已知目标区域，也可将移动步骤换成 `{"type":"mouseMove","locator":{"kind":"testId","value":"drop-zone"}}`。松手可能提交落点，请只在隔离环境中使用可还原的测试数据。
+根据项目替换路由、两处 Key、节点定位器和位移，保存为 `<计划目录>/drop-hint.json`。若已知目标区域，也可将移动步骤换成 `{"type":"mouseMove","locator":{"kind":"testId","value":"drop-zone"}}`。松手可能提交落点，请只在隔离环境中使用可还原的测试数据。
 
 ```bash
-collect-i18n run --key diagram.layerDropHint --plan-file .collect-i18n/plans/drop-hint.json
+collect-i18n run --key diagram.layerDropHint --plan-file "$PLANS_DIR"/drop-hint.json
 ```
 
 `mouseDown` 与 `mouseUp` 必须在同一计划内成对出现，不能重复按下或跨命令保持按下。两者之间只允许 `mouseMove`、等待步骤和 `capture`。`mouseDown` 和 `mouseMove` 可设置 `timeoutMs`（100 到 30000 毫秒）。需要按住 Shift 拖动时，在上述 `mouseDown` 之前插入 `{"type":"keyDown","key":"Shift"}`，在 `mouseUp` 之后加上 `{"type":"keyUp","key":"Shift"}`。先松鼠标再松键盘，主图已保存时无需再次等待提示。
@@ -309,7 +346,7 @@ collect-i18n run --key diagram.layerDropHint --plan-file .collect-i18n/plans/dro
 
 先定位目标词条及其父级显示条件，沿组件、计算属性、状态管理和请求封装找到原始响应。用项目类型、枚举、测试或已有样例确认字段、值类型、分页总数和关联 ID。表单输入和弹窗用交互步骤触发。互斥的空列表、非空列表、错误状态分别建计划。
 
-例如，当订单状态为 `OVERDUE` 且逾期天数超过 30 天时，页面才显示 `form.overdue`。如果页面挂载时读取 `GET /api/orders.json` 的 `items`，可以将下面的计划保存为 `.collect-i18n/plans/overdue.json`。实际接口、响应和路由请按项目调整。
+例如，当订单状态为 `OVERDUE` 且逾期天数超过 30 天时，页面才显示 `form.overdue`。如果页面挂载时读取 `GET /api/orders.json` 的 `items`，可以将下面的计划保存为 `<计划目录>/overdue.json`。实际接口、响应和路由请按项目调整。
 
 ```json
 {
@@ -329,7 +366,7 @@ collect-i18n run --key diagram.layerDropHint --plan-file .collect-i18n/plans/dro
 ```
 
 ```bash
-collect-i18n run --key form.overdue --plan-file .collect-i18n/plans/overdue.json
+collect-i18n run --key form.overdue --plan-file "$PLANS_DIR"/overdue.json
 ```
 
 - 只知道数据条件时，保留非空 `mocks`，省略整个 `steps` 字段，工具会自动执行 `explore`。例如列表返回记录后，自动点击「查看详情」并等待后续接口。若只想等待当前页面，请显式填写 `waitForKey`。Studio 在启用 Mock 且未指定操作时，默认勾选自动探查。
@@ -363,6 +400,28 @@ collect-i18n run --key form.overdue --plan-file .collect-i18n/plans/overdue.json
   ]
 }
 ```
+
+#### 延长本地页面的短暂状态
+
+弹窗和消息条进入页面时，如果标记发生位移，采集器会等待同一个节点的位置稳定，最多重截两次，不会再次点击。仍然需要通过文案、路由、可见性、中文和遮挡校验。
+
+若源码通过 `setTimeout` 结束本地加载状态，优先使用页面已有的延时设置。没有可用控件且确知延时时长时，可在交互前加入 `extendTimer`。以下示例假设本地演示的查询提示在 260 毫秒后消失。
+
+```json
+{
+  "version": 1,
+  "targetKey": "orders.states.loading",
+  "route": "/orders",
+  "steps": [
+    { "type": "extendTimer", "fromMs": 260, "toMs": 2500 },
+    { "type": "click", "locator": { "kind": "testId", "value": "orders-search-btn" } },
+    { "type": "waitForKey", "key": "orders.states.loading" },
+    { "type": "capture" }
+  ]
+}
+```
+
+`fromMs` 为 50 到 5000 的整数，`toMs` 更大且不超过 10000。每个计划仅可指定一次，须在第一次 `capture` 前执行。中间需要同页交互，不允许 `goto`、`reload` 或 `explore`。命中后立即恢复原函数，执行到 `capture` 仍未命中会报 `timer_not_matched`。相同时长的其他定时器可能抢先命中，因此只用于已核实的本地展示逻辑。实际接口延迟请使用请求 Mock。
 
 ### `agent submit`
 
@@ -427,10 +486,10 @@ collect-i18n manual capture --session "$SESSION_ID" --key users.edit.title --pla
 ### `export`
 
 ```text
-collect-i18n export --session <session-id> --output <absolute-xlsx-path>
+collect-i18n export --session <session-id> [--output <absolute-xlsx-path>]
 ```
 
-`--output` 指定 Excel 路径，命令同时在该目录生成同名 HTML。Studio 可单独下载任一格式。两份文件包含相同的词条，每个词条一行，顺序一致。英文初始值与中文相同。
+省略 `--output` 时使用会话的 `exports/` 目录。显式指定 Excel 路径时，在该目录生成同名 HTML，清单只记录实际交付路径。Studio 可单独下载任一格式。两份文件包含相同的词条，每个词条一行，顺序一致。英文初始值与中文相同。
 
 | 文件 | 列顺序 | 用途 |
 | --- | --- | --- |
@@ -445,7 +504,9 @@ collect-i18n export --session <session-id> --output <absolute-xlsx-path>
 collect-i18n export --session "$SESSION_ID" --key form.save form.cancel --output /tmp/form.xlsx
 ```
 
-上例生成 `/tmp/form.xlsx` 和 `/tmp/form.html`。重新导出会更新这两个文件。如果同名 HTML 属于其他应用，导出会停止，换一个 Excel 文件名即可。请先另存已填写的回稿，避免重新导出时覆盖译文。分享 HTML 或粘贴图片前请检查截图中的敏感信息。
+默认目录下再次导出前会比对上次生成的 Excel 哈希。原文件已经修改或哈希未知时，原文件和配套 HTML 留在原处，新文件名加 `-2` 等序号。生成期间检测到 Excel 发生变化会中止本次替换。请使用命令返回的最新路径。
+
+上例显式指定了 `--output`，生成 `/tmp/form.xlsx` 和 `/tmp/form.html`。重新导出会更新这两个文件。如果同名 HTML 属于其他应用，导出会停止，换一个 Excel 文件名即可。请先另存已填写的回稿，避免重新导出时覆盖译文。分享 HTML 或粘贴图片前请检查截图中的敏感信息。
 
 #### 用 HTML 查看和复制
 
@@ -465,19 +526,24 @@ collect-i18n export --session "$SESSION_ID" --key form.save form.cancel --output
 
 ### `import`
 
-```text
-collect-i18n import --session <session-id> --file <absolute-xlsx-path> --dry-run
-collect-i18n import --session <session-id> --file <absolute-xlsx-path> --apply
+```bash
+collect-i18n import --project "$PROJECT" --file "$XLSX" --dry-run --summary
+collect-i18n import --project "$PROJECT" --file "$XLSX" --apply --preview-id "$PREVIEW_ID" --summary
 ```
 
-建议指定导出时的会话 ID。省略时使用最新会话。默认按 `--dry-run` 校验，只有 `--apply` 才会写入。报告包含以下内容。
+默认只预检。只需 Node、已解压的 Skill、回稿和项目语言包。省略 `--session` 时直接读取当前项目的中文 JSON，不加载最近的会话，也不启动浏览器或 Vite。无需 `init` 或 `scan`。
 
-- `totalRows`、`translatedRows`、`unchangedRows`
-- 待应用 `changes`
-- 重复、未知、缺失、中文改动、非法目录等 `issues`
-- `canApply`、`applied` 与 `writtenFiles`。
+| 选项 | 用途 |
+| --- | --- |
+| `--session <id>` | 额外比对原会话词条范围、中文及 JSON 路径。未交回的其他会话词条只提示 |
+| `--locale-root <dir...>` | 指定项目内的语言包目录，优先于配置中的 `locales.roots`。都未指定时自动发现 |
+| `--key <key...>` | 只导入指定的完整 Key。回稿缺少任一指定 Key 时阻止应用，其余行计入 `ignoredRows` |
+| `--summary` | 返回计数、前 20 个问题和前 5 条差异。`reportPath` 保留完整报告 |
+| `--apply --preview-id <id>` | 根据预检指纹再次核对文件与范围。两次命令应使用相同工作树、回稿和过滤选项 |
 
-仅写入英文非空且与中文不同的行。子集回稿可能报告未包含的 Key，缺失项不会阻止应用有效翻译。存在致命错误时不写入。
+对照 `canApply`、`addedRows`、`updatedRows`、`alreadyCurrentRows`、`changes[].previousEnglish`、`targetFiles` 与 `issues`。空白、同中文或与现有英文一致的行计入 `unchangedRows`。校验公式、合并单元格、中文、重复和未知 Key、Vue I18n 参数和关联词条、JSON 层级、文件边界和同级英文目录。列名和顺序须符合上述三列或旧四列格式。存在阻断问题时 `--apply` 返回非零退出码和 `import_blocked`，详见 `error.details`。
+
+只有 `--apply` 写入英文文件。未指定指纹时仍会重新预检。预检和写入各生成一份 `report.json`，独立导入保存在项目状态根下的 `imports/<批次ID>/`。指定会话时归入该会话。已有文件只更新目标字符串或补全缺失节点，保留原有 BOM、换行和无关数值、转义文本的写法。中英文 JSON 出现重复属性时会阻止应用。已有英文文件在同批次的 `backups/` 下按项目相对路径备份。应用后检查 `applied`、`writtenFiles` 和 `backupFiles`。重复预检应为零待写入。Studio 只需上传一次，预检后会展示差异，写入时会校验同一份上传及预检指纹。
 
 ## 配置
 

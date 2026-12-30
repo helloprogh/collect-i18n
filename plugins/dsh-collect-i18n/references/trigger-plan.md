@@ -57,6 +57,7 @@ Use zero-based `index` only when the source proves that the same stable locator 
 - `waitForMock` waits until mock `id` has fulfilled `count` responses (default 1, maximum 100). Use a known ID and a count of 1 for a `once` rule. Waiting for an optional rule explicitly also requires it to respond.
 - [`waitForMockPending`](#loading-indicators) waits for an active delayed request by `id` with optional `timeoutMs` (100–30000).
 - `explore` follows nested controls from the current state. See [nested UI and canvases](#nested-ui-and-canvases) for gestures and limits.
+- [`extendTimer`](#local-display-timers) extends one known display timer in a controlled test fixture.
 - `wait`: `milliseconds`, maximum 5000.
 - `waitForKey`: target key and optional timeout, maximum 60000.
 - `waitForText`: exact visible-source text hint and optional timeout.
@@ -230,6 +231,12 @@ For a Key shown only while a request is in flight, use one required delayed rule
   ]
 }
 ```
+
+### Local display timers
+
+For an animated dialog or toast, the collector retries a displaced frame up to twice on the same live node, without replaying the user action. If a short-lived view still disappears, inspect what ends it. Use the application's delay control when possible, or a delayed mock for an actual request.
+
+For a purely local display timer confirmed in source, put `{"type":"extendTimer","fromMs":260,"toMs":2500}` immediately before the trigger, followed by `waitForKey` and `capture`. Use the project's actual delay. Only the first matching `window.setTimeout` function callback is delayed. `fromMs` is 50–5000 and `toMs` must be greater and at most 10000. Use once per plan before its first capture. Keep the trigger on the same document, without navigation, reload or explore. If unmatched at capture the command reports `timer_not_matched`. An unrelated timer with the same delay may match. Use only in isolated test data for display logic. Keep it away from authentication, timeouts and writes. Verify the visible Key and state.
 
 ### Verify the scenario
 

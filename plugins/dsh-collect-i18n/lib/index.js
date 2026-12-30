@@ -51,6 +51,7 @@ const MOCK_GUIDANCE = [
   "For hints hidden on release, use mouseDown → mouseMove → waitForKey → capture → mouseUp in one plan. Move to a locator or by relative deltaX/deltaY. Pair keyDown and keyUp around hover or drag when needed. Release the mouse first. Use isolated resettable data because release can commit the drop.",
   "For clipboard interactions, use setClipboard with synthetic text and optional HTML, or copy a selection and waitForClipboard. Use paste for a native paste event. Keep these steps in one plan, then waitForKey and capture the prompt. Never use secrets.",
   "For loading indicators trigger a required mock with delayMs (1–10000), then waitForMockPending → waitForKey → capture → waitForMock. Capture only visible content and verify the request was fulfilled.",
+  "Only for a confirmed local UI timer in an isolated test fixture, put extendTimer (fromMs, toMs) before a same-page interaction and capture. Prefer the built-in delay control or delayMs on a real request mock.",
   "Use collect_i18n_cli for agent submit --plan-file then agent execute. Verify each required evidence.mockHits count, the exact visible Marker and the Chinese screenshot. On failure inspect failedStep, requests and mockHits in error.details or run interactions[].details. Correct the earliest unmet condition before the bounded retry.",
   "When agent next returns done, check remainingKeys and exported HTML for missing screenshots. Respect user deadlines. After Agent attempts or the default tool budget expire, continue in the same session with revised manual capture --plan-file scenarios. Re-export and verify every screenshot. For each genuinely blocked Key, report its render condition, attempts, observed failure and missing prerequisite. Continue all other Keys.",
 ].join(" ");
@@ -70,6 +71,7 @@ async function runCli(cliPath, args, options = {}) {
   const command = [cliPath, ...args].join(" ");
   const result = spawnSync(process.execPath, [cliPath, ...args], {
     cwd: options.cwd ?? process.cwd(),
+    input: options.stdin,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     timeout: options.timeoutMs ?? 15 * 60 * 1000,
@@ -119,11 +121,11 @@ const OUTPUT_SCHEMA = {
 
 function registerCollectI18nTools(ctx, config) {
   const cliPath = config.cliPath || join(pluginRoot, "cli", "bootstrap.mjs");
-  const run = (args, cwd, timeoutMs) => runCli(cliPath, args, { cwd, timeoutMs });
+  const run = (args, cwd, timeoutMs, stdin) => runCli(cliPath, args, { cwd, timeoutMs, stdin });
 
   ctx.tools.register(defineTool({
     name: "collect_i18n_cli",
-    description: "Run the bundled collect-i18n CLI with raw arguments (passthrough to `node <plugin>/cli/bootstrap.mjs <args>`). Use for any command (doctor, init, scan, start, stop, finalize, agent next/submit/execute, manual open, ...) when the dedicated collect_i18n_run/status/export/import tools do not fit. The CLI is the truth layer: it prints one JSON envelope on stdout (ok true/false, data), and you must check both the process exit code and the ok field. Every project-scoped command needs --project <absolute-path> plus --json and --non-interactive (added automatically unless you pass --no-mandatory-json). Pass each argument as its own array element.",
+    description: "Run the bundled collect-i18n CLI with raw arguments (passthrough to `node <plugin>/cli/bootstrap.mjs <args>`). Use for any command (doctor, init, scan, start, stop, capture, artifacts, finalize, agent next/submit/execute, manual open, ...) when the dedicated collect_i18n_run/status/export/import tools do not fit. The CLI is the truth layer: it prints one JSON envelope on stdout (ok true/false, data), and you must check both the process exit code and the ok field. Every project-scoped command needs --project <absolute-path> plus --json and --non-interactive (added automatically unless you pass --no-mandatory-json). Pass each argument as its own array element.",
     parameters: {
       args: {
         type: "array",
@@ -134,6 +136,10 @@ function registerCollectI18nTools(ctx, config) {
         type: "string",
 
         description: "Working directory for the CLI subprocess (defaults to the session working directory).",
+      },
+      stdin: {
+        type: "string",
+        description: "One JSON document passed over stdin to --plan-file - or --locale-file -. Only use non-sensitive test data.",
       },
       timeoutMs: {
         type: "number",
@@ -149,7 +155,7 @@ function registerCollectI18nTools(ctx, config) {
       const raw = Array.isArray(args.args) ? args.args : [];
       const withJson = raw[0] === "--no-mandatory-json" ? raw.slice(1) : [...MANDATORY_FLAGS, ...raw];
       const cwd = args.cwd || exec?.agent?.session?.header?.cwd || process.cwd();
-      return run(withJson, cwd, args.timeoutMs);
+      return run(withJson, cwd, args.timeoutMs, args.stdin);
     },
   }));
 
@@ -177,6 +183,10 @@ function registerCollectI18nTools(ctx, config) {
 
         description: "Deterministic capture budget in minutes (CLI default 120; minimum 1). The tool's subprocess timeout is deadlineMinutes * 60s + 60s buffer, so the call never cuts the workflow deadline short.",
       },
+      keys: {
+        type: "array",
+        description: "Optional exact Key Paths for a subset. Keep the same selection on preview and apply.",
+      },
       session: {
         type: "string",
 
@@ -191,6 +201,7 @@ function registerCollectI18nTools(ctx, config) {
       const deadlineMinutes = Math.max(1, Number(args.deadlineMinutes) || 120);
       const explicit = args.deadlineMinutes != null;
       const flags = ["run", "--project", args.project, ...(args.localeFile ? ["--locale-file", args.localeFile] : []), ...(args.output ? ["--output", args.output] : []), ...(explicit ? ["--deadline-minutes", String(deadlineMinutes)] : []), ...(args.session ? ["--session", args.session] : [])];
+      if (args.keys?.length) flags.push("--key", ...args.keys);
       const cwd = exec?.agent?.session?.header?.cwd || process.cwd();
       const timeoutMs = deadlineMinutes * 60 * 1000 + 60 * 1000;
       return run([...MANDATORY_FLAGS, ...flags], cwd, timeoutMs);
@@ -236,6 +247,10 @@ function registerCollectI18nTools(ctx, config) {
         type: "string",
         description: "Absolute .xlsx path. Defaults to the session exports directory with a matching .html file.",
       },
+      keys: {
+        type: "array",
+        description: "Optional exact Key Paths for a subset. Keep the same selection on preview and apply.",
+      },
       session: {
         type: "string",
         required: true,
@@ -249,6 +264,7 @@ function registerCollectI18nTools(ctx, config) {
     async execute(args, exec) {
       const flags = ["export", "--project", args.project, "--session", args.session];
       if (args.output) flags.push("--output", args.output);
+      if (args.keys?.length) flags.push("--key", ...args.keys);
       const cwd = exec?.agent?.session?.header?.cwd || process.cwd();
       return run([...MANDATORY_FLAGS, ...flags], cwd);
     },
@@ -256,7 +272,7 @@ function registerCollectI18nTools(ctx, config) {
 
   ctx.tools.register(defineTool({
     name: "collect_i18n_import",
-    description: "Import a translated .xlsx in the three-column layout or the legacy layout with 截图 in column C. Only non-empty English values that differ from the Chinese source count as changes. Dry-run (default) reports canApply/issues/changes without writing files. Use apply=true to write the translations. Duplicate or unknown Keys, Chinese edits and invalid directories block import. Missing Keys alone are warnings.",
+    description: "Preflight a returned Excel workbook against current Chinese JSON. No init, browser or prior session is required. Summary includes actual changes, sampleChanges, reportPath and previewId. Only apply when authorized and canApply, using the same file, keys, localeRoot, optional session and previewId. Backups are kept with the report.",
     parameters: {
       project: {
         type: "string",
@@ -268,10 +284,22 @@ function registerCollectI18nTools(ctx, config) {
         required: true,
         description: "Absolute .xlsx path of the translated workbook.",
       },
+      keys: {
+        type: "array",
+        description: "Optional exact Key Paths for a subset. Keep the same selection on preview and apply.",
+      },
       session: {
         type: "string",
 
-        description: "Session id; omitted = latest session.",
+        description: "Optional session for an extra snapshot and scope check. Omit to import from the current worktree alone.",
+      },
+      localeRoot: {
+        type: "string",
+        description: "Optional project-relative language package directory to disambiguate modules.",
+      },
+      previewId: {
+        type: "string",
+        description: "Use the previewId returned by the dry run when applying.",
       },
       apply: {
         type: "boolean",
@@ -285,6 +313,10 @@ function registerCollectI18nTools(ctx, config) {
     },
     async execute(args, exec) {
       const flags = ["import", "--project", args.project, "--file", args.file, ...(args.session ? ["--session", args.session] : []), args.apply ? "--apply" : "--dry-run"];
+      if (args.keys?.length) flags.push("--key", ...args.keys);
+      flags.push("--summary");
+      if (args.localeRoot) flags.push("--locale-root", args.localeRoot);
+      if (args.previewId && args.apply) flags.push("--preview-id", args.previewId);
       const cwd = exec?.agent?.session?.header?.cwd || process.cwd();
       return run([...MANDATORY_FLAGS, ...flags], cwd);
     },
@@ -296,10 +328,13 @@ function usageSectionText() {
   return [
     "collect-i18n: use the collect_i18n_* tools to collect Chinese-to-English translation evidence (runtime screenshots) from Vue projects and deliver a three-column Excel workbook (中文/英文/Key Path) for translation and an offline HTML table (中文/英文/截图/Key Path) for screenshots. Check htmlImageCount for embedded images. Excel imageCount is always zero.",
     "The bundled CLI is the truth layer: every tool prints one JSON envelope (ok/data or ok/error) and returns the process exit code; trust only that, never console text.",
+    "For a returned workbook go directly to collect_i18n_import. Skip all browser and capture setup. Review reportPath and canApply, then pass the same previewId to an authorized apply. Never use an arbitrary latest session.",
+    "Keep plans and results in data.artifacts. Use collect_i18n_cli artifacts --list to locate sessions. Send ordered recovery batches to capture --session <id> --plan-file - with stdin. It skips captured siblings and continues after a failed plan. Export once when the batch is done.",
+    "Before delivery run artifacts --session <id> --verify --summary. Restore missing PNGs by hash with artifacts --session <id> --restore-from <previous-html>. Check data.verification.ok, verified and problems for original files. Check the remaining Keys, HTML image count and Chinese content separately.",
     LANGUAGE_GUIDANCE,
     MOCK_GUIDANCE,
     "Playwright always captures headlessly, even with legacy browser.headless=false. Loading the config leaves it unchanged. --foreground only controls the service process. manual open listens only on the collector page. Never ask users to trigger a capture in a desktop window. Use manual capture with ordered --hover and --click steps or a single --plan-file for interactions.",
-    "Rules: (1) always pass --project <absolute-project-root>; the plugin does it for the dedicated tools. (2) Never edit the target project. (3) A Key is complete only after a valid Key Marker is found in visible DOM and its screenshot is saved; no source occurrences, evidence grades or canary probes are used. Unresolved Keys stay in the agent/manual queue; execute bounded TriggerPlan v1 plans (40 steps max, plan file under .collect-i18n/plans/). (4) Do not operate the project browser while the CLI is running a session; single session per project. (5) studioUrl/appUrl returned by run/start are session secrets - do not share or leak them. (6) finalize is only valid after pending and running counts reach zero; then export and let the user review.",
+    "Rules: (1) always pass --project <absolute-project-root>; the plugin does it for the dedicated tools. (2) Only an authorized import may write English locale data. Never edit app code. (3) A Key is complete only after a valid Key Marker is found in visible DOM and its screenshot is saved; no source occurrences, evidence grades or canary probes are used. Unresolved Keys stay in the agent/manual queue; execute bounded TriggerPlan v1 plans (40 steps max, use stdin or artifacts.plansDir). (4) Do not operate the project browser while the CLI is running a session; single session per project. (5) studioUrl/appUrl returned by run/start are session secrets - do not share or leak them. (6) finalize is only valid after pending and running counts reach zero; then export and let the user review.",
   ].join("\n");
 }
 

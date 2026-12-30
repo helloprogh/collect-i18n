@@ -208,6 +208,8 @@ var KeyRegistry = class {
   flushMutations;
   hasOrigin;
   #bindings = /* @__PURE__ */ new Map();
+  #markerIds = /* @__PURE__ */ new WeakMap();
+  #nextId = 0;
   #byElement = /* @__PURE__ */ new WeakMap();
   #connectedElements = /* @__PURE__ */ new Set();
   #captured = /* @__PURE__ */ new Set();
@@ -249,9 +251,21 @@ var KeyRegistry = class {
     const bindings = new Set(this.#currentBindings(this.#bindings.get(key)));
     return bindings.size ? { key, bindings, captured: this.#captured.has(key) } : void 0;
   }
-  getVisibleTargets(key) {
+  getVisibleTargets(key, track = false) {
     this.flushMutations?.();
-    return this.#currentBindings(this.#bindings.get(key)).map(snapshot).filter((target) => target.visible);
+    return this.#currentBindings(this.#bindings.get(key)).map((binding) => {
+      const target = snapshot(binding);
+      if (track && target.visible) {
+        const node = binding.fragment?.parts[0]?.node ?? binding.element;
+        let id = this.#markerIds.get(node);
+        if (!id) {
+          id = `${performance.timeOrigin}:${++this.#nextId}`;
+          this.#markerIds.set(node, id);
+        }
+        target.markerId = id;
+      }
+      return target;
+    }).filter((target) => target.visible);
   }
   getAllVisibleTargets() {
     return this.getSnapshot().filter((target) => target.visible);
@@ -565,7 +579,7 @@ function createKeyScanner(options = {}) {
   documentRef.addEventListener("change", onInput, true);
   const api = {
     stripKeyMarkers: (value) => decodeKeyMarkers(value).text,
-    targets: (key) => key === void 0 ? registry.getAllVisibleTargets() : registry.getVisibleTargets(key),
+    targets: (key, track) => key === void 0 ? registry.getAllVisibleTargets() : registry.getVisibleTargets(key, track),
     containsTextTarget(root, key, rect) {
       const entry = registry.get(key);
       if (!entry) return false;

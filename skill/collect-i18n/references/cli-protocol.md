@@ -1,6 +1,6 @@
 # CLI JSON protocol
 
-In the examples below, `<CLI>` is the command prefix resolved by `SKILL.md` (either `collect-i18n` or `node <absolute-dist/bin.js>`). Every project command must include:
+In the examples below, `<CLI>` is the command prefix resolved by `SKILL.md` (normally `node <skill-directory>/cli/bootstrap.mjs`). Every project command must include:
 
 ```text
 --project <absolute-project-root> --json --non-interactive
@@ -26,9 +26,14 @@ Failed output is written to stderr and has `ok: false`, `error.code`, `error.mes
 <CLI> doctor
 <CLI> init
 <CLI> scan
-<CLI> run --output <absolute-xlsx> --deadline-minutes 120
+<CLI> run --deadline-minutes 120
 <CLI> run --key modal.title modal.save --route /users --hover "#menu" --click "#open"
-<CLI> run --plan-file <absolute-json> --output <absolute-xlsx>
+<CLI> run --plan-file -
+<CLI> run --session <id> --foreground
+<CLI> capture --session <id> [--summary] --plan-file -
+<CLI> artifacts --list
+<CLI> artifacts --session <id> [--verify] [--summary]
+<CLI> artifacts --session <id> --restore-from <previous-html> [--summary]
 <CLI> start --background
 <CLI> start --session <session-id> --background
 <CLI> status --session <session-id>
@@ -78,9 +83,9 @@ Playwright always captures headlessly. The collector ignores legacy `browser.hea
 
 `run` is the Skill default. It diagnoses, initializes or refreshes, starts or reuses the service, waits for deterministic work, and exports a progress workbook with a matching offline HTML file. It returns `sessionId`, `studioUrl`, `appUrl`, `deadlineAt`, `nextAction`, status, and workbook details. Foreground runs release their ports and omit the Studio URL. Use `start --session <id> --foreground` for a long-lived service when needed. On startup issues inspect `status.lastFailure` and the reported service log. Give the command enough time for the deterministic pass.
 
-`run` executes inline interactions for the first selected Key. Alternatively, `--plan-file` accepts one TriggerPlan or an ordered array of scenarios. Do not combine it with `--route`, `--click` or `--hover`. After deterministic capture, only plans targeting Keys still in `needs_agent` execute. All targets must belong to the session. Read `interactions` and compare `status.scope` with the intended selection. `export --session <id>` preserves the session selection. An explicit `--key` can narrow it further.
+`run` executes inline interactions for the first selected Key. Alternatively, `--plan-file` accepts one TriggerPlan or an ordered array of scenarios. Do not combine it with `--route`, `--click` or `--hover`. After deterministic capture, explicit plans target unresolved Agent or manual tasks. Pending work returns `deferred` with a plan path. All targets must belong to the session. Read `interactions` and compare `status.scope` with the intended selection. `export --session <id>` preserves the session selection. An explicit `--key` can narrow it further.
 
-`nextAction: restart` means the service stopped or was interrupted while unresolved work remains. Recover only with `start --session <same-session-id> --background`; an unqualified `start` creates a different session with different task IDs. Resuming restores interrupted deterministic work to `pending` and safely returns an interrupted Agent task to the appropriate Agent/manual state.
+`nextAction: restart` means the service stopped or was interrupted while unresolved work remains. Use `start --session <same-session-id> --background` or `run --session <same-session-id> --foreground`. An unqualified `start` creates a separate session. Resuming restores interrupted deterministic work to `pending` and safely returns an interrupted Agent task to the appropriate Agent/manual state.
 
 Use `stop --session <session-id>` for workflow cleanup. It refuses to stop a different live session. Never stop an active session merely because `init` or `scan` reports it; reuse it through `run`/`status` unless the user explicitly asks to discard it.
 
@@ -155,15 +160,28 @@ The result contains `settled`, the newly settled `keys` in each category, and th
 
 **Pursue every missing screenshot yourself.** Complex data setup, deep interactions, a failed plan or a manual status never justify abandoning a Key. Trace each rendering condition, split large fixtures into consistent scenarios, reuse verified paths and capture intermediate states in batches. Revise plans using actual failures and re-export after each batch. Verify each real Chinese screenshot against the requested Key. If a safe path is genuinely blocked, report the Key, condition, attempts, failure evidence and missing requirement. Continue with all other Keys.
 
+## Session files and recovery
+
+Read `data.artifacts` from `start`, `run`, `status`, `agent next`, `capture` or `export`. Each project gets its own hashed state root under `COLLECT_I18N_STATE_DIR` or `~/.collect-i18n`. Shared SQLite state, cookies and service secrets stay outside the session folder. Use `artifacts --list` for session IDs and standalone import reports. Use `artifacts --session <id>` to refresh `manifest.json` with task status, remaining Keys, evidence paths and hashes, plan paths, reports and exports. Only share the intended deliverables.
+
+For delivery use `artifacts --session <id> --verify --summary`. The summary returns counts and up to 20 samples per category. Read the manifest and verification files for full details. It checks each captured file’s location, PNG signature, dimensions and SHA-256, and saves `artifacts.verificationPath`. Check `data.verification.ok`, `checked`, `verified` and `problems`. Even a successful command can report missing files. Reconcile the remaining Keys separately. If an earlier export is available, use `artifacts --session <id> --restore-from <html> --summary`. It fills missing session PNGs only when the original hash matches and verifies all files again. It never overwrites a file or executes HTML. Review `verification.restored` and recapture remaining issues in a fresh scoped run. The audit never resets tasks. Verify the Chinese UI and intended target visually.
+
+Pass `-` as a plan or language settings file for one JSON document over stdin. Both cannot consume stdin together. When a file is necessary use `artifacts.plansDir` for plans. `capture --session <id> --plan-file -` accepts a single plan or ordered array, processes eligible unresolved targets, skips captured siblings, and returns `interactions` with `additionalKeys` or errors. Review deferred entries after deterministic work. `--foreground` releases the batch's own service after use. An existing service remains running. Export once after the batch.
+
+Check `batch.reportPath` after each `capture` or `run` with plans. The report records the order, original plan files, errors and final status. Later checkpoints can resolve an earlier failed target. Use `batch.unresolvedKeys` to follow up. For long batches, `capture --summary` returns counts and the first 20 outstanding targets. Check the full report for the rest.
+
 ## Export and import
 
 ```text
-<CLI> export --session <id> --output <absolute-xlsx>
-<CLI> import --session <id> --file <absolute-xlsx> --dry-run
-<CLI> import --session <id> --file <absolute-xlsx> --apply
+<CLI> export --session <id>
+<CLI> export --session <id> --key form.save form.cancel --output <absolute-xlsx>
+<CLI> import --file <absolute-xlsx> --dry-run --summary
+<CLI> import --file <absolute-xlsx> --apply --preview-id <previewId> --summary
 ```
 
-Both `run` and `export` write the requested `.xlsx` and a matching `.html` beside it. Studio can download either format separately. Report the paths returned in the JSON response.
+For a return, start directly with import. By default it reads current Chinese sources and the relevant English targets. No session, init, browser, dev server or application dependencies are required. Optional `--session` additionally checks snapshot and scope. Use `--locale-root` to narrow source discovery and `--key` for explicitly selected rows. Keep file and filters identical between dry run and authorized apply. With `--summary`, read `reportPath` for all changes and issues. Preview writes a private report only. A blocked apply exits nonzero with `error.code=import_blocked` and report details. Check `previewId`, `canApply`, `applied`, `writtenFiles`, `backupFiles` and `alreadyCurrentRows`. Unchanged imports make no edits and create no backups.
+
+Both `run` and `export` default to `artifacts.exportsDir`. If the default workbook was edited in place, subsequent exports use a numbered pair and preserve the return. Explicit output paths can overwrite a return. Always use the paths reported by the CLI. They write the requested `.xlsx` and a matching `.html` beside it. Studio can download either format separately. Report the paths returned in the JSON response.
 
 | Command | Excel | Offline HTML |
 | --- | --- | --- |

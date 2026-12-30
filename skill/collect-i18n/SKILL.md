@@ -13,12 +13,24 @@ Use the `collect-i18n` CLI for scanning, browser state, request mocks, evidence,
 
 Resolve one command prefix once and reuse it for the whole run. The Skill ships a fully bundled engine, so the bundled CLI below is the default and needs no separate install:
 
-1. Run `node <skill-directory>/cli/bootstrap.mjs` with Node.js 22.13+ from the extracted release. The bundled engine includes its Playwright driver. Never install anything in the Skill or app. Capture needs the app's own dependencies and an installed Chrome, Chromium or Edge. Check `doctor` → `browserRuntime`. To select a trusted local browser use `COLLECT_I18N_BROWSER_EXECUTABLE` with its absolute path.
+1. Run `node <skill-directory>/cli/bootstrap.mjs` with Node.js 22.13+ from the full extracted release or a complete Collect I18n repository checkout. The source entry uses the matching checked-in plugin engine without a build. The bundled engine includes its Playwright driver. Never install anything in the Skill or app. Capture needs the app's own dependencies and an installed Chrome, Chromium or Edge. Check `doctor` → `browserRuntime`. To select a trusted local browser use `COLLECT_I18N_BROWSER_EXECUTABLE` with its absolute path.
 2. If `COLLECT_I18N_CLI` names an absolute `dist/bin.js`, use `node <that-file>` instead.
 3. Otherwise, if `collect-i18n` is on `PATH`, use it directly.
 4. When this Skill is running from a source checkout, the repository-relative `packages/cli/dist/bin.js` is also valid after confirming it exists.
 
 Run `--version` before touching the target project. Treat `<skill-directory>` as the absolute path to the installed `collect-i18n` skill folder (the one containing `SKILL.md`).
+
+## Choose the workflow
+
+**Returned Excel only** — Go directly to import. Skip doctor, init, scan, the collector, Playwright and the capture checklist. Use Node and the release CLI with the selected worktree's locale JSON. Never install packages or start a dev server for a return.
+
+1. Run `import --file <absolute-xlsx> --dry-run --summary`. Specify `--session <id>` only when the origin is known and matches this checkout. Use `--locale-root <dir>` to disambiguate packages and `--key <keys...>` for a user-requested subset. Never guess the most recent session or remove a scope to get past a validation error.
+2. Check `canApply`, `addedRows`, `updatedRows`, `alreadyCurrentRows`, `issueCount` and `sampleChanges`. Read `reportPath` for the full diff, files and row-level issues. Fix the cause of any blocking mismatch with the user's guidance. Never invent a translation or silently discard a row.
+3. When authorized, apply the same file and scope using `--apply --preview-id <previewId> --summary` in place of `--dry-run`. A changed preview needs a fresh review. If all rows already match, report that there is nothing to write. Check `applied`, `writtenFiles` and `backupFiles`. Repeat the dry run to verify no pending changes. Return a concise summary and the report and backup paths. Stop here for an import-only task.
+
+**Existing session** — Run `artifacts --list` to locate it and `artifacts --session <id>` to refresh its private manifest. Use `export --session <id>` for delivery without relaunching the project. Use `capture --session <id> --plan-file -` to submit an ordered batch of revised plans over stdin. Always preserve the original scope.
+
+**New capture** — Continue below. Default outputs are session-specific. Only add `--output` for an explicit destination. Keep local diagnostics and test data private. Share only the requested deliverables.
 
 ## Operating rules
 
@@ -45,14 +57,14 @@ Before each new Chinese capture session, determine the language settings yoursel
 
 1. Run `doctor` before launching the browser. Read `data.localePreflight` for the suggested `localeCookie` name, project-relative `localeCookieSources.read` and `.write` paths, and `localeStorage` names and areas. `browserLocale` is only a browser preference.
 2. Inspect the actual Vue I18n initialization and language switcher, even when detection found nothing. Follow imported constants and helpers. Trace the Simplified Chinese choice to the exact stored value, then check how startup reads and decodes it and which preference wins. A UI locale code can differ from the stored value.
-3. If the existing settings match, omit `--locale-file`. Otherwise write a temporary, strict JSON file outside the project using the [session language settings](references/cli-protocol.md#session-language-settings) format. Include only verified, non-sensitive language preferences. Never guess, copy a cookie jar, include tokens, inject scripts or edit application code.
+3. If the existing settings match, omit `--locale-file`. Otherwise pipe strict JSON through `--locale-file -` or write a temporary private JSON file outside the project using the [session language settings](references/cli-protocol.md#session-language-settings) format. Include only verified, non-sensitive language preferences. Never guess, copy a cookie jar, include tokens, inject scripts or edit application code.
 4. Validate the file with `doctor --locale-file <absolute-json>`. Check the resulting names and areas, then add the same `--locale-file <absolute-json>` to the `run` below or to a new `start`. Choose one launch command. Resume an existing session with its saved settings. Never replace them mid-session, launch a second collector or stop another service.
 
 The collector checks the active locale and rendered text before and after each screenshot. Inspect actual evidence for the target and surrounding UI to catch fallback translations. Check `status.localeMismatchCount` even if `status.lastFailure` shows an unrelated error. Inspect `interactions` for `[locale_mismatch]`. If the preference cannot be safely expressed or the UI is still wrong, use a bounded TriggerPlan to select Simplified Chinese through the real switcher. If no safe UI path works, report the blocker and any correction supported by the source for a future session. Never count a rejected screenshot.
 
-When the user specifies individual translation keys, append `--key form.save form.cancel` (using their exact Key Paths) to `run` or a new `start`. For an existing session containing those keys, use `export --session <id> --key form.save form.cancel --output <absolute-xlsx-path>` to deliver only the requested rows. A selected session automatically retains its scope on export. Check `status.scope` and repeat the filter only when exporting a subset of a broader session. Report unknown keys or conflicting scopes without falling back to a full run.
+When the user specifies individual translation keys, append `--key form.save form.cancel` (using their exact Key Paths) to `run` or a new `start`. For an existing session containing those keys, use `export --session <id> --key form.save form.cancel` to deliver only the requested rows. A selected session automatically retains its scope on export. Check `status.scope` and repeat the filter only when exporting a subset of a broader session. Report unknown keys or conflicting scopes without falling back to a full run.
 
-Run `run --output <absolute-xlsx-path> --deadline-minutes <user-budget> --deterministic-timeout-minutes 8`. Use 120 minutes only when the user supplied no deadline. Give the command an execution-tool timeout of at least 10 minutes; do not let a short default shell timeout terminate its collector. This checks the environment, initializes or refreshes the real project index, starts or reuses the collector, waits for deterministic work, and writes an Excel workbook and a standalone HTML file. Record `sessionId`, `studioUrl` when available, `appUrl`, `deadlineAt`, `nextAction`, `data.workbook.outputPath` and `data.workbook.htmlPath`.
+Run `run --deadline-minutes <user-budget>`. Leave the deterministic timeout adaptive unless necessary. Use 120 minutes only when the user supplied no deadline. Give the command an execution-tool timeout of at least 10 minutes; do not let a short default shell timeout terminate its collector. This checks the environment, initializes or refreshes the real project index, starts or reuses the collector, waits for deterministic work, and writes an Excel workbook and a standalone HTML file. Record `sessionId`, `data.artifacts`, `studioUrl` when available, `appUrl`, `deadlineAt`, `nextAction`, `data.workbook.outputPath` and `data.workbook.htmlPath`.
 
 Stop on a failed required check and report the concrete project prerequisite. Do not replace an invalid existing configuration automatically. Report actual counts from JSON; never invent coverage.
 
@@ -87,12 +99,13 @@ For each returned task:
    - For [hints that disappear on release](references/trigger-plan.md#capture-before-releasing-the-mouse), use `mouseDown → mouseMove → waitForKey → capture → mouseUp` on isolated, resettable data. If a key must stay down, pair `keyDown` and `keyUp` around the hover or drag in that same plan. Release the mouse first.
    - Trace [clipboard interactions](references/trigger-plan.md#clipboard) to the actual handler. Use `paste` for a paste event, or `setClipboard` before clicking a control that reads the clipboard. For asynchronous writes, use `waitForClipboard`. Keep the steps in one plan with synthetic data and capture the real Key before the hint disappears.
    - For [loading indicators](references/trigger-plan.md#loading-indicators), trigger a required mock with `delayMs`, then use `waitForMockPending → waitForKey → capture → waitForMock`. Verify the response was fulfilled.
-4. Save the JSON below `.collect-i18n/plans/`.
-5. Run `agent submit`, then `agent execute`.
+4. Pass plan JSON over stdin with `--plan-file -`, or place a file under the returned `data.artifacts.plansDir`. Avoid loose files in the application, Skill directory and system temp. Only include sanitized test fixtures. Submitted plans are automatically archived.
+   For short-lived local UI, first try its own timing control. Only for a confirmed local display timer in a test fixture, use [extendTimer](references/trigger-plan.md#local-display-timers). For network responses use request mocks.
+5. Prefer `capture --session <id> --plan-file -` for an ordered JSON array of compatible recovery scenarios. Scope is validated before execution and already captured Keys are skipped. Review `interactions`, including `additionalKeys`, `mockHits` and any `deferred` paths. Check `batch.reportPath` for final status and `unresolvedKeys`. For large batches use `--summary` and read the full report. For an individual task use `agent execute --session <id> --key <key> --plan-file -`. A separate `agent submit` is optional.
 6. Check every required rule has a positive count in `evidence.mockHits`. Require the actual target Key Marker, visible rectangle, route and screenshot path. Inspect the screenshot for the intended data state and Simplified Chinese UI. Count `additionalEvidence` as completed work.
 7. On failure, [inspect failedStep, requests and mockHits](references/trigger-plan.md#verify-the-scenario). Fix the earliest unmet prerequisite, then call `agent next` and use the remaining attempt when the task returns. Track tasks moved to `needs_manual` for step 3.
 
-`agent next` prioritizes the route with the most unresolved Keys. Process one plan at a time. Reuse verified routes, fixtures and controls. Split large datasets, mutually exclusive states and long paths into focused plans. Revisit the rendering code when evidence reveals a missed condition. Capture related Keys at each intermediate state.
+`agent next` prioritizes the route with the most unresolved Keys. Run batches serially against the same session. Reuse verified routes, fixtures and controls. Split large datasets, mutually exclusive states and long paths into focused plans. Revisit the rendering code when evidence reveals a missed condition. Capture related Keys at each intermediate state.
 
 `agent execute` automatically restores its own stopped/interrupted session — both when no service is alive (resume + service boot re-drives the deterministic queue) and when the live service still owns that session in a stopped state (session resume through the service). If it reports that another session is active, stop and report the conflicting session ID; never create or switch to another session behind the user's back.
 
@@ -112,9 +125,11 @@ Repeat `manual open` only after the previous target is captured or the user asks
 
 ### 4. Export or import
 
-For export, run `export --session <id> --output <absolute-xlsx-path>`. Deliver the three-column Excel workbook (`中文`, `英文`, `Key Path`) at `data.outputPath` for English translations. It has one row per Key and no screenshots, so `data.imageCount` is always zero. Deliver `data.htmlPath` for offline viewing and copying of original screenshots. The HTML table includes the same Keys in the same order, with a `截图` column before `Key Path`. Confirm `data.rowCount` and `data.htmlImageCount`. Remind the user to review screenshots for sensitive information before sharing HTML or pasting images.
+Before delivery, run `artifacts --session <id> --verify --summary`. Check `verification.ok`, `checked`, `verified` and `problems` alongside `remaining`. The audit covers captured files only. Read `artifacts.verificationPath` for every affected Key. Restore missing originals from an earlier export with `artifacts --session <id> --restore-from <html> --summary`. Recapture any remaining issues in a scoped run. Recheck after recovery, then export and match the HTML image count to the requested scope. Inspect the Chinese UI and highlight separately.
 
-Import only the translated `.xlsx`. Both the new three-column layout and the legacy four-column layout with `截图` are accepted. Run `import --file <absolute-xlsx-path> --session <id> --dry-run` first. Report duplicate, unknown, missing, or modified-Chinese issues from the JSON response. Run the same command with `--apply` only when validation has no fatal issues and the user's request authorizes importing the return.
+For export, run `export --session <id>`. Keep the session default or use `--output` for a user-specified destination. Deliver the three-column Excel workbook (`中文`, `英文`, `Key Path`) at `data.outputPath` for English translations. It has one row per Key and no screenshots, so `data.imageCount` is always zero. Deliver `data.htmlPath` for offline viewing and copying of original screenshots. The HTML table includes the same Keys in the same order, with a `截图` column before `Key Path`. Confirm `data.rowCount` and `data.htmlImageCount`. Remind the user to review screenshots for sensitive information before sharing HTML or pasting images.
+
+For returned workbooks, follow [the import workflow](#choose-the-workflow). Both the three-column format and the legacy four-column format with `截图` are accepted.
 
 ## Completion
 

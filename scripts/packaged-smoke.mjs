@@ -15,9 +15,9 @@
 
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -81,16 +81,16 @@ function run(command, args, { capture = false, timeoutMs = 12 * 60 * 1000, cwd =
 }
 
 /** Run the packaged bootstrap CLI with the stable JSON protocol flags. */
-function bootstrap(cliDirectory, args, { timeoutMs } = {}) {
+function bootstrap(cliDirectory, args, { timeoutMs, projectRoot = options.projectRoot, env = process.env, nodeArgs = [] } = {}) {
   const bootstrapPath = join(cliDirectory, "bootstrap.mjs");
   if (!existsSync(bootstrapPath)) fail(`packaged bootstrap missing: ${bootstrapPath}`);
   const result = spawnSync(process.execPath, [
-    bootstrapPath,
-    "--project", options.projectRoot,
+    ...nodeArgs, bootstrapPath,
+    "--project", projectRoot,
     "--json", "--non-interactive",
     ...args,
   ], {
-    cwd: options.projectRoot,
+    cwd: projectRoot, env,
     encoding: "utf8",
     timeout: timeoutMs ?? 12 * 60 * 1000,
     maxBuffer: 64 * 1024 * 1024,
@@ -183,6 +183,13 @@ try {
   if (Number(counts.failed) !== 0) fail(`run had failures: ${JSON.stringify(counts)}`);
   if (blockedActions.has(data.nextAction)) fail(`run nextAction is ${data.nextAction}`);
   if (!existsSync(data.workbook?.outputPath ?? "")) fail(`workbook missing: ${data.workbook?.outputPath}`);
+  const artifacts = bootstrap(zipCliDirectory, ["artifacts", "--session", data.sessionId, "--verify"]).data;
+  if (!artifacts.verification.ok || !artifacts.verification.verified) fail("missing or corrupt packaged evidence");
+  const index = JSON.parse(readFileSync(artifacts.artifacts.manifest, "utf8"));
+  if (index.tasks.length !== counts.total || index.exports[0]?.outputPath !== outputWorkbook ||
+      index.tasks.some(task => task.screenshotPath && !task.screenshotPath.startsWith(artifacts.artifacts.evidenceDir))) {
+    fail("session artifact index does not match the packaged collector");
+  }
   const htmlPath = outputWorkbook.replace(/\.xlsx$/i, ".html");
   if (data.workbook.htmlPath !== htmlPath || !existsSync(htmlPath) || !statSync(htmlPath).size) {
     fail(`missing companion HTML: ${htmlPath}`);
@@ -232,6 +239,32 @@ try {
   if (stop.data.stopped === false && !stop.data.alreadyStopped) fail(`stop did not shut the service down: ${JSON.stringify(stop.data)}`);
   console.log("[6/6] service stopped cleanly");
 
+  // A different checkout, without a package.json, init, Vite, driver or package manager.
+  const projectRoot = join(workspace, "import-only");
+  const returns = join(workspace, "return.xlsx");
+  const nodeArgs = process.allowedNodeEnvironmentFlags.has("--no-experimental-sqlite") ? ["--no-experimental-sqlite"] : [];
+  const isolated = { projectRoot, nodeArgs, env: { ...process.env, PATH: "", NODE_PATH: "", npm_execpath: "",
+    COLLECT_I18N_STATE_DIR: join(workspace, "import-state"), COLLECT_I18N_PLAYWRIGHT_MODULE: "unused" } };
+  const source = join(projectRoot, "zh-cn");
+  mkdirSync(source, { recursive: true });
+  writeFileSync(join(source, "form.json"), JSON.stringify({ save: "保存 {name}" }));
+  const translated = new ExcelJS.Workbook();
+  const returned = translated.addWorksheet("Translations");
+  returned.addRow(["中文", "英文", "Key Path"]);
+  returned.addRow(["保存 {name}", "Save {name}", "form.save"]);
+  await translated.xlsx.writeFile(returns);
+  const importArgs = ["import", "--file", returns, "--summary"];
+  const preview = bootstrap(zipCliDirectory, [...importArgs, "--dry-run"], isolated).data;
+  if (!preview.canApply || preview.translatedRows !== 1 || !preview.previewId ||
+      readdirSync(projectRoot).length !== 1 || !existsSync(preview.reportPath)) fail("standalone dry-run failed");
+  const applied = bootstrap(zipCliDirectory, [...importArgs, "--apply", "--preview-id", preview.previewId], isolated).data;
+  if (!applied.applied || applied.writtenFiles.length !== 1 ||
+      JSON.parse(readFileSync(join(projectRoot, "en-us/form.json"), "utf8")).save !== "Save {name}") fail("standalone apply failed");
+  if (readdirSync(join(workspace, "import-state"), { recursive: true }).some(file => file.endsWith(".sqlite"))) {
+    fail("standalone import opened a collection database");
+  }
+  console.log("[packaged-smoke] offline standalone import and session artifact index verified");
+
   // ------------------------------------------------------- dsh tgz (engine)
   const tgzDir = join(workspace, "tgz");
   mkdirSync(tgzDir, { recursive: true });
@@ -248,6 +281,8 @@ try {
   const tgzVersion = JSON.parse(readFileSync(join(extractedTgz, "cli", "package.json"), "utf8")).version;
   if (tgzVersion !== expectedVersion) fail(`tarball engine version ${tgzVersion} != ${expectedVersion}`);
   verifyStudio(join(extractedTgz, "cli"));
+  const repeated = bootstrap(join(extractedTgz, "cli"), [...importArgs, "--apply"], isolated).data;
+  if (repeated.alreadyCurrentRows !== 1 || repeated.writtenFiles.length || repeated.backupFiles.length) fail("repeat import rewrote a target");
   const tgzDoctor = bootstrap(join(extractedTgz, "cli"), ["doctor"]);
   if (!tgzDoctor.data.ready) fail("doctor failed from the packed dsh plugin engine");
   console.log(`[packaged-smoke] dsh tarball ${tgzName}: engine v${tgzVersion}, doctor ready`);

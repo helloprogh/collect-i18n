@@ -4,12 +4,41 @@ Collect I18n 面向 Vue 3 + Vite + Vue I18n 项目。它通过运行时标记在
 
 当前版本为 `v0.20.0`。可下载 [`collect-i18n-skill-v0.20.0.zip`](https://github.com/helloprogh/collect-i18n/releases/download/v0.20.0/collect-i18n-skill-v0.20.0.zip)。
 
+## 离线使用与回稿导入
+
+完整解压 Skill 发布包，使用 Node.js 22.13 或以上版本运行 `node <Skill目录>/cli/bootstrap.mjs`。下文用 `collect-i18n` 简写这个命令。发布包自带 Playwright 驱动，运行时无需 npm、pnpm、全局 CLI 或联网下载。截图仍需业务项目自己的依赖和本机 Chrome、Chromium 或 Edge。
+
+从完整的本仓库检出运行时，也可以直接使用 `node skill/collect-i18n/cli/bootstrap.mjs`。该入口复用仓库内已打包的同版本引擎，无需在工具仓库执行安装或构建。单独拷贝 `skill/collect-i18n` 源码目录不含引擎，独立安装请用完整 ZIP。
+
+**只导入英文回稿时**，有 Node、回稿 Excel 和当前工作树里的 JSON 语言包即可。无需启动浏览器、安装项目依赖或先采集一次。
+
+```bash
+collect-i18n import --project "$PROJECT" --file "$RETURN_XLSX" --dry-run --summary
+collect-i18n import --project "$PROJECT" --file "$RETURN_XLSX" --apply --preview-id "$PREVIEW_ID" --summary
+```
+
+先查看 `canApply`、新增和修改数量、原英文与回稿差异，检查 `reportPath` 中的完整结果。确认后将预检返回的 `previewId` 用于第二条命令。要只应用部分词条，在两条命令中传入相同的 `--key form.save form.cancel`。默认按当前中文源文件校验，指定 `--session` 可额外核对原会话快照。已一致的翻译不再写入或备份。默认导出会保留原地修改过的 Excel，给新文件加序号。显式指定 `--output` 时请另存回稿。
+
+## 会话文件与批量补采
+
+```bash
+collect-i18n artifacts --list
+collect-i18n artifacts --session "$SESSION_ID"
+collect-i18n capture --session "$SESSION_ID" --plan-file "$BATCH_FILE"
+collect-i18n artifacts --session "$SESSION_ID" --verify --summary
+collect-i18n export --session "$SESSION_ID"
+```
+
+每个会话的 `artifacts.root` 集中保存截图、交互计划、后台日志、导出文件和关联导入报告。`manifest.json` 列出词条状态、待补采 Key、证据路径与哈希。交付前用 `artifacts --verify` 逐张检查原图路径、PNG 文件头和哈希，结合 `remaining` 与 `verification.problems` 区分待补采词条和损坏的原图。`capture` 在同一个无头会话中顺序执行计划数组，自动跳过已采到的词条。每批的 `batch.reportPath` 会区分执行期间的报错和最终仍缺图的目标。需要恢复并重新导出时，可直接用 `run --session "$SESSION_ID"`。详见[会话产物与批量补采](docs/cli-reference.md#会话产物与批量补采)。
+
+若原图丢失，使用 `artifacts --session "$SESSION_ID" --restore-from "$HTML" --summary` 从以往导出的 HTML 中按哈希恢复。只补缺失文件，保留已有文件。
+
 ## 核心原则
 
 - Key 是唯一词条身份，翻译结果不参与身份识别。
 - 不同 Key 即使翻译文本相同，也有不同的确定性隐形编码。
 - 同一个 Key 出现在多个位置，只创建一个任务，成功后只保留一张截图。
-- 不扫描或改写业务翻译函数，不修改目标项目磁盘源码和 Vite 配置。
+- 采集只读分析业务源码，不修改翻译函数或 Vite 配置。显式应用回稿才写入英文 JSON。
 - 默认启动独立采集服务，也可以显式复用已接入采集插件并通过验证的同项目 Vite 服务。
 - Playwright 一律在无头模式下截图，不弹出采集窗口。`--foreground` 只控制服务进程的运行方式。
 - 不能进入 DOM 的字符串不属于 DOM 采集职责。

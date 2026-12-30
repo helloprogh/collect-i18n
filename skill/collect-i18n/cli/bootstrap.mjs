@@ -7,11 +7,27 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const enginePath = join(here, "bin.js");
+const bootstrapDir = dirname(fileURLToPath(import.meta.url));
 const moduleEnv = "COLLECT_I18N_PLAYWRIGHT_MODULE";
 const readJson = file => JSON.parse(readFileSync(file, "utf8"));
 const isFile = file => statSync(file, { throwIfNoEntry: false })?.isFile();
+
+// Release ZIPs and plugins are self-contained. In the source repository
+// reuse the checked-in distribution, without resolving code from the user's
+// business project, a global installation, or a different Collect version.
+function engineDirectory() {
+  if (isFile(join(bootstrapDir, "bin.js"))) return bootstrapDir;
+  const repo = resolve(bootstrapDir, "../../..");
+  const bundled = join(repo, "plugins/dsh-collect-i18n/cli");
+  if (join(repo, "skill/collect-i18n/cli") === bootstrapDir && isFile(join(repo, "pnpm-workspace.yaml")) &&
+      isFile(join(repo, "package.json")) && isFile(join(bundled, "package.json")) && isFile(join(bundled, "bin.js"))) {
+    const workspace = readJson(join(repo, "package.json"));
+    const engine = readJson(join(bundled, "package.json"));
+    if (workspace.name === "collect-i18n" && engine.name === "@collect-i18n/skill-cli" &&
+        workspace.version && workspace.version === engine.version) return bundled;
+  }
+  throw new Error("Bundled engine bin.js is missing. Extract the complete Skill ZIP or use a matching Collect I18n checkout.");
+}
 
 function parseOptions(argv) {
   const args = [];
@@ -37,7 +53,7 @@ function parseOptions(argv) {
   const browser = ["run", "start", "serve"].includes(commands[0]);
   // These can restart an interrupted daemon. Reuse already available drivers
   // without installing anything just to contact an existing service.
-  const resume = (commands[0] === "agent" && commands[1] === "execute") ||
+  const resume = commands[0] === "capture" || (commands[0] === "agent" && commands[1] === "execute") ||
     (commands[0] === "manual" && ["open", "capture"].includes(commands[1]));
   const help = args.some(arg => ["--help", "-h", "--version", "-V"].includes(arg));
   return { args, project: resolve(project), driver, browser: browser && !help, resume: resume && !help };
@@ -87,7 +103,7 @@ function existingDriver(root, required) {
   }
 }
 
-function prepareDriver({ project, driver, resume }) {
+function prepareDriver({ project, driver, resume }, here) {
   if (driver) return explicitEntry(driver);
   const pkg = readJson(join(here, "package.json"));
   if (pkg.bundledDriver) {
@@ -111,10 +127,11 @@ function prepareDriver({ project, driver, resume }) {
 try {
   const [major, minor] = process.versions.node.split(".").map(Number);
   if (major < 22 || (major === 22 && minor < 13)) throw new Error("Collect I18n requires Node.js >= 22.13.0.");
-  if (!isFile(enginePath)) throw new Error("Bundled engine bin.js is missing. The skill package is incomplete.");
+  const here = engineDirectory();
+  const enginePath = join(here, "bin.js");
   const options = parseOptions(process.argv.slice(2));
   if (options.browser || options.resume) {
-    const driver = prepareDriver(options);
+    const driver = prepareDriver(options, here);
     if (driver) process.env[moduleEnv] = pathToFileURL(driver).href;
   }
   // One Node process per invocation, including frequent status/agent polling.

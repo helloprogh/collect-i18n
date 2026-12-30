@@ -165,7 +165,7 @@ const pluginPackageJson = {
   files: ["lib", "SKILL.md", "references", "cli", "cordis.patch.yml", "README.md"],
   license: "MIT",
   keywords: ["dsh", "dsh-plugin", "deepseek-harness", "i18n", "collect-i18n", "vue", "screenshot"],
-  engines: { node: ">=22" },
+  engines: { node: ">=22.13.0" },
   dsh: { bundle: { patch: "./cordis.patch.yml" } },
   peerDependencies: {
     "@deepseek-ai/cordis": "^4.0.1",
@@ -253,6 +253,9 @@ await writeFile(join(pluginDirectory, "README.md"), [
   "- `SKILL.md` and `references/` describe the collection workflow.",
   "",
   "Open the local `studioUrl` returned by `start` and choose **翻译交付** to download Excel or HTML.",
+  "Run artifacts --list for local sessions and import reports. Each session keeps screenshots, plans, exports and import backups together.",
+  "Before delivery run `artifacts --session <id> --verify`. Inspect verification.ok and problems for damaged files, then check remaining Keys and the HTML image count.",
+  "Standalone import uses current locale JSON without a browser or previous session. Preview first, then pass previewId to an authorized apply.",
   "Use Excel (中文/英文/Key Path) for translation and import. Only the HTML file embeds the screenshots for offline viewing and copying.",
   "",
   "## Build & install",

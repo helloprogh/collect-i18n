@@ -19,6 +19,9 @@ collect-i18n as a DeepSeek Harness server-side plugin (cordis bundle).
 - `SKILL.md` and `references/` describe the collection workflow.
 
 Open the local `studioUrl` returned by `start` and choose **翻译交付** to download Excel or HTML.
+Run artifacts --list for local sessions and import reports. Each session keeps screenshots, plans, exports and import backups together.
+Before delivery run `artifacts --session <id> --verify`. Inspect verification.ok and problems for damaged files, then check remaining Keys and the HTML image count.
+Standalone import uses current locale JSON without a browser or previous session. Preview first, then pass previewId to an authorized apply.
 Use Excel (中文/英文/Key Path) for translation and import. Only the HTML file embeds the screenshots for offline viewing and copying.
 
 ## Build & install
