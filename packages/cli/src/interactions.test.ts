@@ -10,6 +10,9 @@ it("keeps explicit navigation after a clipboard seed ahead of the inferred task 
   const seed = { type: "setClipboard", text: "示例" } as const;
   expect(hasInitialNavigation({ ...base, steps: [seed, { type: "goto", path: "/import" }] })).toBe(true);
   expect(hasInitialNavigation({ ...base, steps: [seed, { type: "paste" }] })).toBe(false);
+  expect(hasInitialNavigation({ ...base, steps: [
+    { type: "stage", id: "pick", mocks: [] }, seed, { type: "goto", path: "/import" },
+  ] })).toBe(true);
 });
 
 it("preserves repeated hover/click order and targets the selected key", async () => {

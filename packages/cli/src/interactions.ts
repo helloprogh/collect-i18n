@@ -1,8 +1,8 @@
 import { jsonInput } from "./input.js";
 import { archiveBatch, archivePlan } from "./artifacts.js";
 import type { Command } from "commander";
-import { parseTriggerPlan, type CollectedEvidence, type MockHit, type ParsedTriggerPlan, type TriggerPlan } from "@collect-i18n/runner";
-import { callService, ServicePlanError } from "./service-client.js";
+import { parseTriggerPlan, planSettings, type CollectedEvidence, type MockHit, type ParsedTriggerPlan, type TriggerPlan } from "@collect-i18n/runner";
+import { callService, maxJsonBytes, ServicePlanError } from "./service-client.js";
 import { preferredAgentRoute, type StateStore, type StoredTask } from "./store.js";
 
 export interface InteractionOptions {
@@ -47,7 +47,8 @@ export async function interactionPlans(options: InteractionOptions, targetKey?: 
 // Opening an implicit task route before a clipboard seed can consume a
 // one-shot mock or let the app read an empty clipboard during startup.
 export function hasInitialNavigation(plan: ParsedTriggerPlan): boolean {
-  return Boolean(plan.route) || plan.steps.find(step => step.type !== "setClipboard")?.type === "goto";
+  const actions = plan.steps[0]?.type === "stage" ? plan.steps.slice(1) : plan.steps;
+  return Boolean(plan.route) || actions.find(step => step.type !== "setClipboard")?.type === "goto";
 }
 
 export function withTaskRoute(plan: ParsedTriggerPlan, task: StoredTask): ParsedTriggerPlan {
@@ -57,12 +58,37 @@ export function withTaskRoute(plan: ParsedTriggerPlan, task: StoredTask): Parsed
 
 /** Validate the entire batch before the first browser action. An archived
  * recipe alone is never consent to replay it. Only run explicitly supplied plans. */
-export function prepareRunPlans(store: StateStore, sessionId: string, plans: ParsedTriggerPlan[]) {
-  const batch = plans.map(plan => {
-    const task = store.taskByKey(sessionId, plan.targetKey);
-    if (!task) throw new Error(`交互计划的词条不在会话范围内：${plan.targetKey}`);
-    return { id: task.id, initialStatus: task.status, plan: withTaskRoute(plan, task) };
+function validateRunPlans(store: StateStore, sessionId: string, plans: ParsedTriggerPlan[]) {
+  return plans.map(raw => {
+    const task = store.taskByKey(sessionId, raw.targetKey);
+    if (!task) throw new Error(`交互计划的词条不在会话范围内：${raw.targetKey}`);
+    const plan = withTaskRoute(raw, task);
+    // A preceding attempt may switch the task to manual recovery. Check
+    // both wire formats now, before an earlier plan can run or be archived.
+    const bytes = Math.max(
+      Buffer.byteLength(JSON.stringify({ taskId: task.id, plan })),
+      Buffer.byteLength(JSON.stringify({ sessionId, keyPath: task.keyPath, plan })),
+    );
+    if (bytes > maxJsonBytes) throw new Error(`词条 ${plan.targetKey} 的计划超过 ${maxJsonBytes} 字节，请缩减 Mock 数据或拆分计划`);
+    return { id: task.id, initialStatus: task.status, plan };
   });
+}
+
+export function previewRunPlans(store: StateStore, sessionId: string, plans: ParsedTriggerPlan[]) {
+  return validateRunPlans(store, sessionId, plans).map(({ plan, initialStatus }) => {
+    const stages = plan.steps.flatMap((step, i) => step.type === "stage"
+      ? [{ id: step.id, index: i + 1, requiredMockIds: step.mocks.filter(m => !m.optional).map(m => m.id) }] : []);
+    return {
+      targetKey: plan.targetKey, initialStatus, skip: ["captured", "skipped"].includes(initialStatus),
+      ...planSettings(plan), steps: plan.steps.length, stages,
+      requiredMockIds: plan.mocks.filter(m => !m.optional).map(m => m.id),
+      captureSteps: plan.steps.flatMap((step, i) => step.type === "capture" ? [i + 1] : []),
+    };
+  });
+}
+
+export function prepareRunPlans(store: StateStore, sessionId: string, plans: ParsedTriggerPlan[]) {
+  const batch = validateRunPlans(store, sessionId, plans);
   return batch.map(item => ({ ...item, planFile: archivePlan(store, sessionId, item.plan) }));
 }
 
@@ -93,8 +119,15 @@ function finishBatch(store: StateStore, sessionId: string, batch: Batch, results
     executed: Boolean(item.error || item.status === "captured" && item.planFile),
     finalStatus: statuses.get(item.keyPath),
   }));
+  // Count real primary and checkpoint gains once, even after a later retry
+  // skips a target, or the final step of a productive plan fails.
+  const gained = new Set<string>();
+  for (const item of attempts) {
+    if (item.executed && item.status === "captured") gained.add(item.keyPath);
+    for (const key of item.additionalKeys ?? []) if (statuses.get(key) === "captured") gained.add(key);
+  }
   const summary = {
-    plans: batch.length, targets: targets.length, executed: attempts.filter(item => item.executed).length,
+    newCaptures: gained.size, plans: batch.length, targets: targets.length, executed: attempts.filter(item => item.executed).length,
     captured: targets.filter(key => statuses.get(key) === "captured").length,
     skipped: targets.filter(key => statuses.get(key) === "skipped").length,
     unresolved: unresolvedKeys.length, recovered: recoveredKeys.length, unresolvedKeys, recoveredKeys,
@@ -136,7 +169,10 @@ export async function executeRunPlans(
     } catch (error) {
       results.push({
         keyPath, planFile, status: store.task(id)!.status, error: error instanceof Error ? error.message : String(error),
-        ...(error instanceof ServicePlanError ? { code: error.code, details: error.details } : {}),
+        ...(error instanceof ServicePlanError ? {
+          code: error.code, details: error.details,
+          additionalKeys: Array.isArray(error.details.additionalKeys) ? error.details.additionalKeys : undefined,
+        } : {}),
       });
     }
   }

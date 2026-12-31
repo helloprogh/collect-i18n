@@ -52,7 +52,8 @@ function frontmatter(markdown) {
 
 async function validateSkill(files) {
   const relativeFiles = files.map((file) => portable(relative(skillDirectory, file)));
-  for (const required of ["SKILL.md", "references/cli-protocol.md", "references/trigger-plan.md", "cli/bootstrap.mjs"]) {
+  const references = ["references/cli-protocol.md", "references/trigger-plan.md", "references/deep-recovery.md"];
+  for (const required of ["SKILL.md", ...references, "cli/bootstrap.mjs"]) {
     if (!relativeFiles.includes(required)) throw new Error(`Missing required skill file: ${required}`);
   }
   const platformSpecificFile = relativeFiles.find((file) =>
@@ -69,8 +70,8 @@ async function validateSkill(files) {
   if (metadata.get("name") !== "collect-i18n") throw new Error("SKILL.md frontmatter name must be collect-i18n");
   const description = metadata.get("description") ?? "";
   if (description.length < 20 || description.length > 1024) throw new Error("SKILL.md description must contain 20-1024 characters");
-  if (!markdown.includes("references/cli-protocol.md") || !markdown.includes("references/trigger-plan.md")) {
-    throw new Error("SKILL.md must route the Agent to both protocol references");
+  for (const reference of references) {
+    if (!markdown.includes(reference)) throw new Error("SKILL.md must link to " + reference);
   }
 
   return relativeFiles;

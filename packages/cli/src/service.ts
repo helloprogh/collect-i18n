@@ -8,9 +8,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ViteDevServer } from "vite";
 import { runImport } from "./imports.js";
 import { collectI18nKeyPlugin, verifyExistingViteServer } from "@collect-i18n/vite-vue";
-import { BrowserCollector, CollectorError, collectorErrorCode, isBrowserGoneError, parseTriggerPlan, type MockHit, type MockRule } from "@collect-i18n/runner";
+import { BrowserCollector, CollectorError, collectorErrorCode, isBrowserGoneError, parseTriggerPlan, planSettings, type MockHit, type MockRule } from "@collect-i18n/runner";
 import type { ProjectConfig } from "@collect-i18n/core";
 import { resolveBrowserSettings } from "./config.js";
+import { maxJsonBytes } from "./service-client.js";
 import { hasInitialNavigation } from "./interactions.js";
 import { isEvidenceFile, privateDirectory, resolveStateRoot, sessionArtifacts } from "./state-root.js";
 import { archivePlan, exportSessionFiles, refreshArtifacts } from "./artifacts.js";
@@ -183,22 +184,18 @@ export async function resolveStateFile(projectRoot: string, input: string, mustE
 }
 
 async function bodyJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of request) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-    if (chunks.reduce((sum, value) => sum + value.length, 0) > 2_000_000) throw new Error("Request body is too large");
-  }
-  if (chunks.length === 0) return {};
-  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+  const data = await bodyBuffer(request, maxJsonBytes, "Request body is too large");
+  if (!data.length) return {};
+  return JSON.parse(data.toString("utf8")) as Record<string, unknown>;
 }
 
-async function bodyBuffer(request: IncomingMessage, limit = 100 * 1024 * 1024): Promise<Buffer> {
+async function bodyBuffer(request: IncomingMessage, limit = 100 * 1024 * 1024, tooLarge = "Uploaded workbook is too large"): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let length = 0;
   for await (const chunk of request) {
     const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     length += value.length;
-    if (length > limit) throw new Error("Uploaded workbook is too large");
+    if (length > limit) throw new Error(tooLarge);
     chunks.push(value);
   }
   return Buffer.concat(chunks);
@@ -372,9 +369,13 @@ export class LocalService {
     this.http = createHttpServer((request, response) => {
       void this.route(request, response).catch((error) => {
         if (error instanceof CollectorError && error.details.failedStep) {
-          const { failedStep, mockHits, requests } = error.details;
+          // Only pass the plan's sanitized diagnostics, never raw page/transport error details.
+          const { failedStep, mockHits, requests, stageId, stageStep, completedStages, missingMockIds,
+            blockedWrite, visibleKeys, targetState, locatorState, additionalKeys, deadlineMs } = error.details;
           sendJson(response, 422, { ok: false, error: {
-            code: error.code, message: describeFailure(error), details: { failedStep, mockHits, requests },
+            code: error.code, message: describeFailure(error),
+            details: { failedStep, mockHits, requests, stageId, stageStep, completedStages, missingMockIds,
+              blockedWrite, visibleKeys, targetState, locatorState, additionalKeys, deadlineMs },
           } });
         } else {
           sendJson(response, 500, { ok: false, error: { code: "service_error", message: error instanceof Error ? error.message : String(error) } });
@@ -1018,7 +1019,8 @@ export class LocalService {
         };
         const evidence = await collector.executePlan(plan, "agent", captureCheckpoint);
         const evidenceId = store.addEvidence(taskId, evidence);
-        await captureCheckpoint(undefined, evidence.mockHits);
+        // Guarded plans checkpoint siblings before discarding the simulated document.
+        if (!planSettings(plan).blockUnmockedWrites) await captureCheckpoint(undefined, evidence.mockHits);
         return { evidence, evidenceId };
       }, 0));
       this.recordRouteCapture(task.sessionId, task.keyPath, 1 + additionalEvidence.length);
@@ -1031,7 +1033,10 @@ export class LocalService {
       // checkpoint captures so a consistently low-yield route is skipped
       // instead of grinding every anchor on it to needs_manual.
       this.recordRouteCapture(task.sessionId, task.keyPath, additionalEvidence.length);
-      if (error instanceof CollectorError && error.details.failedStep) throw error;
+      if (error instanceof CollectorError && error.details.failedStep) {
+        error.details.additionalKeys = additionalEvidence.map(item => item.keyPath);
+        throw error;
+      }
       throw new Error(failure);
     } finally {
       this.kickDeterministicQueue(task.sessionId);
@@ -1074,7 +1079,7 @@ export class LocalService {
       store
         // Lightweight + cursor-paginated: the batch checkpoint pool must cover
         // queues beyond any interactive row cap.
-        .listTaskSummaries(sessionId, ["pending", "needs_agent", "needs_manual"])
+        .listTaskSummaries(sessionId, ["pending", "needs_agent", "needs_manual", "failed"])
         .map((task) => [task.keyPath, task]),
     );
     const batchKeys = [...eligibleKeys].filter((key) => pendingByKey.has(key)).slice(0, 250);
@@ -1113,6 +1118,7 @@ export class LocalService {
     store.startManual(task.id);
     const generation = ++this.manualGeneration;
     this.manualActive = true;
+    const additionalEvidence: Array<{ taskId: string; keyPath: string; evidenceId: string }> = [];
     try {
       return await this.exclusive(() => this.withBrowser(sessionId, async (collector) => {
         if (generation !== this.manualGeneration) throw new Error("手动采集已切换到其他任务");
@@ -1123,13 +1129,17 @@ export class LocalService {
             // Install mocks before the first request on a fresh page.
             if (plan) manualPlan = { ...plan, route };
             else await collector.open(route);
-          } else if (plan?.mocks.length && ["waitForKey", "waitForMock", "waitForMockPending", "waitForLocator", "explore"].includes(plan.steps[0]!.type)) {
+          } else if (plan) {
+            const header = plan.steps[0]?.type === "stage" ? plan.steps[0] : undefined;
+            const first = plan.steps[header ? 1 : 0]!;
+            const needsData = plan.mocks.length || header?.mocks.length;
             // A data-only Studio plan with no route must re-fetch the current
             // page. Action-first manual plans may depend on an open dialog.
-            manualPlan = { ...plan, route: collector.activePage.url() };
+            if (needsData && ["waitForKey", "waitForMock", "waitForMockPending", "waitForLocator", "explore"].includes(first.type)) {
+              manualPlan = { ...plan, route: collector.activePage.url() };
+            }
           }
         }
-        const additionalEvidence: Array<{ taskId: string; keyPath: string; evidenceId: string }> = [];
         const evidence = manualPlan
           ? await collector.executePlan(manualPlan, "manual", async finishBy => {
             additionalEvidence.push(...await this.manualBatch(sessionId, keyPath, generation, collector, undefined, finishBy));
@@ -1137,13 +1147,18 @@ export class LocalService {
           : await collector.listenAndCapture(keyPath, 5_000);
         if (generation !== this.manualGeneration) throw new Error("手动采集已切换到其他任务");
         const evidenceId = store.addEvidence(task.id, evidence);
-        additionalEvidence.push(...await this.manualBatch(sessionId, keyPath, generation, collector, evidence.mockHits));
+        if (!manualPlan || !planSettings(manualPlan).blockUnmockedWrites) {
+          additionalEvidence.push(...await this.manualBatch(sessionId, keyPath, generation, collector, evidence.mockHits));
+        }
         return { taskId: task.id, keyPath, captured: true, evidenceId, evidence, additionalEvidence };
       }, 0));
     } catch (error) {
       const reason = describeFailure(error);
       if (generation === this.manualGeneration) store.markTask(task.id, "needs_manual", reason, ["needs_manual"]);
-      if (error instanceof CollectorError && error.details.failedStep) throw error;
+      if (error instanceof CollectorError && error.details.failedStep) {
+        error.details.additionalKeys = additionalEvidence.map(item => item.keyPath);
+        throw error;
+      }
       throw new Error(reason);
     } finally {
       if (generation === this.manualGeneration) {

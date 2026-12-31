@@ -2,7 +2,7 @@ import type { Request } from "playwright-core";
 import type { ParsedTriggerPlan } from "./plan.js";
 
 type Rule = ParsedTriggerPlan["mocks"][number];
-type IncomingRequest = Pick<Request, "url" | "method" | "postData" | "headers">;
+export type IncomingRequest = Pick<Request, "url" | "method" | "postData" | "headers">;
 
 // A single star is limited to one path component in path rules. Full URL
 // rules retain their original semantics: only '?' stops a single star.

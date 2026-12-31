@@ -8,9 +8,10 @@ import { bounded } from "./timeout.js";
 import { extendNextTimer } from "./timer.js";
 import { nextInteraction, type SweepOptions } from "./sweep.js";
 import { moveHeldMouse, performGesture } from "./gestures.js";
-import { matchMock } from "./mock-match.js";
+import { attachAxiosMocks } from "./axios-mocks.js";
+import { PlanScenario, relatedKeys, type MockRequest } from "./plan-scenario.js";
 import { chineseRoute, localeIssue, type LocaleProbe } from "./locale.js";
-import { parseTriggerPlan, mockRulesSchema, type MockHit, type MockRule, type ParsedTriggerPlan, type PlanLocator, type TriggerPlan } from "./plan.js";
+import { parseTriggerPlan, planSettings, mockRulesSchema, type MockHit, type MockRule, type ParsedTriggerPlan, type PlanLocator, type TriggerPlan } from "./plan.js";
 
 export interface BrowserCollectorOptions {
   sweep?: SweepOptions;
@@ -83,16 +84,12 @@ export interface CollectedEvidence extends RuntimeTargetSnapshot {
   source: "deterministic" | "agent" | "manual";
   plan?: ParsedTriggerPlan;
   mockHits?: MockHit[];
+  stageId?: string;
 }
 
 interface VerifiedFrame {
   evidence: CollectedEvidence;
   screenshot: Buffer;
-}
-
-interface MockRequest {
-  id: string;
-  state: "pending" | "fulfilled" | "failed";
 }
 
 /**
@@ -229,6 +226,7 @@ type RuntimeWindow = Window & {
     getSnapshot?: () => Array<{
       key?: string;
       kind?: string;
+      attribute?: string;
       text?: string;
       visible?: boolean;
       rect?: { x: number; y: number; width: number; height: number };
@@ -482,6 +480,7 @@ export type CollectorErrorCode =
   | "locale_mismatch"
   | "key_not_found"
   | "mock_not_matched"
+  | "unmocked_write"
   | "timer_not_matched"
   | "plan_step_failed"
   | "target_out_of_viewport"
@@ -590,8 +589,8 @@ export function isLoadingElement(
  * render the visible control as a label around that input; clicking the label
  * preserves normal application events without framework-specific selectors.
  */
-export async function clickResolvedLocator(locator: Locator, timeoutMs: number): Promise<void> {
-  const target = locator.first();
+export async function clickResolvedLocator(locator: Locator, timeoutMs: number, strict = false): Promise<void> {
+  const target = strict ? locator : locator.first();
   const inputType = await target.getAttribute("type", { timeout: Math.min(timeoutMs, 5_000) }).catch(() => null);
   if (inputType === "radio" || inputType === "checkbox") {
     const wrappingLabel = target.locator("xpath=ancestor::label[1]");
@@ -599,9 +598,11 @@ export async function clickResolvedLocator(locator: Locator, timeoutMs: number):
       await wrappingLabel.click({ timeout: timeoutMs });
       return;
     }
-    await target.check({ timeout: timeoutMs, force: true });
+    await target.check({ timeout: timeoutMs, force: !strict });
     return;
   }
+  // Never force or blindly repeat an action during a guarded workflow.
+  if (strict) return target.click({ timeout: timeoutMs });
   // Element Plus overlays/Teleports animate in: the confirm button can be
   // briefly "not visible" after the overlay mounts. Wait for visibility, then
   // click; force-click as a last resort for animation edge cases.
@@ -611,15 +612,6 @@ export async function clickResolvedLocator(locator: Locator, timeoutMs: number):
   } catch (error) {
     await target.click({ timeout: Math.min(timeoutMs, 5_000), force: true });
   }
-}
-
-function diagnosticPath(raw: string): string {
-  const path = new URL(raw).pathname.split("/");
-  return path.map((part, i) => {
-    if (!part) return "";
-    if (/token|password|secret|auth|session|signature|invite|credential|key$/i.test(path[i - 1] ?? "")) return ":redacted";
-    return /^[a-zA-Z][a-zA-Z0-9._-]{0,39}$/.test(part) && !/[0-9]{5,}|[a-f0-9]{12,}/i.test(part) ? part : ":id";
-  }).join("/").slice(0, 160);
 }
 
 function safeFilePart(value: string): string {
@@ -677,12 +669,8 @@ const setupFailurePattern = /Expected export .+ with a global Composer|does not 
 export class BrowserCollector {
   private context?: BrowserContext;
   private page?: Page;
-  // Short-lived diagnostics for an explicit plan only. Never retain request
-  // values, full URLs, headers, cookies or request/response bodies.
-  private requests?: Array<{ method: string; path: string; matched?: string; misses?: Array<{ id: string; reason: string }> }>;
-  private rules: Array<{
-    rule: ParsedTriggerPlan["mocks"][number]; count: number; pending: Set<MockRequest>; inspectPending: boolean;
-  }> = [];
+  private scenario = new PlanScenario([]);
+  private get rules() { return this.scenario.active; }
   // The first navigation into or out of a simulated scenario must remount
   // the application, even if the only URL difference is the hash.
   private refreshOnNextOpen = false;
@@ -837,22 +825,34 @@ export class BrowserCollector {
 
   setMockRules(rules: MockRule[], inspectPending: ReadonlySet<string> = new Set()): void {
     const parsed = mockRulesSchema.parse(rules);
-    if (this.rules.length || parsed.length) this.refreshOnNextOpen = true;
-    this.rules = parsed.map(rule => ({ rule, count: 0, pending: new Set(), inspectPending: inspectPending.has(rule.id) }));
+    if (parsed.some(rule => rule.transport === "axios")) {
+      throw new CollectorError("plan_step_failed", "Axios 适配器 Mock 需要通过 capture --plan-file 执行完整 TriggerPlan");
+    }
+    this.useScenario(new PlanScenario(parsed, inspectPending));
   }
 
-  private mockHits(): MockHit[] {
-    return this.rules.map(({ rule, count }) => ({ id: rule.id, count }));
+  private useScenario(next: PlanScenario): void {
+    // A staged journey that names its entry route starts from a known
+    // document, even if a previous sweep left that route in another state.
+    if (this.rules.length || next.active.length || next.blockUnmockedWrites) this.refreshOnNextOpen = true;
+    this.scenario = next;
   }
 
-  private requiredMocksReady(): boolean {
-    return this.rules.every(entry => entry.rule.optional || entry.count > 0);
+  private assertNoBlockedWrite(): void {
+    const error = this.writeFailure();
+    if (error) throw error;
+  }
+
+  private writeFailure(): CollectorError | undefined {
+    const blocked = this.scenario.blockedWrite;
+    if (blocked) return new CollectorError("unmocked_write",
+      `已拦截未匹配 Mock 的 ${blocked.method} ${blocked.path}，请核对本阶段的写请求条件`, { blockedWrite: blocked });
   }
 
   private mockFailure(cause?: Error): CollectorError {
-    const mockHits = this.mockHits();
+    const mockHits = this.scenario.hits();
     const summary = mockHits.map(hit => `${hit.id}=${hit.count}`).join(", ");
-    const missing = !this.requiredMocksReady();
+    const missing = !this.scenario.ready;
     const hint = missing
       ? "必需 Mock 未全部命中，请检查请求方法、路径、参数和触发操作"
       : "请检查 Mock 响应结构和词条显示条件";
@@ -865,50 +865,28 @@ export class BrowserCollector {
 
   private async routeRequest(route: Route): Promise<void> {
     const request = route.request();
-    const rules = this.rules;
-    const trace = this.requests && ["xhr", "fetch"].includes(request.resourceType())
-      ? { method: request.method(), path: diagnosticPath(request.url()), misses: [] as Array<{ id: string; reason: string }>, matched: undefined as string | undefined }
-      : undefined;
-    if (trace && this.requests) {
-      if (this.requests.length === 20) this.requests.shift();
-      this.requests.push(trace);
-    }
-    for (const entry of rules) {
-      const { rule } = entry;
-      const reason = matchMock(rule, request) ?? (rule.once && (entry.pending.size || entry.count) ? "once" : undefined);
-      if (reason) {
-        if (trace && reason !== "url" && trace.misses.length < 6) trace.misses.push({ id: rule.id, reason });
-        continue;
+    const scenario = this.scenario;
+    const match = scenario.reserve(request, "http", ["xhr", "fetch"].includes(request.resourceType()));
+    if (match === "blocked") return route.abort("blockedbyclient");
+    if (!match) return route.continue();
+    const { rule } = match;
+    let served = false;
+    try {
+      if (rule.delayMs) await new Promise((done) => setTimeout(done, rule.delayMs));
+      if (scenario !== this.scenario || !match.active()) return await route.abort();
+      await route.fulfill({
+        status: rule.status,
+        headers: { "content-type": "application/json; charset=utf-8", ...rule.headers },
+        body: typeof rule.body === "string" ? rule.body : JSON.stringify(rule.body === undefined ? {} : rule.body),
+      });
+      // Chromium can acknowledge fulfillment after the application has
+      // cancelled a delayed request. Verify in-flight captures in the browser.
+      if (match.inspectPending) {
+        const response = await request.response().catch(() => null);
+        if (!response || request.failure() || response.status() !== rule.status) return;
       }
-      if (trace) trace.matched = rule.id;
-      // Reserve a once-only response before awaiting, including for two
-      // simultaneous requests. Only fulfilled responses count as hits.
-      const pending: MockRequest = { id: rule.id, state: "pending" };
-      entry.pending.add(pending);
-      try {
-        if (rule.delayMs) await new Promise((done) => setTimeout(done, rule.delayMs));
-        if (rules !== this.rules) return await route.abort();
-        await route.fulfill({
-          status: rule.status,
-          headers: { "content-type": "application/json; charset=utf-8", ...rule.headers },
-          body: typeof rule.body === "string" ? rule.body : JSON.stringify(rule.body === undefined ? {} : rule.body),
-        });
-        // Chromium can acknowledge fulfillment after the application has
-        // cancelled a delayed request. Require the browser's actual response
-        // before accepting a screenshot taken during that request.
-        if (entry.inspectPending) {
-          const response = await request.response().catch(() => null);
-          if (!response || request.failure() || response.status() !== rule.status) return;
-        }
-        entry.count++;
-        pending.state = "fulfilled";
-      } finally {
-        if (pending.state === "pending") pending.state = "failed";
-        entry.pending.delete(pending);
-      }
-      return;
-    }
-    await route.continue();
+      served = true;
+    } finally { match.finish(served); }
   }
 
   private locator(value: PlanLocator): Locator {
@@ -920,6 +898,7 @@ export class BrowserCollector {
   }
 
   private buildLocator(root: Page | Locator, value: PlanLocator): Locator {
+    if (value.within) root = this.buildLocator(root, value.within);
     const locator = (() => {
       switch (value.kind) {
         case "css": return root.locator(value.value);
@@ -946,8 +925,9 @@ export class BrowserCollector {
   private async clickControl(spec: PlanLocator, timeoutMs: number): Promise<void> {
     const page = this.activePage;
     const primary = this.locator(spec);
-    if (spec.index !== undefined) {
-      await clickResolvedLocator(primary, timeoutMs);
+    const strict = this.scenario.blockUnmockedWrites;
+    if (spec.index !== undefined || spec.within) {
+      await clickResolvedLocator(primary, timeoutMs, strict);
       return;
     }
     const matchCount = await primary.count().catch(() => 0);
@@ -959,16 +939,32 @@ export class BrowserCollector {
       if ((await dialog.count().catch(() => 0)) > 0) {
         const scoped = this.scopedLocator(dialog, spec);
         if ((await scoped.count().catch(() => 0)) > 0) {
-          await clickResolvedLocator(scoped, timeoutMs);
+          await clickResolvedLocator(scoped, timeoutMs, strict);
           return;
         }
       }
     }
-    await clickResolvedLocator(primary, timeoutMs);
+    await clickResolvedLocator(primary, timeoutMs, strict);
   }
 
   private stepTimeout(timeoutMs?: number): number {
     return timeoutMs ?? this.options.defaultTimeoutMs ?? 15_000;
+  }
+
+  private async waitForLocator(step: Extract<ParsedTriggerPlan["steps"][number], { type: "waitForLocator" }>) {
+    const locator = this.locator(step.locator);
+    const timeout = this.stepTimeout(step.timeoutMs);
+    const state = step.state ?? "visible";
+    if (state !== "enabled" && state !== "disabled") return locator.waitFor({ state, timeout });
+    const until = Date.now() + timeout;
+    // Use Playwright semantics for native fieldsets and aria-disabled controls.
+    while (Date.now() < until) {
+      this.assertNoBlockedWrite();
+      await locator.waitFor({ state: "visible", timeout: Math.max(1, until - Date.now()) });
+      if (await locator.isEnabled({ timeout: Math.max(1, until - Date.now()) }) === (state === "enabled")) return;
+      await this.activePage.waitForTimeout(50);
+    }
+    throw new CollectorError("plan_step_failed", `等待可见控件状态 ${state} 超时`);
   }
 
   private async focusControl(spec: PlanLocator, timeoutMs?: number): Promise<void> {
@@ -988,7 +984,7 @@ export class BrowserCollector {
   // fill/press only operate on the editable control, so resolve to the inner
   // input/textarea when the locator is not itself editable.
   private async resolveEditable(locator: Locator, timeoutMs: number): Promise<Locator> {
-    const scope = locator.first();
+    const scope = this.scenario.blockUnmockedWrites ? locator : locator.first();
     await scope.waitFor({ state: "attached", timeout: timeoutMs }).catch(() => undefined);
     const inner = scope.locator('input, textarea, select, [contenteditable="true"]').first();
     if ((await inner.count().catch(() => 0)) > 0) {
@@ -1008,7 +1004,7 @@ export class BrowserCollector {
   // value (exact first, then substring). Native selects still use selectOption.
   private async selectOption(locator: Locator, value: string, timeoutMs?: number): Promise<void> {
     const timeout = this.stepTimeout(timeoutMs);
-    const scope = locator.first();
+    const scope = this.scenario.blockUnmockedWrites ? locator : locator.first();
     const tagName = await scope.evaluate((el) => el.tagName).catch(() => "");
     if (tagName === "SELECT") {
       await scope.selectOption(value, { timeout });
@@ -1019,7 +1015,7 @@ export class BrowserCollector {
 
   private async chooseCustomOption(locator: Locator, value: string, timeoutMs: number): Promise<void> {
     const page = this.activePage;
-    await clickResolvedLocator(locator, timeoutMs);
+    await clickResolvedLocator(locator, timeoutMs, this.scenario.blockUnmockedWrites);
     // Built-in option selectors (Element Plus, ARIA roles, Ant/naive/Arco
     // classes) plus any project-supplied browser.controls extras.
     const options = page.locator(this.dropdownOptionSelectors);
@@ -1060,6 +1056,44 @@ export class BrowserCollector {
     }
   }
 
+  /** Diagnostics are evidence for replanning, never screenshot evidence.
+   * Do not copy DOM text, inputs, URLs or request bodies into the report. */
+  private async failureContext(page: Page, target: string, step?: ParsedTriggerPlan["steps"][number]) {
+    this.assertSameOrigin(page);
+    const goal = step?.type === "waitForKey" ? step.key : target;
+    // Large pages can take several renders to produce a snapshot. Bound
+    // the optional locator inspection separately to preserve marker results.
+    const { keys, targetState } = await bounded(page.evaluate(key => {
+      const api = (window as RuntimeWindow).__COLLECT_I18N__;
+      // One snapshot includes hidden bindings. The visible-only API cannot
+      // distinguish a collapsed panel from a branch that never rendered.
+      const snapshots = api?.getSnapshot?.();
+      const markers = (snapshots ?? api?.targets?.() ?? []).filter(t => t.kind === "marker");
+      const mounted = markers.filter(t => t.key === key);
+      const visible = mounted.filter(t => t.visible);
+      const inViewport = markers.filter(t => t.visible && t.rect && t.rect.width > 0 && t.rect.height > 0 &&
+        t.rect.x + t.rect.width > 0 && t.rect.y + t.rect.height > 0 &&
+        t.rect.x < innerWidth && t.rect.y < innerHeight);
+      const attributes = mounted.flatMap(t => t.attribute && /^(?:aria-[a-z]+|alt|title|placeholder|label|value)$/.test(t.attribute)
+        ? [t.attribute] : []);
+      return {
+        keys: [...new Set(inViewport.flatMap(t => t.key && t.key.length <= 500 ? [t.key] : []))].slice(0, 2_000),
+        targetState: snapshots ? {
+          key, mounted: mounted.length, visible: visible.length, inViewport: inViewport.filter(t => t.key === key).length,
+          attributes: [...new Set(attributes)].slice(0, 8),
+        } : undefined,
+      };
+    }, goal), 1_500, "词条诊断超时");
+    const visibleKeys = relatedKeys(keys.filter(key => this.options.sourceTexts?.has(key) ?? true), goal);
+    if (!step || !("locator" in step) || !step.locator) return { visibleKeys, targetState };
+    const locatorState = await bounded(this.buildLocator(page, step.locator).evaluateAll(nodes => ({
+      matches: nodes.length,
+      visible: nodes.filter(node => node.checkVisibility({ visibilityProperty: true })).length,
+      disabled: nodes.filter(node => node.matches(":disabled,[aria-disabled=true]")).length,
+    })), 500, "控件诊断超时").catch(() => undefined);
+    return { visibleKeys, targetState, locatorState };
+  }
+
   async executePlan(
     rawPlan: TriggerPlan,
     source: CollectedEvidence["source"] = "agent",
@@ -1071,12 +1105,32 @@ export class BrowserCollector {
     let clipboard: PlanClipboard | undefined;
     let releaseTimer: Awaited<ReturnType<typeof extendNextTimer>> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadlineMs = this.options.planTimeoutMs ?? 90_000;
-    // Leave time for releasing inputs and finishing the primary task.
-    // Siblings still visible after release get a second, unbudgeted pass.
+    const headers = plan.steps.filter(step => step.type === "stage");
+    const { timeoutMs: deadlineMs, blockUnmockedWrites, usesAxios } = planSettings(plan, this.options.planTimeoutMs);
+    const scenario = new PlanScenario(
+      plan.mocks, new Set(plan.steps.flatMap(step => step.type === "waitForMockPending" ? [step.id] : [])),
+      blockUnmockedWrites, true,
+    );
+    let detachAxios: (() => Promise<void>) | undefined;
+    // Mount-time data must be in force before an implicit initial navigation.
+    if (headers[0]) scenario.enter(headers[0]);
+    let stageStart = 0;
+    const isFinalStage = () => scenario.stageId === headers.at(-1)?.id;
+    // Reserve time for later stages, input cleanup and the primary screenshot.
     const finishBy = Date.now() + deadlineMs - Math.min(this.stepTimeout(), deadlineMs / 4);
+    let closingPage: Promise<void> | undefined;
+    const assertActive = () => {
+      // An old checkpoint callback may resume after the deadline has already
+      // closed the original page and a new plan owns this collector.
+      if (closingPage || this.scenario !== scenario) throw new CollectorError("plan_deadline", "计划已终止");
+      this.assertNoBlockedWrite();
+    };
     const collectSiblings = async () => {
-      if (onCheckpoint && Date.now() < finishBy) await onCheckpoint(finishBy);
+      assertActive();
+      const now = Date.now();
+      const remaining = Math.max(1, headers.length - scenario.completedStages.length);
+      if (onCheckpoint && now < finishBy) await onCheckpoint(now + (finishBy - now) / remaining);
+      assertActive();
     };
     let failedStep = { index: 0, type: "open" };
     let heldPoint: { x: number; y: number } | undefined;
@@ -1085,13 +1139,23 @@ export class BrowserCollector {
     let lastWait: { index: number; target: LiveTarget } | undefined;
     let pendingRequest: MockRequest | undefined;
     let frameRequest: MockRequest | undefined;
-    let closingPage: Promise<void> | undefined;
     // Explicit capture freezes the first matching frame. An implicit probe
     // on release only qualifies for the terminal interaction.
     const finalInteraction = plan.steps.findLastIndex(step =>
       step.type !== "capture" && !(step.type === "waitForKey" && step.key === plan.targetKey));
+    const requireMocks = async () => {
+      // Give newly initiated requests a short grace period, then wait only
+      // for responses actually in flight. Never advance past a missing rule.
+      const grace = Date.now() + 1_000;
+      while (scenario.active.some(entry => !entry.rule.optional && !entry.count && (entry.pending.size || Date.now() < grace))) {
+        assertActive();
+        await executingPage.waitForTimeout(50);
+      }
+      if (!scenario.ready) throw this.mockFailure();
+    };
     const checkpoint = async (primary: boolean, pending?: MockRequest, located?: LiveTarget) => {
       this.assertSameOrigin(executingPage);
+      assertActive();
       // Normal checkpoints may precede a later required request. A loading
       // checkpoint may defer verification only for its exact in-flight mock.
       if (pending) {
@@ -1099,8 +1163,10 @@ export class BrowserCollector {
           !rule.optional && !count && rule.id !== pending.id)) {
           throw new CollectorError("mock_not_matched", `Mock ${pending.id} 已结束或其他必需 Mock 尚未命中，请检查请求顺序和 delayMs`);
         }
-      } else if (!this.requiredMocksReady()) return;
-      if (primary && !primaryFrame) {
+      } else if (!this.scenario.ready) return;
+      // A key can occur in both preview and final views. Only the final
+      // stage may authorize the primary frame, even when the text is identical.
+      if (primary && isFinalStage() && !primaryFrame) {
         // A direct waitForKey → capture already has a tracked live node.
         // Revalidate it at the paint gates without a second full-page scan.
         const target = located?.markerId && located.key === plan.targetKey
@@ -1131,9 +1197,12 @@ export class BrowserCollector {
       await executingPage.waitForTimeout(50);
       await probe(primary);
     };
-    this.requests = [];
     const execution = (async () => {
-      this.setMockRules(plan.mocks, new Set(plan.steps.flatMap(step => step.type === "waitForMockPending" ? [step.id] : [])));
+      this.useScenario(scenario);
+      if (usesAxios) {
+        detachAxios = await attachAxiosMocks(executingPage, new URL(this.options.baseUrl).origin, scenario);
+        assertActive();
+      }
       if (clipboardStep >= 0) {
         this.assertSameOrigin(executingPage);
         failedStep = { index: clipboardStep + 1, type: plan.steps[clipboardStep]!.type };
@@ -1143,23 +1212,43 @@ export class BrowserCollector {
       }
       // Keep fast route reuse for ordinary plans. A leading navigation
       // already initializes the document and must not consume a once rule twice.
-      const first = plan.steps[0];
-      const startsOnRoute = first?.type === "goto" && first.path === plan.route;
+      const firstIndex = headers.length ? 1 : 0;
+      const first = plan.steps[firstIndex];
+      const navigation = plan.steps.slice(firstIndex).find(step => step.type !== "setClipboard");
+      const startsOnRoute = navigation?.type === "goto" && navigation.path === plan.route;
       let opened = false;
-      if (plan.route && !startsOnRoute &&
-          (this.refreshOnNextOpen || !sameRouteUrl(executingPage.url(), plan.route, this.options))) {
-        await this.open(plan.route);
+      // An adapter can be captured only at module initialization. Remount an
+      // action-first manual plan even if its first Axios rule is in a later stage.
+      const route = plan.route ?? (usesAxios && navigation?.type !== "goto" ? (this.isBlank() ? "/" : executingPage.url()) : undefined);
+      if (route && !startsOnRoute &&
+          (this.refreshOnNextOpen || !sameRouteUrl(executingPage.url(), route, this.options))) {
+        await this.open(route);
         opened = true;
       }
 
       for (const [index, step] of plan.steps.entries()) {
+        if (index < firstIndex) continue;
+        assertActive();
         failedStep = { index: index + 1, type: step.type };
         if (opened && step === first && step.type === "reload") continue;
         this.assertSameOrigin();
         switch (step.type) {
+          case "stage": {
+            await requireMocks();
+            const inFlight = scenario.pendingAtBoundary();
+            while (inFlight.some(request => request.state === "pending")) {
+              assertActive();
+              await executingPage.waitForTimeout(25);
+            }
+            if (plan.steps[index - 1]?.type !== "capture") await collectSiblings();
+            assertActive();
+            scenario.enter(step);
+            stageStart = index;
+            break;
+          }
           case "goto": {
             // A fragment-only navigation would skip mount-time reads of the seed.
-            if (index > 0 && plan.steps.slice(0, index).every(s => s.type === "setClipboard")) this.refreshOnNextOpen = true;
+            if (index > firstIndex && step === navigation) this.refreshOnNextOpen = true;
             await this.open(step.path);
             break;
           }
@@ -1211,13 +1300,12 @@ export class BrowserCollector {
           case "wheel": case "clickAt": case "hoverAt": case "doubleClick": case "rightClick":
             await performGesture(executingPage, step, spec => this.locator(spec), this.stepTimeout(step.timeoutMs));
             break;
-          case "waitForLocator":
-            await this.locator(step.locator).waitFor({ state: "visible", timeout: this.stepTimeout(step.timeoutMs) });
-            break;
+          case "waitForLocator": await this.waitForLocator(step); break;
           case "waitForMockPending": {
             const entry = this.rules.find(item => item.rule.id === step.id)!;
             const until = Date.now() + this.stepTimeout(step.timeoutMs);
             while (!entry.pending.size) {
+              assertActive();
               if (Date.now() >= until) throw new CollectorError("mock_not_matched",
                 `未发现等待响应的 Mock ${step.id}，请检查请求条件和 delayMs`);
               await executingPage.waitForTimeout(25);
@@ -1229,6 +1317,7 @@ export class BrowserCollector {
             const entry = this.rules.find(item => item.rule.id === step.id)!;
             const until = Date.now() + this.stepTimeout(step.timeoutMs);
             while (entry.count < (step.count ?? 1) || (frameRequest?.id === step.id && frameRequest.state === "pending")) {
+              assertActive();
               if (frameRequest?.id === step.id && frameRequest.state === "failed") {
                 throw new CollectorError("mock_not_matched", `截图时的 Mock ${step.id} 请求未完成`);
               }
@@ -1242,6 +1331,7 @@ export class BrowserCollector {
           case "explore": {
             const max = Math.min(step.maxSteps ?? 16, this.options.sweep?.maxInteractions ?? 60);
             for (let round = 0; round <= max; round++) {
+              assertActive();
               // The entry control may itself be created by a slow mocked
               // read. Wait for in-flight prerequisites only: later requests
               // can require clicking that very control.
@@ -1252,8 +1342,8 @@ export class BrowserCollector {
                 }
                 await this.inspectRuntimeSettled(2_000, 1_200, 250);
               } while (this.rules.some(entry => !entry.rule.optional && entry.pending.size && !entry.count) && Date.now() < until);
-              if (this.requiredMocksReady()) {
-                if ((await this.captureVisibleTargets([plan.targetKey])).length) break;
+              if (this.scenario.ready) {
+                if (isFinalStage() && (await this.captureVisibleTargets([plan.targetKey])).length) break;
                 await collectSiblings();
               }
               if (round === max) break;
@@ -1279,6 +1369,7 @@ export class BrowserCollector {
               if (!await release()) throw new CollectorError("timer_not_matched",
                 "未命中指定的 setTimeout，请核对触发动作和源码中的延时");
             }
+            if (scenario.stageId && !pendingRequest && !scenario.ready) await requireMocks();
             await checkpoint(true, pendingRequest, lastWait?.index === index - 1 ? lastWait.target : undefined);
             pendingRequest = undefined;
             break;
@@ -1288,6 +1379,7 @@ export class BrowserCollector {
             break;
         }
         this.assertSameOrigin();
+        assertActive();
       }
 
       failedStep = { index: plan.steps.length + 1, type: "capture" };
@@ -1296,17 +1388,18 @@ export class BrowserCollector {
         // all required mock rules passed, and all cleanup steps succeeded.
         while (frameRequest?.state === "pending") await executingPage.waitForTimeout(25);
         if (frameRequest?.state === "failed") throw new CollectorError("mock_not_matched", `截图时的 Mock ${frameRequest.id} 请求未完成`);
-        if (!this.requiredMocksReady()) throw this.mockFailure();
+        if (!scenario.ready) throw this.mockFailure();
+        if (scenario.blockUnmockedWrites && (frameRequest || plan.steps.at(-1)?.type !== "capture")) await collectSiblings();
         return this.saveFrame(primaryFrame);
       }
       const target = await this.waitForKey(plan.targetKey, 10_000);
       // A visible marker may predate the response (e.g. an empty-state
       // placeholder). Wait for delayed responses, then re-read the live DOM.
-      if (!this.requiredMocksReady()) {
-        const grace = Date.now() + 1_000;
-        while (this.rules.some(entry => !entry.rule.optional && !entry.count && (entry.pending.size || Date.now() < grace))) {
-          await executingPage.waitForTimeout(50);
-        }
+      await requireMocks();
+      if (scenario.blockUnmockedWrites) {
+        const frame = await this.renderFrame(await this.liveTarget(target.key), source, plan);
+        await collectSiblings();
+        return this.saveFrame(frame);
       }
       return this.capture(target, source, plan);
     })();
@@ -1332,15 +1425,27 @@ export class BrowserCollector {
       ]);
     } catch (error) {
       if (!(error instanceof Error) || isBrowserGoneError(error)) throw error;
-      const cause = this.rules.length && (collectorErrorCode(error) === "key_not_found" ||
-        (error.name === "TimeoutError" && !this.requiredMocksReady()))
-        ? this.mockFailure(error) : error;
+      if (timer) clearTimeout(timer);
+      const failure = this.writeFailure() ?? error;
+      const cause = this.rules.length && (collectorErrorCode(failure) === "key_not_found" ||
+        (failure.name === "TimeoutError" && !scenario.ready))
+        ? this.mockFailure(failure) : failure;
+      const context = !closingPage && !executingPage.isClosed()
+        ? await this.failureContext(executingPage, plan.targetKey, plan.steps[failedStep.index - 1]).catch(() => ({}))
+        : {};
       const details = {
         ...(cause instanceof CollectorError ? cause.details : {}),
-        failedStep, mockHits: this.mockHits(), requests: this.requests,
+        failedStep, mockHits: scenario.hits(), missingMockIds: scenario.missing, requests: scenario.requests, ...context,
+        ...(scenario.stageId ? {
+          stageId: scenario.stageId, stageStep: Math.max(0, failedStep.index - stageStart - 1),
+          completedStages: scenario.completedStages,
+        } : {}),
       };
       const prefix = failedStep.index === 0 ? "打开页面" : `第 ${failedStep.index} 步 ${failedStep.type}`;
-      throw new CollectorError(collectorErrorCode(cause) ?? "plan_step_failed", `${prefix}：${cause.message}`, details);
+      const stage = scenario.stageId ? `阶段 ${scenario.stageId}，` : "";
+      // Playwright call logs may include form values and DOM snapshots.
+      const reason = blockUnmockedWrites ? browserDiagnostic(cause.message) : cause.message;
+      throw new CollectorError(collectorErrorCode(cause) ?? "plan_step_failed", `${stage}${prefix}：${reason}`, details);
     } finally {
       if (timer) clearTimeout(timer);
       // Release on the original page, with mocks still installed in case
@@ -1361,7 +1466,13 @@ export class BrowserCollector {
           await executingPage.context().close().catch(() => undefined);
         }
       }
-      this.requests = undefined;
+      // Retire the simulated document before dropping the write guard. This
+      // also cancels queued autosaves without clearing the login profile.
+      if (scenario.blockUnmockedWrites && !executingPage.isClosed()) {
+        await executingPage.goto("about:blank", { timeout: 2_000 })
+          .catch(() => executingPage.close().catch(() => undefined));
+      }
+      if (detachAxios) await detachAxios().catch(() => executingPage.close().catch(() => undefined));
       this.setMockRules([]);
       if (this.context && (!this.page || this.page.isClosed())) {
         try { await this.createFreshPage(); }
@@ -2117,7 +2228,8 @@ export class BrowserCollector {
     source: CollectedEvidence["source"] = "deterministic",
     plan?: ParsedTriggerPlan,
   ): Promise<CollectedEvidence> {
-    if (!this.requiredMocksReady()) throw this.mockFailure();
+    this.assertNoBlockedWrite();
+    if (!this.scenario.ready) throw this.mockFailure();
     return this.saveFrame(await this.renderFrame(await this.liveTarget(target.key), source, plan));
   }
 
@@ -2539,6 +2651,7 @@ export class BrowserCollector {
   }
 
   private async saveFrame({ evidence, screenshot }: VerifiedFrame): Promise<CollectedEvidence> {
+    this.assertNoBlockedWrite();
     const temporaryPath = resolve(this.options.artifactDir, `${randomUUID()}.tmp.png`);
     try {
       await writeFile(temporaryPath, screenshot, { flag: "wx" });
@@ -2550,7 +2663,9 @@ export class BrowserCollector {
       const existing = await readFile(evidence.screenshotPath).catch(() => undefined);
       if (!existing?.equals(screenshot)) throw error;
     }
-    if (this.rules.length) evidence.mockHits = this.mockHits();
+    const hits = this.scenario.hits();
+    if (hits.length) evidence.mockHits = hits;
+    if (this.scenario.stageId) evidence.stageId = this.scenario.stageId;
     return evidence;
   }
 

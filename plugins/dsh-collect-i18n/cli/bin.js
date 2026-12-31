@@ -3211,9 +3211,9 @@ Expecting one of '${allowedValues.join("', '")}'`);
           helpWidth: context.helpWidth,
           outputHasColors: context.hasColors
         });
-        const text = helper.formatHelp(this, helper);
-        if (context.hasColors) return text;
-        return this._outputConfiguration.stripColor(text);
+        const text2 = helper.formatHelp(this, helper);
+        if (context.hasColors) return text2;
+        return this._outputConfiguration.stripColor(text2);
       }
       /**
        * @typedef HelpContext
@@ -3373,7 +3373,7 @@ Expecting one of '${allowedValues.join("', '")}'`);
        * @param {(string | Function)} text - string to add, or a function returning a string
        * @return {Command} `this` command for chaining
        */
-      addHelpText(position, text) {
+      addHelpText(position, text2) {
         const allowedValues = ["beforeAll", "before", "after", "afterAll"];
         if (!allowedValues.includes(position)) {
           throw new Error(`Unexpected value for position to addHelpText.
@@ -3382,10 +3382,10 @@ Expecting one of '${allowedValues.join("', '")}'`);
         const helpEvent = `${position}Help`;
         this.on(helpEvent, (context) => {
           let helpStr;
-          if (typeof text === "function") {
-            helpStr = text({ error: context.error, command: context.command });
+          if (typeof text2 === "function") {
+            helpStr = text2({ error: context.error, command: context.command });
           } else {
-            helpStr = text;
+            helpStr = text2;
           }
           if (helpStr) {
             context.write(`${helpStr}
@@ -10818,8 +10818,8 @@ var init_lt = __esm({
   "../../node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/lt.js"() {
     "use strict";
     init_util();
-    capitalizeFirstCharacter = (text) => {
-      return text.charAt(0).toUpperCase() + text.slice(1);
+    capitalizeFirstCharacter = (text2) => {
+      return text2.charAt(0).toUpperCase() + text2.slice(1);
     };
     error28 = () => {
       const Sizable = {
@@ -18680,7 +18680,7 @@ function createStableId(prefix, value) {
   const normalizedPrefix = prefix.replace(/[^a-z0-9_-]/gi, "-").toLowerCase();
   return `${normalizedPrefix}_${stableHash(value)}`;
 }
-var LocaleCodeSchema, preference, LocaleSettingsSchema, ProjectConfigSchema, SourceLocationSchema, LocaleKeySchema, RouteHintSchema, ActionKindSchema, ActionHintSchema, MockRuleSchema, MockRulesSchema, MockHitSchema, BoundingBoxSchema, TriggerActionSchema, PlanLocatorIndexSchema, PlanLocatorSchema, PlanTargetStepSchema, PointSchema, ClipboardText, ClipboardHtml, ClipboardTimeout, HeldKeySchema, PlanStepSchema, TriggerPlanSchema, SessionStatusSchema, SessionCountsSchema, SessionSummarySchema, EvidenceSchema, TaskStatusSchema, AgentTaskSchema, JsonCommandErrorSchema, JsonCommandResultSchema;
+var LocaleCodeSchema, preference, LocaleSettingsSchema, ProjectConfigSchema, SourceLocationSchema, LocaleKeySchema, RouteHintSchema, ActionKindSchema, ActionHintSchema, MockRuleSchema, maxActiveMocks, maxPlanMocks, maxPlanStages, MockRulesSchema, MockHitSchema, BoundingBoxSchema, TriggerActionSchema, PlanLocatorIndexSchema, css, role, text, label, testId, scope, PlanLocatorSchema, PlanTargetStepSchema, PointSchema, ClipboardText, ClipboardHtml, ClipboardTimeout, StageIdSchema, HeldKeySchema, PlanStepSchema, TriggerPlanSchema, SessionStatusSchema, SessionCountsSchema, SessionSummarySchema, EvidenceSchema, TaskStatusSchema, AgentTaskSchema, JsonCommandErrorSchema, JsonCommandResultSchema;
 var init_dist = __esm({
   "../core/dist/index.js"() {
     "use strict";
@@ -18858,6 +18858,7 @@ var init_dist = __esm({
     }).strict();
     MockRuleSchema = external_exports.object({
       id: external_exports.string().min(1).max(100),
+      transport: external_exports.enum(["http", "axios"]).optional(),
       url: external_exports.string().min(1).max(1e3),
       method: external_exports.string().max(20).transform((value) => value.toUpperCase()).optional(),
       query: external_exports.record(external_exports.string(), external_exports.string()).optional(),
@@ -18868,8 +18869,11 @@ var init_dist = __esm({
       body: external_exports.unknown().optional(),
       delayMs: external_exports.number().int().min(0).max(1e4).optional(),
       once: external_exports.boolean().optional()
-    }).strict();
-    MockRulesSchema = external_exports.array(MockRuleSchema).max(30).refine(
+    }).strict().refine((rule) => rule.transport !== "axios" || Boolean(rule.method), "Axios adapter mocks require an explicit method");
+    maxActiveMocks = 30;
+    maxPlanMocks = 120;
+    maxPlanStages = 16;
+    MockRulesSchema = external_exports.array(MockRuleSchema).max(maxActiveMocks).refine(
       (rules) => new Set(rules.map((rule) => rule.id)).size === rules.length,
       "Mock rule IDs must be unique"
     );
@@ -18909,12 +18913,20 @@ var init_dist = __esm({
       }
     });
     PlanLocatorIndexSchema = external_exports.number().int().nonnegative().max(1e3).optional();
-    PlanLocatorSchema = external_exports.discriminatedUnion("kind", [
+    [css, role, text, label, testId] = [
       external_exports.object({ kind: external_exports.literal("css"), value: external_exports.string().min(1).max(500), index: PlanLocatorIndexSchema }).strict(),
       external_exports.object({ kind: external_exports.literal("role"), value: external_exports.string().min(1).max(100), name: external_exports.string().max(200).optional(), index: PlanLocatorIndexSchema }).strict(),
       external_exports.object({ kind: external_exports.literal("text"), value: external_exports.string().min(1).max(300), exact: external_exports.boolean().optional(), index: PlanLocatorIndexSchema }).strict(),
       external_exports.object({ kind: external_exports.literal("label"), value: external_exports.string().min(1).max(300), exact: external_exports.boolean().optional(), index: PlanLocatorIndexSchema }).strict(),
       external_exports.object({ kind: external_exports.literal("testId"), value: external_exports.string().min(1).max(200), index: PlanLocatorIndexSchema }).strict()
+    ];
+    scope = { within: external_exports.discriminatedUnion("kind", [css, role, text, label, testId]).optional() };
+    PlanLocatorSchema = external_exports.discriminatedUnion("kind", [
+      css.extend(scope),
+      role.extend(scope),
+      text.extend(scope),
+      label.extend(scope),
+      testId.extend(scope)
     ]);
     PlanTargetStepSchema = external_exports.object({
       locator: PlanLocatorSchema,
@@ -18927,8 +18939,14 @@ var init_dist = __esm({
     ClipboardText = external_exports.string().max(1e4);
     ClipboardHtml = external_exports.string().min(1).max(1e4).optional();
     ClipboardTimeout = PlanTargetStepSchema.shape.timeoutMs;
+    StageIdSchema = external_exports.string().regex(/^[\p{L}\p{N}_.-]{1,64}$/u);
     HeldKeySchema = external_exports.enum(["Shift", "Control", "Alt", "Meta", "Space"]);
     PlanStepSchema = external_exports.discriminatedUnion("type", [
+      external_exports.object({
+        type: external_exports.literal("stage"),
+        id: StageIdSchema,
+        mocks: MockRulesSchema.default([])
+      }).strict(),
       external_exports.object({ type: external_exports.literal("goto"), path: external_exports.string().min(1).max(1e3) }).strict(),
       external_exports.object({ type: external_exports.literal("click"), ...PlanTargetStepSchema.shape }).strict(),
       external_exports.object({ type: external_exports.literal("fill"), ...PlanTargetStepSchema.shape, value: external_exports.string().max(1e4) }).strict(),
@@ -19001,7 +19019,11 @@ var init_dist = __esm({
         deltaX: external_exports.number().min(-5e3).max(5e3).optional(),
         deltaY: external_exports.number().min(-5e3).max(5e3)
       }).strict().refine((step) => step.deltaX || step.deltaY, "wheel requires a nonzero delta"),
-      external_exports.object({ type: external_exports.literal("waitForLocator"), ...PlanTargetStepSchema.shape }).strict(),
+      external_exports.object({
+        type: external_exports.literal("waitForLocator"),
+        ...PlanTargetStepSchema.shape,
+        state: external_exports.enum(["visible", "hidden", "attached", "detached", "enabled", "disabled"]).optional()
+      }).strict(),
       external_exports.object({
         type: external_exports.literal("waitForMock"),
         id: MockRuleSchema.shape.id,
@@ -19030,7 +19052,9 @@ var init_dist = __esm({
       targetKey: external_exports.string().min(1).max(500),
       route: external_exports.string().min(1).max(1e3).optional(),
       mocks: MockRulesSchema.default([]),
-      steps: external_exports.array(PlanStepSchema).min(1).max(40).optional(),
+      steps: external_exports.array(PlanStepSchema).min(1).max(160).optional(),
+      timeoutMs: external_exports.number().int().min(1e3).max(24e4).optional(),
+      blockUnmockedWrites: external_exports.literal(true).optional(),
       rationale: external_exports.string().max(1e3).optional()
     }).strict().transform((plan, ctx) => {
       if (!plan.steps && !plan.mocks.length) {
@@ -19039,18 +19063,38 @@ var init_dist = __esm({
       }
       return { ...plan, steps: plan.steps ?? [{ type: "explore" }] };
     }).superRefine((plan, ctx) => {
+      const stageIds = /* @__PURE__ */ new Set();
+      const mockIds = new Set(plan.mocks.map((rule) => rule.id));
+      const finalStage = plan.steps.findLastIndex((step) => step.type === "stage");
+      let stageStart = 0;
+      let activeMocks = plan.mocks;
       let pressedAt;
       let heldKey;
       plan.steps.forEach((step, index2) => {
         const checkpoint = step.type === "capture" || step.type.startsWith("wait");
         const issue2 = (message) => ctx.addIssue({ code: "custom", path: ["steps", index2], message });
-        if (step.type === "extendTimer") {
-          if (plan.steps.slice(0, index2).some((s) => s.type === "extendTimer" || s.type === "capture")) {
-            issue2("Use extendTimer only once, before the first capture");
+        if (step.type === "stage") {
+          if (plan.steps[0]?.type !== "stage") issue2("A staged plan must start with a stage");
+          if (stageIds.has(step.id)) issue2("Stage IDs must be unique");
+          stageIds.add(step.id);
+          if (stageIds.size > maxPlanStages) issue2(`A plan supports at most ${maxPlanStages} stages`);
+          if (!plan.steps[index2 + 1] || plan.steps[index2 + 1]?.type === "stage") issue2("A stage requires an action");
+          for (const rule2 of step.mocks) {
+            if (mockIds.has(rule2.id)) issue2(`Mock rule IDs must be unique across stages: ${rule2.id}`);
+            mockIds.add(rule2.id);
           }
-          const capture = plan.steps.findIndex((s) => s.type === "capture");
+          if (mockIds.size > maxPlanMocks) issue2(`A plan supports at most ${maxPlanMocks} mocks`);
+          activeMocks = [...step.mocks, ...plan.mocks];
+          if (activeMocks.length > maxActiveMocks) issue2(`A stage including shared mocks supports at most ${maxActiveMocks} mocks`);
+          stageStart = index2 + 1;
+        }
+        if (step.type === "extendTimer") {
+          if (plan.steps.slice(stageStart, index2).some((s) => s.type === "extendTimer" || s.type === "capture")) {
+            issue2("Use extendTimer only once per stage, before its first capture");
+          }
+          const capture = plan.steps.findIndex((s, i) => i > index2 && s.type === "capture");
           const actions = plan.steps.slice(index2 + 1, capture);
-          if (capture < 0 || !actions.some((s) => !s.type.startsWith("wait")) || actions.some((s) => ["goto", "reload", "explore"].includes(s.type))) {
+          if (capture < 0 || !actions.some((s) => !s.type.startsWith("wait")) || actions.some((s) => ["stage", "goto", "reload", "explore"].includes(s.type))) {
             issue2("extendTimer requires a same-page interaction followed by capture");
           }
         }
@@ -19070,8 +19114,9 @@ var init_dist = __esm({
           heldKey = { key: step.key, index: index2 };
         }
         if (step.type !== "waitForMock" && step.type !== "waitForMockPending") return;
-        const rule = plan.mocks.find((mock) => mock.id === step.id);
+        const rule = activeMocks.find((mock) => mock.id === step.id);
         if (step.type === "waitForMockPending") {
+          if (index2 < finalStage) issue2("waitForMockPending must capture the primary key in the final stage");
           if (!rule?.delayMs || rule.optional) issue2("waitForMockPending requires a non-optional mock with delayMs");
         } else if (!rule || rule.once && (step.count ?? 1) > 1) {
           issue2("waitForMock requires a known rule and reachable count");
@@ -19118,7 +19163,8 @@ var init_dist = __esm({
       capturedAt: external_exports.string().datetime({ offset: true }),
       source: external_exports.enum(["deterministic", "agent", "manual"]),
       plan: external_exports.unknown().optional(),
-      mockHits: external_exports.array(MockHitSchema).max(30).optional()
+      stageId: StageIdSchema.optional(),
+      mockHits: external_exports.array(MockHitSchema).max(maxPlanMocks).optional()
     }).strict();
     TaskStatusSchema = external_exports.enum([
       "pending",
@@ -25817,7 +25863,7 @@ var require_lib = __commonJS({
     var prefix = true;
     var postfix = true;
     var ExportedTokenType = class {
-      constructor(label, conf = {}) {
+      constructor(label2, conf = {}) {
         this.label = void 0;
         this.keyword = void 0;
         this.beforeExpr = void 0;
@@ -25828,7 +25874,7 @@ var require_lib = __commonJS({
         this.prefix = void 0;
         this.postfix = void 0;
         this.binop = void 0;
-        this.label = label;
+        this.label = label2;
         this.keyword = conf.keyword;
         this.beforeExpr = !!conf.beforeExpr;
         this.startsExpr = !!conf.startsExpr;
@@ -26492,64 +26538,64 @@ var require_lib = __commonJS({
         this.scopeStack.push(this.createScope(flags));
       }
       exit() {
-        const scope = this.scopeStack.pop();
-        return scope.flags;
+        const scope2 = this.scopeStack.pop();
+        return scope2.flags;
       }
-      treatFunctionsAsVarInScope(scope) {
-        return !!(scope.flags & (2 | 128) || !this.parser.inModule && scope.flags & 1);
+      treatFunctionsAsVarInScope(scope2) {
+        return !!(scope2.flags & (2 | 128) || !this.parser.inModule && scope2.flags & 1);
       }
       declareName(name, bindingType, loc) {
-        let scope = this.currentScope();
+        let scope2 = this.currentScope();
         if (bindingType & 8 || bindingType & 16) {
-          this.checkRedeclarationInScope(scope, name, bindingType, loc);
-          let type = scope.names.get(name) || 0;
+          this.checkRedeclarationInScope(scope2, name, bindingType, loc);
+          let type = scope2.names.get(name) || 0;
           if (bindingType & 16) {
             type = type | 4;
           } else {
-            if (!scope.firstLexicalName) {
-              scope.firstLexicalName = name;
+            if (!scope2.firstLexicalName) {
+              scope2.firstLexicalName = name;
             }
             type = type | 2;
           }
-          scope.names.set(name, type);
+          scope2.names.set(name, type);
           if (bindingType & 8) {
-            this.maybeExportDefined(scope, name);
+            this.maybeExportDefined(scope2, name);
           }
         } else if (bindingType & 4) {
           for (let i = this.scopeStack.length - 1; i >= 0; --i) {
-            scope = this.scopeStack[i];
-            this.checkRedeclarationInScope(scope, name, bindingType, loc);
-            scope.names.set(name, (scope.names.get(name) || 0) | 1);
-            this.maybeExportDefined(scope, name);
-            if (scope.flags & 1667) break;
+            scope2 = this.scopeStack[i];
+            this.checkRedeclarationInScope(scope2, name, bindingType, loc);
+            scope2.names.set(name, (scope2.names.get(name) || 0) | 1);
+            this.maybeExportDefined(scope2, name);
+            if (scope2.flags & 1667) break;
           }
         }
-        if (this.parser.inModule && scope.flags & 1) {
+        if (this.parser.inModule && scope2.flags & 1) {
           this.undefinedExports.delete(name);
         }
       }
-      maybeExportDefined(scope, name) {
-        if (this.parser.inModule && scope.flags & 1) {
+      maybeExportDefined(scope2, name) {
+        if (this.parser.inModule && scope2.flags & 1) {
           this.undefinedExports.delete(name);
         }
       }
-      checkRedeclarationInScope(scope, name, bindingType, loc) {
-        if (this.isRedeclaredInScope(scope, name, bindingType)) {
+      checkRedeclarationInScope(scope2, name, bindingType, loc) {
+        if (this.isRedeclaredInScope(scope2, name, bindingType)) {
           this.parser.raise(Errors.VarRedeclaration, loc, {
             identifierName: name
           });
         }
       }
-      isRedeclaredInScope(scope, name, bindingType) {
+      isRedeclaredInScope(scope2, name, bindingType) {
         if (!(bindingType & 1)) return false;
         if (bindingType & 8) {
-          return scope.names.has(name);
+          return scope2.names.has(name);
         }
-        const type = scope.names.get(name) || 0;
+        const type = scope2.names.get(name) || 0;
         if (bindingType & 16) {
-          return (type & 2) > 0 || !this.treatFunctionsAsVarInScope(scope) && (type & 1) > 0;
+          return (type & 2) > 0 || !this.treatFunctionsAsVarInScope(scope2) && (type & 1) > 0;
         }
-        return (type & 2) > 0 && !(scope.flags & 8 && scope.firstLexicalName === name) || !this.treatFunctionsAsVarInScope(scope) && (type & 4) > 0;
+        return (type & 2) > 0 && !(scope2.flags & 8 && scope2.firstLexicalName === name) || !this.treatFunctionsAsVarInScope(scope2) && (type & 4) > 0;
       }
       checkLocalExport(id) {
         const {
@@ -26595,19 +26641,19 @@ var require_lib = __commonJS({
         return new FlowScope(flags);
       }
       declareName(name, bindingType, loc) {
-        const scope = this.currentScope();
+        const scope2 = this.currentScope();
         if (bindingType & 2048) {
-          this.checkRedeclarationInScope(scope, name, bindingType, loc);
-          this.maybeExportDefined(scope, name);
-          scope.declareFunctions.add(name);
+          this.checkRedeclarationInScope(scope2, name, bindingType, loc);
+          this.maybeExportDefined(scope2, name);
+          scope2.declareFunctions.add(name);
           return;
         }
         super.declareName(name, bindingType, loc);
       }
-      isRedeclaredInScope(scope, name, bindingType) {
-        if (super.isRedeclaredInScope(scope, name, bindingType)) return true;
-        if (bindingType & 2048 && !scope.declareFunctions.has(name)) {
-          const type = scope.names.get(name);
+      isRedeclaredInScope(scope2, name, bindingType) {
+        if (super.isRedeclaredInScope(scope2, name, bindingType)) return true;
+        if (bindingType & 2048 && !scope2.declareFunctions.has(name)) {
+          const type = scope2.names.get(name);
           return (type & 4) > 0 || (type & 2) > 0;
         }
         return false;
@@ -26932,10 +26978,10 @@ var require_lib = __commonJS({
           return this.finishNode(node, "DeclareExportDeclaration");
         } else {
           if (this.match(75) || this.isLet() || (this.isContextual(130) || this.isContextual(129)) && !insideModule) {
-            const label = this.state.value;
+            const label2 = this.state.value;
             throw this.raise(FlowErrors.UnsupportedDeclareExportKind, this.state.startLoc, {
-              unsupportedExportKind: label,
-              suggestion: exportSuggestions[label]
+              unsupportedExportKind: label2,
+              suggestion: exportSuggestions[label2]
             });
           }
           if (this.match(74) || this.match(68) || this.match(80) || this.isContextual(131)) {
@@ -27688,9 +27734,9 @@ var require_lib = __commonJS({
             return this.flowParseTypeofType();
           default:
             if (tokenIsKeyword(this.state.type)) {
-              const label = tokenLabelName(this.state.type);
+              const label2 = tokenLabelName(this.state.type);
               this.next();
-              return super.createIdentifier(node, label);
+              return super.createIdentifier(node, label2);
             } else if (tokenIsIdentifier(this.state.type)) {
               if (this.isContextual(129)) {
                 return this.flowParseInterfaceType();
@@ -29790,18 +29836,18 @@ var require_lib = __commonJS({
           this.importsStack[this.importsStack.length - 1].add(name);
           return;
         }
-        const scope = this.currentScope();
-        let type = scope.tsNames.get(name) || 0;
+        const scope2 = this.currentScope();
+        let type = scope2.tsNames.get(name) || 0;
         if (bindingType & 1024) {
-          this.maybeExportDefined(scope, name);
-          scope.tsNames.set(name, type | 16);
+          this.maybeExportDefined(scope2, name);
+          scope2.tsNames.set(name, type | 16);
           return;
         }
         super.declareName(name, bindingType, loc);
         if (bindingType & 2) {
           if (!(bindingType & 1)) {
-            this.checkRedeclarationInScope(scope, name, bindingType, loc);
-            this.maybeExportDefined(scope, name);
+            this.checkRedeclarationInScope(scope2, name, bindingType, loc);
+            this.maybeExportDefined(scope2, name);
           }
           type = type | 1;
         }
@@ -29814,10 +29860,10 @@ var require_lib = __commonJS({
         if (bindingType & 128) {
           type = type | 8;
         }
-        if (type) scope.tsNames.set(name, type);
+        if (type) scope2.tsNames.set(name, type);
       }
-      isRedeclaredInScope(scope, name, bindingType) {
-        const type = scope.tsNames.get(name);
+      isRedeclaredInScope(scope2, name, bindingType) {
+        const type = scope2.tsNames.get(name);
         if ((type & 2) > 0) {
           if (bindingType & 256) {
             const isConst = !!(bindingType & 512);
@@ -29827,7 +29873,7 @@ var require_lib = __commonJS({
           return true;
         }
         if (bindingType & 128 && (type & 8) > 0) {
-          if (scope.names.get(name) & 2) {
+          if (scope2.names.get(name) & 2) {
             return !!(bindingType & 1);
           } else {
             return false;
@@ -29836,7 +29882,7 @@ var require_lib = __commonJS({
         if (bindingType & 2 && (type & 1) > 0) {
           return true;
         }
-        return super.isRedeclaredInScope(scope, name, bindingType);
+        return super.isRedeclaredInScope(scope2, name, bindingType);
       }
       checkLocalExport(id) {
         const {
@@ -29845,8 +29891,8 @@ var require_lib = __commonJS({
         if (this.hasImport(name)) return;
         const len = this.scopeStack.length;
         for (let i = len - 1; i >= 0; i--) {
-          const scope = this.scopeStack[i];
-          const type = scope.tsNames.get(name);
+          const scope2 = this.scopeStack[i];
+          const type = scope2.tsNames.get(name);
           if ((type & 1) > 0 || (type & 16) > 0) {
             return;
           }
@@ -31684,8 +31730,8 @@ var require_lib = __commonJS({
         this.stack = [new ExpressionScope()];
         this.parser = parser;
       }
-      enter(scope) {
-        this.stack.push(scope);
+      enter(scope2) {
+        this.stack.push(scope2);
       }
       exit() {
         this.stack.pop();
@@ -31696,14 +31742,14 @@ var require_lib = __commonJS({
           stack
         } = this;
         let i = stack.length - 1;
-        let scope = stack[i];
-        while (!scope.isCertainlyParameterDeclaration()) {
-          if (scope.canBeArrowParameterDeclaration()) {
-            scope.recordDeclarationError(toParseError, origin);
+        let scope2 = stack[i];
+        while (!scope2.isCertainlyParameterDeclaration()) {
+          if (scope2.canBeArrowParameterDeclaration()) {
+            scope2.recordDeclarationError(toParseError, origin);
           } else {
             return;
           }
-          scope = stack[--i];
+          scope2 = stack[--i];
         }
         this.parser.raise(toParseError, origin);
       }
@@ -31711,12 +31757,12 @@ var require_lib = __commonJS({
         const {
           stack
         } = this;
-        const scope = stack[stack.length - 1];
+        const scope2 = stack[stack.length - 1];
         const origin = node.loc.start;
-        if (scope.isCertainlyParameterDeclaration()) {
+        if (scope2.isCertainlyParameterDeclaration()) {
           this.parser.raise(error51, origin);
-        } else if (scope.canBeArrowParameterDeclaration()) {
-          scope.recordDeclarationError(error51, origin);
+        } else if (scope2.canBeArrowParameterDeclaration()) {
+          scope2.recordDeclarationError(error51, origin);
         } else {
           return;
         }
@@ -31726,12 +31772,12 @@ var require_lib = __commonJS({
           stack
         } = this;
         let i = stack.length - 1;
-        let scope = stack[i];
-        while (scope.canBeArrowParameterDeclaration()) {
-          if (scope.type === 2) {
-            scope.recordDeclarationError(Errors.AwaitBindingIdentifier, at);
+        let scope2 = stack[i];
+        while (scope2.canBeArrowParameterDeclaration()) {
+          if (scope2.type === 2) {
+            scope2.recordDeclarationError(Errors.AwaitBindingIdentifier, at);
           }
-          scope = stack[--i];
+          scope2 = stack[--i];
         }
       }
       validateAsPattern() {
@@ -31743,10 +31789,10 @@ var require_lib = __commonJS({
         currentScope.iterateErrors(([toParseError, loc]) => {
           this.parser.raise(toParseError, loc);
           let i = stack.length - 2;
-          let scope = stack[i];
-          while (scope.canBeArrowParameterDeclaration()) {
-            scope.clearDeclarationError(loc.index);
-            scope = stack[--i];
+          let scope2 = stack[i];
+          while (scope2.canBeArrowParameterDeclaration()) {
+            scope2.clearDeclarationError(loc.index);
+            scope2 = stack[--i];
           }
         });
       }
@@ -33229,7 +33275,7 @@ var require_lib = __commonJS({
           startLoc
         } = this.state;
         let labeled;
-        let label;
+        let label2;
         let optional2;
         let type;
         const isWord = tokenIsKeywordOrIdentifier(this.state.type);
@@ -33237,7 +33283,7 @@ var require_lib = __commonJS({
         if (chAfterWord === 58) {
           labeled = true;
           optional2 = false;
-          label = this.parseIdentifier(true);
+          label2 = this.parseIdentifier(true);
           this.expect(14);
           type = this.tsParseType();
         } else if (chAfterWord === 63) {
@@ -33246,7 +33292,7 @@ var require_lib = __commonJS({
           const typeOrLabel = this.tsParseNonArrayType();
           if (this.lookaheadCharCode() === 58) {
             labeled = true;
-            label = this.createIdentifier(this.startNodeAt(startLoc), wordName);
+            label2 = this.createIdentifier(this.startNodeAt(startLoc), wordName);
             this.expect(17);
             this.expect(14);
             type = this.tsParseType();
@@ -33262,10 +33308,10 @@ var require_lib = __commonJS({
         }
         if (labeled) {
           let labeledNode;
-          if (label) {
+          if (label2) {
             labeledNode = this.startNodeAt(startLoc);
             labeledNode.optional = optional2;
-            labeledNode.label = label;
+            labeledNode.label = label2;
             labeledNode.elementType = type;
             if (this.eat(17)) {
               labeledNode.optional = true;
@@ -38156,8 +38202,8 @@ var require_lib = __commonJS({
         return this.finishNode(node, "EmptyStatement");
       }
       parseLabeledStatement(node, maybeName, expr, flags) {
-        for (const label of this.state.labels) {
-          if (label.name === maybeName) {
+        for (const label2 of this.state.labels) {
+          if (label2.name === maybeName) {
             this.raise(Errors.LabelRedeclaration, expr, {
               labelName: maybeName
             });
@@ -38165,10 +38211,10 @@ var require_lib = __commonJS({
         }
         const kind = tokenIsLoop(this.state.type) ? 1 : this.match(71) ? 2 : null;
         for (let i = this.state.labels.length - 1; i >= 0; i--) {
-          const label = this.state.labels[i];
-          if (label.statementStart === node.start) {
-            label.statementStart = this.sourceToOffsetPos(this.state.start);
-            label.kind = kind;
+          const label2 = this.state.labels[i];
+          if (label2.statementStart === node.start) {
+            label2.statementStart = this.sourceToOffsetPos(this.state.start);
+            label2.kind = kind;
           } else {
             break;
           }
@@ -39503,8 +39549,8 @@ function own(container2, key) {
   if (!Object.hasOwn(container2, key)) throw new Error(`\u8BED\u8A00\u5305\u539F\u6709\u8282\u70B9\u4E0D\u53EF\u5220\u9664\uFF1A${key}`);
   return container2[key];
 }
-function parseLocaleDocument(text) {
-  const value = JSON.parse(text.replace(/^\uFEFF/, ""));
+function parseLocaleDocument(text2) {
+  const value = JSON.parse(text2.replace(/^\uFEFF/, ""));
   const layout = [];
   const inspect2 = (node, item, depth) => {
     if (node.type !== "ObjectExpression" && node.type !== "ArrayExpression") return;
@@ -39526,7 +39572,7 @@ function parseLocaleDocument(text) {
         if (keys.has(key)) throw new Error(`JSON \u5BF9\u8C61\u4E2D\u5B58\u5728\u91CD\u590D\u952E\uFF1A${key}`);
         keys.add(key);
         record2.first ??= property2.key.start;
-        record2.colon ??= text.slice(property2.key.end, property2.value.start);
+        record2.colon ??= text2.slice(property2.key.end, property2.value.start);
       }
       for (const property2 of node.properties) {
         if (property2.type === "ObjectProperty" && property2.key.type === "StringLiteral") add(property2.key.value, property2.value);
@@ -39534,15 +39580,15 @@ function parseLocaleDocument(text) {
     }
     layout.push(record2);
   };
-  inspect2((0, import_parser.parseExpression)(text, { attachComment: false }), value, 0);
+  inspect2((0, import_parser.parseExpression)(text2, { attachComment: false }), value, 0);
   return {
     value,
     render() {
-      const newline = text.includes("\r\n") ? "\r\n" : "\n";
-      const unit = text.match(/^[\t ]+(?=\S)/m)?.[0] ?? "  ";
+      const newline = text2.includes("\r\n") ? "\r\n" : "\n";
+      const unit = text2.match(/^[\t ]+(?=\S)/m)?.[0] ?? "  ";
       const edits = [];
       for (const { value: parent2, members, start, end, first, colon, depth } of layout) {
-        const prefix = text.slice(start, first ?? end);
+        const prefix = text2.slice(start, first ?? end);
         const multiline = prefix.includes("\n");
         const indent = multiline ? first ? prefix.slice(prefix.lastIndexOf("\n") + 1) : unit.repeat(depth + 1) : "";
         const format2 = (data) => JSON.stringify(data, null, multiline ? unit : 0).replaceAll("\n", newline + indent);
@@ -39569,10 +39615,10 @@ function parseLocaleDocument(text) {
       let offset = 0;
       const chunks = [];
       for (const edit of edits.sort((a, b) => a.start - b.start)) {
-        chunks.push(text.slice(offset, edit.start), edit.replacement);
+        chunks.push(text2.slice(offset, edit.start), edit.replacement);
         offset = edit.end;
       }
-      chunks.push(text.slice(offset));
+      chunks.push(text2.slice(offset));
       const output2 = chunks.join("");
       JSON.parse(output2.replace(/^\uFEFF/, ""));
       return output2;
@@ -39851,10 +39897,10 @@ function vueTemplate(source, onScript) {
 }
 function* templateValues(template) {
   for (const match of template.matchAll(/\{\{([\s\S]*?)\}\}|\s([:@#\w.-]+)\s*=\s*(["'])([\s\S]*?)\3/g)) {
-    const text = match[1] ?? match[4];
+    const text2 = match[1] ?? match[4];
     const offset = match.index + (match[1] != null ? 2 : match[0].indexOf(match[3]) + 1);
     const expression = match[1] != null || /^(?:[:@#]|v-)/.test(match[2]);
-    yield { text, offset, expression };
+    yield { text: text2, offset, expression };
   }
 }
 function splitSource(file2, source) {
@@ -40080,11 +40126,11 @@ async function componentHints(pages, keys, resolve18) {
         const { script, template } = splitSource(file2, source);
         const { literals, imports } = componentScriptInfo(file2, script, keys);
         const children = /* @__PURE__ */ new Set();
-        for (const { text, expression } of templateValues(template)) {
+        for (const { text: text2, expression } of templateValues(template)) {
           if (!expression) {
-            if (keys.has(text)) literals.add(text);
-          } else if (/['"`]/.test(text)) {
-            const info2 = componentScriptInfo(file2, "(" + text + ")", keys);
+            if (keys.has(text2)) literals.add(text2);
+          } else if (/['"`]/.test(text2)) {
+            const info2 = componentScriptInfo(file2, "(" + text2 + ")", keys);
             for (const key of info2.literals) literals.add(key);
           }
         }
@@ -40320,8 +40366,8 @@ function inspect(file2, source, hints, relevant) {
     hits.sort((a, b) => Number(a.match === "dynamic") - Number(b.match === "dynamic"));
     if (hits.length > 3) hits.pop();
   }
-  function script(text, firstLine) {
-    const tree = parseScript(file2, text);
+  function script(text2, firstLine) {
+    const tree = parseScript(file2, text2);
     if (!tree) return;
     walk(tree.program, (node, parent2) => {
       if (!node.loc || parent2?.type === "ImportDeclaration") return;
@@ -40350,18 +40396,18 @@ function inspect(file2, source, hints, relevant) {
   const template = vueTemplate(source, (body, offset) => {
     if (relevant(body)) script(body, lineAt(offset));
   });
-  for (const { text, offset, expression } of templateValues(template)) {
-    if (!relevant(text)) continue;
+  for (const { text: text2, offset, expression } of templateValues(template)) {
+    if (!relevant(text2)) continue;
     const line = lineAt(offset);
-    if (expression) script("(" + text + ")", line);
-    else record2(text, line, "literal");
+    if (expression) script("(" + text2 + ")", line);
+    else record2(text2, line, "literal");
   }
 }
 async function discoverScenarioSources(projectRoot, keys) {
   const hints = new Map(keys.slice(0, 12).map((key) => [key, []]));
   if (!hints.size) return hints;
   const prefixes = [...new Set([...hints.keys()].map((key) => key.match(/^[^.]+\./)?.[0] ?? key))];
-  const relevant = (text) => prefixes.some((prefix) => text.includes(prefix));
+  const relevant = (text2) => prefixes.some((prefix) => text2.includes(prefix));
   const dirs = (await readdir(projectRoot, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isDirectory() && /^(src|app|views|pages|components)$/.test(entry.name));
   const pattern = "*.{" + extensions.join(",") + "}";
   const files = await (0, import_fast_glob4.default)([pattern, ...dirs.map((dir2) => dir2.name + "/**/" + pattern)], {
@@ -42569,8 +42615,8 @@ var require_column = __commonJS({
       set header(value) {
         if (value !== void 0) {
           this._header = value;
-          this.headers.forEach((text, index2) => {
-            this._worksheet.getCell(index2 + 1, this.number).value = text;
+          this.headers.forEach((text2, index2) => {
+            this._worksheet.getCell(index2 + 1, this.number).value = text2;
           });
         } else {
           this._header = void 0;
@@ -56935,15 +56981,15 @@ var require_utils6 = __commonJS({
         const path7 = utils.parsePath(filepath);
         return `${path7.path}/_rels/${path7.name}.rels`;
       },
-      xmlEncode(text) {
-        const regexResult = xmlDecodeRegex.exec(text);
-        if (!regexResult) return text;
+      xmlEncode(text2) {
+        const regexResult = xmlDecodeRegex.exec(text2);
+        if (!regexResult) return text2;
         let result = "";
         let escape2 = "";
         let lastIndex = 0;
         let i = regexResult.index;
-        for (; i < text.length; i++) {
-          const charCode = text.charCodeAt(i);
+        for (; i < text2.length; i++) {
+          const charCode = text2.charCodeAt(i);
           switch (charCode) {
             case 34:
               escape2 = "&quot;";
@@ -56971,15 +57017,15 @@ var require_utils6 = __commonJS({
               continue;
             }
           }
-          if (lastIndex !== i) result += text.substring(lastIndex, i);
+          if (lastIndex !== i) result += text2.substring(lastIndex, i);
           lastIndex = i + 1;
           if (escape2) result += escape2;
         }
-        if (lastIndex !== i) return result + text.substring(lastIndex, i);
+        if (lastIndex !== i) return result + text2.substring(lastIndex, i);
         return result;
       },
-      xmlDecode(text) {
-        return text.replace(/&([a-z]*);/g, (c) => {
+      xmlDecode(text2) {
+        return text2.replace(/&([a-z]*);/g, (c) => {
           switch (c) {
             case "&lt;":
               return "<";
@@ -57070,12 +57116,12 @@ var require_string_buf = __commonJS({
         this._buf.copy(buf, 0);
         this._buf = buf;
       }
-      addText(text) {
+      addText(text2) {
         this._buffer = void 0;
-        let inPos = this._inPos + this._buf.write(text, this._inPos, this._encoding);
+        let inPos = this._inPos + this._buf.write(text2, this._inPos, this._encoding);
         while (inPos >= this._buf.length - 4) {
-          this._grow(this._inPos + text.length);
-          inPos = this._inPos + this._buf.write(text, this._inPos, this._encoding);
+          this._grow(this._inPos + text2.length);
+          inPos = this._inPos + this._buf.write(text2, this._inPos, this._encoding);
         }
         this._inPos = inPos;
       }
@@ -57541,14 +57587,14 @@ var require_xml_stream = __commonJS({
         }
         pushAttributes(this._xml, attrs);
       }
-      writeText(text) {
+      writeText(text2) {
         const xml = this._xml;
         if (this.open) {
           xml.push(CLOSE_ANGLE);
           this.open = false;
         }
         this.leaf = false;
-        xml.push(utils.xmlEncode(text.toString()));
+        xml.push(utils.xmlEncode(text2.toString()));
       }
       writeXml(xml) {
         if (this.open) {
@@ -57571,10 +57617,10 @@ var require_xml_stream = __commonJS({
         this.open = false;
         this.leaf = false;
       }
-      leafNode(name, attributes, text) {
+      leafNode(name, attributes, text2) {
         this.openNode(name, attributes);
-        if (text !== void 0) {
-          this.writeText(text);
+        if (text2 !== void 0) {
+          this.writeText(text2);
         }
         this.closeNode();
       }
@@ -59164,10 +59210,10 @@ var require_saxes = __commonJS({
               case LESS: {
                 this.state = S_OPEN_WAKA;
                 if (handler !== void 0) {
-                  const { text } = this;
+                  const { text: text2 } = this;
                   const slice = chunk.slice(start, this.prevI);
-                  if (text.length !== 0) {
-                    handler(text + slice);
+                  if (text2.length !== 0) {
+                    handler(text2 + slice);
                     this.text = "";
                   } else if (slice.length !== 0) {
                     handler(slice);
@@ -59234,10 +59280,10 @@ var require_saxes = __commonJS({
               case LESS: {
                 this.state = S_OPEN_WAKA;
                 if (handler !== void 0) {
-                  const { text } = this;
+                  const { text: text2 } = this;
                   const slice = chunk.slice(start, this.prevI);
-                  if (text.length !== 0) {
-                    handler(text + slice);
+                  if (text2.length !== 0) {
+                    handler(text2 + slice);
                     this.text = "";
                   } else if (slice.length !== 0) {
                     handler(slice);
@@ -59327,9 +59373,9 @@ var require_saxes = __commonJS({
         if (this.state !== S_BEGIN && this.state !== S_TEXT) {
           this.fail("unexpected end.");
         }
-        const { text } = this;
-        if (text.length !== 0) {
-          (_a4 = this.textHandler) === null || _a4 === void 0 ? void 0 : _a4.call(this, text);
+        const { text: text2 } = this;
+        if (text2.length !== 0) {
+          (_a4 = this.textHandler) === null || _a4 === void 0 ? void 0 : _a4.call(this, text2);
           this.text = "";
         }
         this._closed = true;
@@ -59588,7 +59634,7 @@ var require_base_xform = __commonJS({
       }
       parseOpen(node) {
       }
-      parseText(text) {
+      parseText(text2) {
       }
       parseClose(name) {
       }
@@ -59792,9 +59838,9 @@ var require_list_xform = __commonJS({
             return false;
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -59954,9 +60000,9 @@ var require_integer_xform = __commonJS({
         }
         return false;
       }
-      parseText(text) {
+      parseText(text2) {
         if (!this.attr) {
-          this.text.push(text);
+          this.text.push(text2);
         }
       }
       parseClose() {
@@ -60005,9 +60051,9 @@ var require_string_xform = __commonJS({
           }
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (!this.attr) {
-          this.text.push(text);
+          this.text.push(text2);
         }
       }
       parseClose() {
@@ -60130,9 +60176,9 @@ var require_font_xform = __commonJS({
             return false;
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -60260,9 +60306,9 @@ var require_fill_xform = __commonJS({
             return false;
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -60363,9 +60409,9 @@ var require_fill_xform = __commonJS({
             return false;
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -60425,9 +60471,9 @@ var require_fill_xform = __commonJS({
             return false;
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -60532,9 +60578,9 @@ var require_border_xform = __commonJS({
             return false;
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -60634,9 +60680,9 @@ var require_border_xform = __commonJS({
             return false;
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -61181,9 +61227,9 @@ var require_style_xform = __commonJS({
             return false;
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -61272,9 +61318,9 @@ var require_dxf_xform = __commonJS({
             return true;
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -61446,9 +61492,9 @@ var require_styles_xform = __commonJS({
             return true;
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -61778,9 +61824,9 @@ var require_date_xform = __commonJS({
           }
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (!this.attr) {
-          this.text.push(text);
+          this.text.push(text2);
         }
       }
       parseClose() {
@@ -61872,9 +61918,9 @@ var require_core_xform = __commonJS({
             throw new Error(`Unexpected xml node in parseOpen: ${JSON.stringify(node)}`);
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -61954,8 +62000,8 @@ var require_text_xform = __commonJS({
             return false;
         }
       }
-      parseText(text) {
-        this._text.push(text);
+      parseText(text2) {
+        this._text.push(text2);
       }
       parseClose() {
         return false;
@@ -62016,9 +62062,9 @@ var require_rich_text_xform = __commonJS({
             return false;
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -62074,8 +62120,8 @@ var require_phonetic_text_xform = __commonJS({
         });
         if (model && model.hasOwnProperty("richText") && model.richText) {
           const { r } = this.map;
-          model.richText.forEach((text) => {
-            r.render(xmlStream, text);
+          model.richText.forEach((text2) => {
+            r.render(xmlStream, text2);
           });
         } else if (model) {
           this.map.t.render(xmlStream, model.text);
@@ -62102,9 +62148,9 @@ var require_phonetic_text_xform = __commonJS({
         }
         return false;
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -62166,8 +62212,8 @@ var require_shared_string_xform = __commonJS({
         xmlStream.openNode(this.tag);
         if (model && model.hasOwnProperty("richText") && model.richText) {
           if (model.richText.length) {
-            model.richText.forEach((text) => {
-              this.map.r.render(xmlStream, text);
+            model.richText.forEach((text2) => {
+              this.map.r.render(xmlStream, text2);
             });
           } else {
             this.map.t.render(xmlStream, "");
@@ -62194,9 +62240,9 @@ var require_shared_string_xform = __commonJS({
         }
         return false;
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -62322,9 +62368,9 @@ var require_shared_strings_xform = __commonJS({
             throw new Error(`Unexpected xml node in parseOpen: ${JSON.stringify(node)}`);
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -62417,9 +62463,9 @@ var require_relationships_xform = __commonJS({
             throw new Error(`Unexpected xml node in parseOpen: ${JSON.stringify(node)}`);
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -62661,9 +62707,9 @@ var require_app_xform = __commonJS({
             return false;
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -62724,8 +62770,8 @@ var require_defined_name_xform = __commonJS({
             return false;
         }
       }
-      parseText(text) {
-        this._parsedText.push(text);
+      parseText(text2) {
+        this._parsedText.push(text2);
       }
       parseClose() {
         this.model = {
@@ -63041,9 +63087,9 @@ var require_workbook_xform = __commonJS({
             return true;
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -63426,8 +63472,8 @@ var require_cell_xform = __commonJS({
             } else if (model.value && model.value.richText) {
               xmlStream.addAttribute("t", "inlineStr");
               xmlStream.openNode("is");
-              model.value.richText.forEach((text) => {
-                this.richTextXForm.render(xmlStream, text);
+              model.value.richText.forEach((text2) => {
+                this.richTextXForm.render(xmlStream, text2);
               });
               xmlStream.closeNode("is");
             } else {
@@ -63492,21 +63538,21 @@ var require_cell_xform = __commonJS({
             return false;
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
           return;
         }
         switch (this.currentNode) {
           case "f":
-            this.model.formula = this.model.formula ? this.model.formula + text : text;
+            this.model.formula = this.model.formula ? this.model.formula + text2 : text2;
             break;
           case "v":
           case "t":
             if (this.model.value && this.model.value.richText) {
-              this.model.value.richText.text = this.model.value.richText.text ? this.model.value.richText.text + text : text;
+              this.model.value.richText.text = this.model.value.richText.text ? this.model.value.richText.text + text2 : text2;
             } else {
-              this.model.value = this.model.value ? this.model.value + text : text;
+              this.model.value = this.model.value ? this.model.value + text2 : text2;
             }
             break;
           default:
@@ -63754,9 +63800,9 @@ var require_row_xform = __commonJS({
         }
         return false;
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -64157,9 +64203,9 @@ var require_data_validations_xform = __commonJS({
             return false;
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this._formula) {
-          this._formula.push(text);
+          this._formula.push(text2);
         }
       }
       parseClose(name) {
@@ -64343,9 +64389,9 @@ var require_sheet_properties_xform = __commonJS({
         }
         return false;
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
           return true;
         }
         return false;
@@ -65218,25 +65264,25 @@ var require_header_footer_xform = __commonJS({
             return false;
         }
       }
-      parseText(text) {
+      parseText(text2) {
         switch (this.currentNode) {
           case "oddHeader":
-            this.model.oddHeader = text;
+            this.model.oddHeader = text2;
             break;
           case "oddFooter":
-            this.model.oddFooter = text;
+            this.model.oddFooter = text2;
             break;
           case "evenHeader":
-            this.model.evenHeader = text;
+            this.model.evenHeader = text2;
             break;
           case "evenFooter":
-            this.model.evenFooter = text;
+            this.model.evenFooter = text2;
             break;
           case "firstHeader":
-            this.model.firstHeader = text;
+            this.model.firstHeader = text2;
             break;
           case "firstFooter":
-            this.model.firstFooter = text;
+            this.model.firstFooter = text2;
             break;
           default:
             break;
@@ -65282,9 +65328,9 @@ var require_composite_xform = __commonJS({
         }
         return false;
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       onParserClose(name, parser) {
@@ -65396,8 +65442,8 @@ var require_ext_lst_ref_xform = __commonJS({
       parseOpen() {
         this.model = "";
       }
-      parseText(text) {
-        this.model += text;
+      parseText(text2) {
+        this.model += text2;
       }
       parseClose(name) {
         return name !== this.tag;
@@ -65469,8 +65515,8 @@ var require_formula_xform = __commonJS({
       parseOpen() {
         this.model = "";
       }
-      parseText(text) {
-        this.model += text;
+      parseText(text2) {
+        this.model += text2;
       }
       parseClose(name) {
         return name !== this.tag;
@@ -65923,9 +65969,9 @@ var require_conditional_formattings_xform = __commonJS({
             return false;
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -66312,8 +66358,8 @@ var require_f_ext_xform = __commonJS({
       parseOpen() {
         this.model = "";
       }
-      parseText(text) {
-        this.model += text;
+      parseText(text2) {
+        this.model += text2;
       }
       parseClose(name) {
         return name !== this.tag;
@@ -66652,8 +66698,8 @@ var require_sqref_ext_xform = __commonJS({
       parseOpen() {
         this.model = "";
       }
-      parseText(text) {
-        this.model += text;
+      parseText(text2) {
+        this.model += text2;
       }
       parseClose(name) {
         return name !== this.tag;
@@ -67156,9 +67202,9 @@ var require_worksheet_xform = __commonJS({
         }
         return true;
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -67328,9 +67374,9 @@ var require_base_cell_anchor_xform = __commonJS({
         }
         return true;
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       reconcilePicture(model, options) {
@@ -67393,9 +67439,9 @@ var require_cell_position_xform = __commonJS({
         }
         return true;
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -68097,9 +68143,9 @@ var require_drawing_xform2 = __commonJS({
         }
         return true;
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -68344,9 +68390,9 @@ var require_auto_filter_xform2 = __commonJS({
             throw new Error(`Unexpected xml node in parseOpen: ${JSON.stringify(node)}`);
         }
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -68531,9 +68577,9 @@ var require_table_xform = __commonJS({
         }
         return true;
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -68606,8 +68652,8 @@ var require_comment_xform = __commonJS({
         });
         xmlStream.openNode("text");
         if (model && model.note && model.note.texts) {
-          model.note.texts.forEach((text) => {
-            this.richTextXform.render(xmlStream, text);
+          model.note.texts.forEach((text2) => {
+            this.richTextXform.render(xmlStream, text2);
           });
         }
         xmlStream.closeNode();
@@ -68636,9 +68682,9 @@ var require_comment_xform = __commonJS({
             return false;
         }
       },
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       },
       parseClose(name) {
@@ -68715,9 +68761,9 @@ var require_comments_xform = __commonJS({
               return false;
           }
         },
-        parseText(text) {
+        parseText(text2) {
           if (this.parser) {
-            this.parser.parseText(text);
+            this.parser.parseText(text2);
           }
         },
         parseClose(name) {
@@ -68846,8 +68892,8 @@ var require_vml_anchor_xform = __commonJS({
             return false;
         }
       }
-      parseText(text) {
-        this.text = text;
+      parseText(text2) {
+        this.text = text2;
       }
       parseClose() {
         return false;
@@ -68882,8 +68928,8 @@ var require_vml_protection_xform = __commonJS({
             return false;
         }
       }
-      parseText(text) {
-        this.text = text;
+      parseText(text2) {
+        this.text = text2;
       }
       parseClose() {
         return false;
@@ -68988,9 +69034,9 @@ var require_vml_client_data_xform = __commonJS({
         }
         return true;
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -69078,9 +69124,9 @@ var require_vml_shape_xform = __commonJS({
         }
         return true;
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -69172,9 +69218,9 @@ var require_vml_notes_xform = __commonJS({
         }
         return true;
       }
-      parseText(text) {
+      parseText(text2) {
         if (this.parser) {
-          this.parser.parseText(text);
+          this.parser.parseText(text2);
         }
       }
       parseClose(name) {
@@ -87482,9 +87528,9 @@ var require_worksheet_writer = __commonJS({
         this.sheetProtection = null;
       }
       // ================================================================================
-      _write(text) {
+      _write(text2) {
         xmlBuffer.reset();
-        xmlBuffer.addText(text);
+        xmlBuffer.addText(text2);
         this.stream.write(xmlBuffer);
       }
       _writeSheetProperties(xmlBuf, properties, pageSetup) {
@@ -97580,14 +97626,14 @@ var require_BigInteger = __commonJS({
         }
         return low.add(Integer.fromArray(result, BASE, false));
       }
-      var parseBase = function(text, base, alphabet, caseSensitive) {
+      var parseBase = function(text2, base, alphabet, caseSensitive) {
         alphabet = alphabet || DEFAULT_ALPHABET;
-        text = String(text);
+        text2 = String(text2);
         if (!caseSensitive) {
-          text = text.toLowerCase();
+          text2 = text2.toLowerCase();
           alphabet = alphabet.toLowerCase();
         }
-        var length = text.length;
+        var length = text2.length;
         var i2;
         var absBase = Math.abs(base);
         var alphabetValues = {};
@@ -97595,7 +97641,7 @@ var require_BigInteger = __commonJS({
           alphabetValues[alphabet[i2]] = i2;
         }
         for (i2 = 0; i2 < length; i2++) {
-          var c = text[i2];
+          var c = text2[i2];
           if (c === "-") continue;
           if (c in alphabetValues) {
             if (alphabetValues[c] >= absBase) {
@@ -97606,16 +97652,16 @@ var require_BigInteger = __commonJS({
         }
         base = parseValue(base);
         var digits = [];
-        var isNegative = text[0] === "-";
-        for (i2 = isNegative ? 1 : 0; i2 < text.length; i2++) {
-          var c = text[i2];
+        var isNegative = text2[0] === "-";
+        for (i2 = isNegative ? 1 : 0; i2 < text2.length; i2++) {
+          var c = text2[i2];
           if (c in alphabetValues) digits.push(parseValue(alphabetValues[c]));
           else if (c === "<") {
             var start = i2;
             do {
               i2++;
-            } while (text[i2] !== ">" && i2 < text.length);
-            digits.push(parseValue(text.slice(start + 1, i2)));
+            } while (text2[i2] !== ">" && i2 < text2.length);
+            digits.push(parseValue(text2.slice(start + 1, i2)));
           } else throw new Error(c + " is not a valid character");
         }
         return parseBaseFromArray(digits, base, isNegative);
@@ -97747,15 +97793,15 @@ var require_BigInteger = __commonJS({
           if (exp[0] === "+") exp = exp.slice(1);
           exp = +exp;
           if (exp !== truncate(exp) || !isPrecise(exp)) throw new Error("Invalid integer: " + exp + " is not a valid exponent.");
-          var text = split[0];
-          var decimalPlace = text.indexOf(".");
+          var text2 = split[0];
+          var decimalPlace = text2.indexOf(".");
           if (decimalPlace >= 0) {
-            exp -= text.length - decimalPlace - 1;
-            text = text.slice(0, decimalPlace) + text.slice(decimalPlace + 1);
+            exp -= text2.length - decimalPlace - 1;
+            text2 = text2.slice(0, decimalPlace) + text2.slice(decimalPlace + 1);
           }
           if (exp < 0) throw new Error("Cannot include negative exponent part for integers");
-          text += new Array(exp + 1).join("0");
-          v = text;
+          text2 += new Array(exp + 1).join("0");
+          v = text2;
         }
         var isValid = /^([0-9][0-9]*)$/.test(v);
         if (!isValid) throw new Error("Invalid integer: " + v);
@@ -99212,7 +99258,7 @@ var require_workbook_reader = __commonJS({
           default:
             return;
         }
-        let text = null;
+        let text2 = null;
         let richText = [];
         let index2 = 0;
         let font = null;
@@ -99261,7 +99307,7 @@ var require_workbook_reader = __commonJS({
                 case "si":
                   font = null;
                   richText = [];
-                  text = null;
+                  text2 = null;
                   break;
                 case "sz":
                   font = font || {};
@@ -99270,7 +99316,7 @@ var require_workbook_reader = __commonJS({
                 case "strike":
                   break;
                 case "t":
-                  text = null;
+                  text2 = null;
                   break;
                 case "u":
                   font = font || {};
@@ -99282,27 +99328,27 @@ var require_workbook_reader = __commonJS({
                   break;
               }
             } else if (eventType === "text") {
-              text = text ? text + value : value;
+              text2 = text2 ? text2 + value : value;
             } else if (eventType === "closetag") {
               const node = value;
               switch (node.name) {
                 case "r":
                   richText.push({
                     font,
-                    text
+                    text: text2
                   });
                   font = null;
-                  text = null;
+                  text2 = null;
                   break;
                 case "si":
                   if (this.options.sharedStrings === "cache") {
-                    this.sharedStrings.push(richText.length ? { richText } : text);
+                    this.sharedStrings.push(richText.length ? { richText } : text2);
                   } else if (this.options.sharedStrings === "emit") {
-                    yield { index: index2++, text: richText.length ? { richText } : text };
+                    yield { index: index2++, text: richText.length ? { richText } : text2 };
                   }
                   richText = [];
                   font = null;
-                  text = null;
+                  text2 = null;
                   break;
               }
             }
@@ -100575,8 +100621,8 @@ async function* embeddedPngs(file2) {
     input.destroy();
   }
 }
-function escape(text) {
-  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+function escape(text2) {
+  return text2.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 function tableRow(row, index2) {
   const { image } = row;
@@ -101868,8 +101914,8 @@ function digest(value) {
 function archivePlan(store, sessionId, plan) {
   const stateRoot = dirname3(store.databasePath);
   const { plansDir } = sessionArtifacts(stateRoot, sessionId);
-  const label = plan.targetKey.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
-  const path7 = join4(privateDirectory(stateRoot, plansDir), `plan-${label}-${digest(plan)}.json`);
+  const label2 = plan.targetKey.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
+  const path7 = join4(privateDirectory(stateRoot, plansDir), `plan-${label2}-${digest(plan)}.json`);
   writePrivateJson(path7, plan);
   return path7;
 }
@@ -102309,14 +102355,14 @@ async function targetFor(source, listings) {
     targetFile: single ? sibling : join6(sibling, source.relativeFile)
   };
 }
-async function liveCatalog(scope, keys) {
-  const { projectRoot, session } = scope;
-  const roots = (scope.roots ?? scope.rootPatterns ?? await configuredRoots(projectRoot))?.map((root) => relativeRoot(projectRoot, root));
+async function liveCatalog(scope2, keys) {
+  const { projectRoot, session } = scope2;
+  const roots = (scope2.roots ?? scope2.rootPatterns ?? await configuredRoots(projectRoot))?.map((root) => relativeRoot(projectRoot, root));
   const snapshot = session ? new Map(session.store.exportRows(session.id).map((row) => [row.keyPath, row])) : void 0;
   const files = await discoverLocaleFiles({
     projectRoot,
     roots,
-    literalRoots: scope.roots !== void 0,
+    literalRoots: scope2.roots !== void 0,
     followSymbolicLinks: false
   });
   const requested = new Set(keys);
@@ -102379,7 +102425,7 @@ async function liveCatalog(scope, keys) {
       entries.push({ keyPath, chinese: leaf.value, jsonPath: leaf.path, arrayDepths: leaf.arrayDepths, ...target });
     }
   }
-  if (snapshot && !scope.keys) {
+  if (snapshot && !scope2.keys) {
     for (const keyPath of snapshot.keys()) {
       if (!requested.has(keyPath)) issues.push({ code: "missing_key", keyPath, fatal: false, message: `\u56DE\u7A3F\u672A\u5305\u542B\u4F1A\u8BDD\u8BCD\u6761\uFF1A${keyPath}` });
     }
@@ -102567,12 +102613,13 @@ function summarizeImport(report) {
 
 // ../runner/dist/index.js
 init_dist();
-import { createHash as createHash7, randomUUID as randomUUID6 } from "crypto";
+import { createHash as createHash7, randomUUID as randomUUID23 } from "crypto";
 import { mkdir as mkdir4, readFile as readFile11, rename as rename3, rm as rm4, writeFile as writeFile5 } from "fs/promises";
 import { resolve as resolve11 } from "path";
 import { accessSync, constants as constants2, existsSync, statSync } from "fs";
 import { homedir as homedir2 } from "os";
 import { isAbsolute as isAbsolute5, join as join9 } from "path";
+import { randomUUID as randomUUID6 } from "crypto";
 
 // ../../node_modules/.pnpm/entities@7.0.1/node_modules/entities/dist/esm/decode-codepoint.js
 var _a3;
@@ -103071,6 +103118,16 @@ var triggerPlanSchema = TriggerPlanSchema;
 function parseTriggerPlan(value) {
   return triggerPlanSchema.parse(value);
 }
+function planSettings(plan, runnerTimeoutMs) {
+  const staged = plan.steps[0]?.type === "stage";
+  const usesAxios = plan.mocks.some((mock) => mock.transport === "axios") || plan.steps.some((step) => step.type === "stage" && step.mocks.some((mock) => mock.transport === "axios"));
+  const defaultTimeout = staged || plan.steps.length > 40 ? 18e4 : 9e4;
+  return {
+    timeoutMs: Math.min(plan.timeoutMs ?? runnerTimeoutMs ?? defaultTimeout, runnerTimeoutMs ?? Infinity),
+    usesAxios,
+    blockUnmockedWrites: staged || usesAxios || plan.blockUnmockedWrites === true
+  };
+}
 async function bounded(operation, timeoutMs, message) {
   let timer;
   try {
@@ -103098,15 +103155,15 @@ async function send(page, budget, operation) {
     throw error51;
   }
 }
-async function write(page, origin, text, html) {
-  const ok = await page.evaluate(async ({ origin: origin2, text: text2, html: html2 }) => {
+async function write(page, origin, text2, html) {
+  const ok = await page.evaluate(async ({ origin: origin2, text: text22, html: html2 }) => {
     if (location.origin !== origin2 || !isSecureContext || !navigator.clipboard) return false;
     try {
       if (html2 === void 0) {
-        await navigator.clipboard.writeText(text2);
+        await navigator.clipboard.writeText(text22);
       } else {
         await navigator.clipboard.write([new ClipboardItem({
-          "text/plain": new Blob([text2], { type: "text/plain" }),
+          "text/plain": new Blob([text22], { type: "text/plain" }),
           "text/html": new Blob([html2], { type: "text/html" })
         })]);
       }
@@ -103114,7 +103171,7 @@ async function write(page, origin, text, html) {
     } catch {
       return false;
     }
-  }, { origin, text, html });
+  }, { origin, text: text2, html });
   if (!ok) throw new Error(unavailable);
 }
 async function waitForText(page, origin, expected, remaining) {
@@ -103125,8 +103182,8 @@ async function waitForText(page, origin, expected, remaining) {
       try {
         const raw = await navigator.clipboard.readText();
         const scanner = window.__COLLECT_I18N__;
-        const text = scanner?.stripKeyMarkers?.(raw) ?? raw;
-        return expected2 === void 0 ? text.length > 0 : text === expected2;
+        const text2 = scanner?.stripKeyMarkers?.(raw) ?? raw;
+        return expected2 === void 0 ? text2.length > 0 : text2 === expected2;
       } catch {
         return null;
       }
@@ -103138,15 +103195,15 @@ async function waitForText(page, origin, expected, remaining) {
 }
 var TargetError = class extends Error {
 };
-async function prepareTarget(scope, select, remaining) {
-  await scope.waitFor({ state: "visible", timeout: remaining() });
-  let control = scope;
-  if (!await scope.evaluate(
+async function prepareTarget(scope2, select, remaining) {
+  await scope2.waitFor({ state: "visible", timeout: remaining() });
+  let control = scope2;
+  if (!await scope2.evaluate(
     (el) => el.matches("input,textarea,select,button,a[href],[tabindex],[contenteditable]"),
     void 0,
     { timeout: remaining() }
   )) {
-    const inner = scope.locator("input:visible, textarea:visible, [contenteditable=true]:visible");
+    const inner = scope2.locator("input:visible, textarea:visible, [contenteditable=true]:visible");
     if (await inner.count()) control = inner;
   }
   if (select) {
@@ -103219,8 +103276,8 @@ var PlanClipboard = class {
       return;
     }
     if (step.type !== "copy" && step.text !== void 0) {
-      const { text, html } = step;
-      await send(page, remaining(), () => write(page, this.origin, text, html));
+      const { text: text2, html } = step;
+      await send(page, remaining(), () => write(page, this.origin, text2, html));
     }
     if (step.type === "setClipboard") {
       if (page !== this.page) await this.page.bringToFront();
@@ -103364,11 +103421,11 @@ function nextInteraction(page, id, options) {
         el.title,
         el.textContent,
         ...references("aria-labelledby").map((node) => node?.textContent)
-      ].map((text) => text?.replace(/[\u2060-\u2064]/g, "").trim()).filter(Boolean);
-      if (labels.some((label) => label && (unsafe.test(label) || customUnsafe?.test(label)))) continue;
+      ].map((text2) => text2?.replace(/[\u2060-\u2064]/g, "").trim()).filter(Boolean);
+      if (labels.some((label2) => label2 && (unsafe.test(label2) || customUnsafe?.test(label2)))) continue;
       const opener = el.matches(dialog) || references("aria-controls").some((node) => node?.matches('dialog, [role="dialog"]'));
       const tooltip = el.matches(hover) || references("aria-describedby").some((node) => node?.matches('[role="tooltip"]'));
-      const navigation = el.matches(buttons + ', [role="menuitem"]') && labels.some((label) => label && /详情|查看|更多|展开|高级|预览|明细|帮助|下一步|\b(?:view|details|more|expand|advanced|preview|help|next)\b/i.test(label));
+      const navigation = el.matches(buttons + ', [role="menuitem"]') && labels.some((label2) => label2 && /详情|查看|更多|展开|高级|预览|明细|帮助|下一步|\b(?:view|details|more|expand|advanced|preview|help|next)\b/i.test(label2));
       const rank = opener ? 0 : tooltip ? 1 : navigation ? 2 : el.matches(tabs) ? 3 : 4;
       if (rank === 4 && (layer || !el.matches(buttons) || !labels.length)) continue;
       if (layer?.matches('[role="alertdialog"]') && rank !== 1) continue;
@@ -103538,29 +103595,77 @@ async function performGesture(page, step, locate, timeoutMs, beforeRelease) {
     }
   }
 }
-function matchesGlob(pattern, text, separator) {
+async function attachAxiosMocks(page, origin, scenario) {
+  const pending = /* @__PURE__ */ new Map();
+  const clear = () => {
+    for (const match of pending.values()) match.finish(false);
+    pending.clear();
+  };
+  const onNavigate = (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) clear();
+  };
+  const binding = await page.exposeBinding("__COLLECT_I18N_AXIOS__", async ({ frame }, action, input, delivered) => {
+    if (frame !== page.mainFrame() || URL.parse(frame.url())?.origin !== origin) return "blocked";
+    if (action === "finish" && typeof input === "string") {
+      const match2 = pending.get(input);
+      if (!match2 || !pending.delete(input)) return false;
+      const accepted = delivered === true && match2.active();
+      match2.finish(accepted);
+      return accepted;
+    }
+    if (action !== "request" || typeof input !== "object" || !input || typeof input.url !== "string" || typeof input.method !== "string" || !/^[A-Z]{1,20}$/.test(input.method) || !/^https?:$/.test(URL.parse(input.url)?.protocol ?? "")) {
+      return "blocked";
+    }
+    const match = scenario.reserve({
+      url: () => input.url,
+      method: () => input.method,
+      postData: () => typeof input.data === "string" ? input.data : null,
+      headers: () => ({ "content-type": typeof input.contentType === "string" ? input.contentType : "" })
+    }, "axios");
+    if (!match) return "pass";
+    if (match === "blocked") return "blocked";
+    const ticket = randomUUID6();
+    pending.set(ticket, match);
+    const { rule } = match;
+    if (rule.delayMs) await new Promise((done) => setTimeout(done, rule.delayMs).unref());
+    if (!pending.has(ticket) || !match.active()) {
+      pending.delete(ticket);
+      match.finish(false);
+      return "blocked";
+    }
+    return { ticket, status: rule.status, headers: rule.headers, data: rule.body === void 0 ? {} : rule.body };
+  });
+  page.on("request", onNavigate);
+  return async () => {
+    page.off("request", onNavigate);
+    clear();
+    if (binding?.dispose) await binding.dispose();
+    else if (!page.isClosed()) await page.close();
+  };
+}
+function matchesGlob(pattern, text2, separator) {
   const start = pattern.indexOf("*");
-  if (start < 0) return text === pattern;
-  if (!text.startsWith(pattern.slice(0, start)) || !text.endsWith(pattern.slice(pattern.lastIndexOf("*") + 1))) {
+  if (start < 0) return text2 === pattern;
+  if (!text2.startsWith(pattern.slice(0, start)) || !text2.endsWith(pattern.slice(pattern.lastIndexOf("*") + 1))) {
     return false;
   }
-  const prefixes = new Uint8Array(text.length + 1);
+  const prefixes = new Uint8Array(text2.length + 1);
   prefixes[start] = 1;
   for (let i = start; i < pattern.length; i++) {
     if (pattern[i] === "*") {
       const across = pattern[i + 1] === "*";
       if (across) i++;
-      for (let end = start + 1; end <= text.length; end++) {
-        if (prefixes[end - 1] && (across || text[end - 1] !== separator)) prefixes[end] = 1;
+      for (let end = start + 1; end <= text2.length; end++) {
+        if (prefixes[end - 1] && (across || text2[end - 1] !== separator)) prefixes[end] = 1;
       }
     } else {
-      for (let end = text.length; end > start; end--) {
-        prefixes[end] = text[end - 1] === pattern[i] ? prefixes[end - 1] : 0;
+      for (let end = text2.length; end > start; end--) {
+        prefixes[end] = text2[end - 1] === pattern[i] ? prefixes[end - 1] : 0;
       }
       prefixes[start] = 0;
     }
   }
-  return prefixes[text.length] === 1;
+  return prefixes[text2.length] === 1;
 }
 function hasFields(params, fields) {
   return Object.entries(fields).every(([key, value]) => typeof value === "string" && params.has(key, value));
@@ -103604,8 +103709,112 @@ function matchMock(rule, request) {
   if (rule.requestBody && !matchesBody(request, rule.requestBody)) return "requestBody";
   return void 0;
 }
+function diagnosticPath(raw) {
+  const path7 = new URL(raw).pathname.split("/");
+  return path7.map((part, i) => {
+    if (!part) return "";
+    if (/token|password|secret|auth|session|signature|invite|credential|key$/i.test(path7[i - 1] ?? "")) return ":redacted";
+    return /^[a-zA-Z][a-zA-Z0-9._-]{0,39}$/.test(part) && !/[0-9]{5,}|[a-f0-9]{12,}/i.test(part) ? part : ":id";
+  }).join("/").slice(0, 160);
+}
+var PlanScenario = class {
+  constructor(rules, inspectPending = /* @__PURE__ */ new Set(), blockUnmockedWrites = false, traceRequests = false) {
+    this.inspectPending = inspectPending;
+    this.blockUnmockedWrites = blockUnmockedWrites;
+    this.traceRequests = traceRequests;
+    this.shared = this.entries(rules);
+    this.reached = [...this.shared];
+    this.active = this.shared;
+  }
+  inspectPending;
+  blockUnmockedWrites;
+  traceRequests;
+  shared;
+  reached;
+  local = [];
+  active;
+  stageId;
+  completedStages = [];
+  requests = [];
+  blockedWrite;
+  entries(rules) {
+    return rules.map((rule) => ({ rule, count: 0, pending: /* @__PURE__ */ new Set(), inspectPending: this.inspectPending.has(rule.id) }));
+  }
+  enter(stage) {
+    if (this.stageId) this.completedStages.push(this.stageId);
+    this.stageId = stage.id;
+    this.local = this.entries(stage.mocks);
+    this.reached.push(...this.local);
+    this.active = [...this.local, ...this.shared];
+  }
+  /** Reserve a once response synchronously, even on concurrent requests.
+   * Record only path diagnostics. No URL queries, bodies or headers survive. */
+  reserve(request, transport, traceable = true) {
+    const trace = this.traceRequests && traceable ? {
+      method: request.method(),
+      path: diagnosticPath(request.url()),
+      misses: [],
+      stageId: this.stageId,
+      ...transport === "axios" ? { transport } : {}
+    } : void 0;
+    if (trace) {
+      if (this.requests.length === 20) this.requests.shift();
+      this.requests.push(trace);
+    }
+    for (const entry of this.active) {
+      const { rule } = entry;
+      if ((rule.transport ?? "http") !== transport) continue;
+      const reason = matchMock(rule, request) ?? (rule.once && (entry.pending.size || entry.count) ? "once" : void 0);
+      if (reason) {
+        if (trace && reason !== "url" && trace.misses.length < 6) trace.misses.push({ id: rule.id, reason });
+        continue;
+      }
+      if (trace) trace.matched = rule.id;
+      const pending = { id: rule.id, state: "pending" };
+      entry.pending.add(pending);
+      return {
+        rule,
+        inspectPending: entry.inspectPending,
+        active: () => this.active.includes(entry),
+        finish: (served) => {
+          if (!entry.pending.delete(pending)) return;
+          if (served) entry.count++;
+          pending.state = served ? "fulfilled" : "failed";
+        }
+      };
+    }
+    if (this.blockUnmockedWrites && !["GET", "HEAD", "OPTIONS"].includes(request.method())) {
+      this.blockedWrite ??= { method: request.method(), path: diagnosticPath(request.url()) };
+      return "blocked";
+    }
+  }
+  /** Only wait for the requests already in flight at the boundary. A
+   * polling UI may start another read before the previous one finishes. */
+  pendingAtBoundary() {
+    return this.local.flatMap((entry) => [...entry.pending]);
+  }
+  get missing() {
+    return this.active.filter((entry) => !entry.rule.optional && !entry.count).map((entry) => entry.rule.id);
+  }
+  get ready() {
+    return this.active.every((entry) => entry.rule.optional || entry.count > 0);
+  }
+  hits() {
+    return this.reached.map(({ rule, count }) => ({ id: rule.id, count }));
+  }
+};
+function relatedKeys(keys, target) {
+  const parts = target.split(".");
+  const scored = keys.map((key) => {
+    const fields = key.split(".");
+    let shared = 0;
+    while (shared < parts.length && fields[shared] === parts[shared]) shared++;
+    return { key, shared };
+  });
+  return scored.sort((a, b) => b.shared - a.shared).slice(0, 24).map((item) => item.key);
+}
 var han = new RegExp("\\p{Script=Han}", "u");
-var compact = (text) => text.normalize("NFKC").replace(/\s+/gu, "");
+var compact = (text2) => text2.normalize("NFKC").replace(/\s+/gu, "");
 var markup = /<!--[\s\S]*?-->|<\/?[a-zA-Z][\w:.-]*(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gu;
 function resolveLinks(source, catalog) {
   const link = /@(?:\.\w+)?:([\w.-]+)/g;
@@ -103622,19 +103831,19 @@ function resolveLinks(source, catalog) {
   return source;
 }
 function matchesSource(source, rendered) {
-  const text = compact(rendered);
+  const text2 = compact(rendered);
   if (!han.test(source) && !(source.includes("&#") && han.test(decodeHTMLStrict(source)))) return void 0;
   let neutral = false;
   for (const part of source.replace(markup, "{}").split("|")) {
     const fragments = part.split(/\{[^{}]*\}|@(?:\.\w+)?:[\w.-]+|\$t\([^)]*\)/gu).filter(Boolean).map((raw) => {
       const decoded = raw.includes("&") ? decodeHTMLStrict(raw) : raw;
-      const label = compact(decoded);
-      return { label, matches: text.includes(label) || decoded !== raw && text.includes(compact(raw)) };
+      const label2 = compact(decoded);
+      return { label: label2, matches: text2.includes(label2) || decoded !== raw && text2.includes(compact(raw)) };
     }).filter((fragment) => fragment.label);
     const labels = fragments.filter((fragment) => han.test(fragment.label));
     if (labels.length) {
-      if (labels.every((label) => label.matches)) return true;
-    } else if (fragments.length ? fragments.every((fragment) => fragment.matches) : !new RegExp("\\p{Letter}", "u").test(text)) {
+      if (labels.every((label2) => label2.matches)) return true;
+    } else if (fragments.length ? fragments.every((fragment) => fragment.matches) : !new RegExp("\\p{Letter}", "u").test(text2)) {
       neutral = true;
     }
   }
@@ -103836,8 +104045,8 @@ function sameRectIn(candidate, list) {
     (other) => Math.abs(candidate.x - other.x) <= 1 && Math.abs(candidate.y - other.y) <= 1 && Math.abs(candidate.width - other.width) <= 1 && Math.abs(candidate.height - other.height) <= 1
   );
 }
-async function clickResolvedLocator(locator, timeoutMs) {
-  const target = locator.first();
+async function clickResolvedLocator(locator, timeoutMs, strict = false) {
+  const target = strict ? locator : locator.first();
   const inputType = await target.getAttribute("type", { timeout: Math.min(timeoutMs, 5e3) }).catch(() => null);
   if (inputType === "radio" || inputType === "checkbox") {
     const wrappingLabel = target.locator("xpath=ancestor::label[1]");
@@ -103845,23 +104054,16 @@ async function clickResolvedLocator(locator, timeoutMs) {
       await wrappingLabel.click({ timeout: timeoutMs });
       return;
     }
-    await target.check({ timeout: timeoutMs, force: true });
+    await target.check({ timeout: timeoutMs, force: !strict });
     return;
   }
+  if (strict) return target.click({ timeout: timeoutMs });
   await target.waitFor({ state: "visible", timeout: timeoutMs }).catch(() => void 0);
   try {
     await target.click({ timeout: timeoutMs });
   } catch (error51) {
     await target.click({ timeout: Math.min(timeoutMs, 5e3), force: true });
   }
-}
-function diagnosticPath(raw) {
-  const path7 = new URL(raw).pathname.split("/");
-  return path7.map((part, i) => {
-    if (!part) return "";
-    if (/token|password|secret|auth|session|signature|invite|credential|key$/i.test(path7[i - 1] ?? "")) return ":redacted";
-    return /^[a-zA-Z][a-zA-Z0-9._-]{0,39}$/.test(part) && !/[0-9]{5,}|[a-f0-9]{12,}/i.test(part) ? part : ":id";
-  }).join("/").slice(0, 160);
 }
 function safeFilePart(value) {
   return value.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 120);
@@ -103906,10 +104108,10 @@ var BrowserCollector = class {
   options;
   context;
   page;
-  // Short-lived diagnostics for an explicit plan only. Never retain request
-  // values, full URLs, headers, cookies or request/response bodies.
-  requests;
-  rules = [];
+  scenario = new PlanScenario([]);
+  get rules() {
+    return this.scenario.active;
+  }
   // The first navigation into or out of a simulated scenario must remount
   // the application, even if the only URL difference is the hash.
   refreshOnNextOpen = false;
@@ -104038,19 +104240,31 @@ var BrowserCollector = class {
   }
   setMockRules(rules, inspectPending = /* @__PURE__ */ new Set()) {
     const parsed = mockRulesSchema.parse(rules);
-    if (this.rules.length || parsed.length) this.refreshOnNextOpen = true;
-    this.rules = parsed.map((rule) => ({ rule, count: 0, pending: /* @__PURE__ */ new Set(), inspectPending: inspectPending.has(rule.id) }));
+    if (parsed.some((rule) => rule.transport === "axios")) {
+      throw new CollectorError("plan_step_failed", "Axios \u9002\u914D\u5668 Mock \u9700\u8981\u901A\u8FC7 capture --plan-file \u6267\u884C\u5B8C\u6574 TriggerPlan");
+    }
+    this.useScenario(new PlanScenario(parsed, inspectPending));
   }
-  mockHits() {
-    return this.rules.map(({ rule, count }) => ({ id: rule.id, count }));
+  useScenario(next) {
+    if (this.rules.length || next.active.length || next.blockUnmockedWrites) this.refreshOnNextOpen = true;
+    this.scenario = next;
   }
-  requiredMocksReady() {
-    return this.rules.every((entry) => entry.rule.optional || entry.count > 0);
+  assertNoBlockedWrite() {
+    const error51 = this.writeFailure();
+    if (error51) throw error51;
+  }
+  writeFailure() {
+    const blocked = this.scenario.blockedWrite;
+    if (blocked) return new CollectorError(
+      "unmocked_write",
+      `\u5DF2\u62E6\u622A\u672A\u5339\u914D Mock \u7684 ${blocked.method} ${blocked.path}\uFF0C\u8BF7\u6838\u5BF9\u672C\u9636\u6BB5\u7684\u5199\u8BF7\u6C42\u6761\u4EF6`,
+      { blockedWrite: blocked }
+    );
   }
   mockFailure(cause) {
-    const mockHits = this.mockHits();
+    const mockHits = this.scenario.hits();
     const summary = mockHits.map((hit) => `${hit.id}=${hit.count}`).join(", ");
-    const missing = !this.requiredMocksReady();
+    const missing = !this.scenario.ready;
     const hint = missing ? "\u5FC5\u9700 Mock \u672A\u5168\u90E8\u547D\u4E2D\uFF0C\u8BF7\u68C0\u67E5\u8BF7\u6C42\u65B9\u6CD5\u3001\u8DEF\u5F84\u3001\u53C2\u6570\u548C\u89E6\u53D1\u64CD\u4F5C" : "\u8BF7\u68C0\u67E5 Mock \u54CD\u5E94\u7ED3\u6784\u548C\u8BCD\u6761\u663E\u793A\u6761\u4EF6";
     return new CollectorError(
       missing ? "mock_not_matched" : "key_not_found",
@@ -104060,51 +104274,37 @@ var BrowserCollector = class {
   }
   async routeRequest(route) {
     const request = route.request();
-    const rules = this.rules;
-    const trace = this.requests && ["xhr", "fetch"].includes(request.resourceType()) ? { method: request.method(), path: diagnosticPath(request.url()), misses: [], matched: void 0 } : void 0;
-    if (trace && this.requests) {
-      if (this.requests.length === 20) this.requests.shift();
-      this.requests.push(trace);
-    }
-    for (const entry of rules) {
-      const { rule } = entry;
-      const reason = matchMock(rule, request) ?? (rule.once && (entry.pending.size || entry.count) ? "once" : void 0);
-      if (reason) {
-        if (trace && reason !== "url" && trace.misses.length < 6) trace.misses.push({ id: rule.id, reason });
-        continue;
+    const scenario = this.scenario;
+    const match = scenario.reserve(request, "http", ["xhr", "fetch"].includes(request.resourceType()));
+    if (match === "blocked") return route.abort("blockedbyclient");
+    if (!match) return route.continue();
+    const { rule } = match;
+    let served = false;
+    try {
+      if (rule.delayMs) await new Promise((done) => setTimeout(done, rule.delayMs));
+      if (scenario !== this.scenario || !match.active()) return await route.abort();
+      await route.fulfill({
+        status: rule.status,
+        headers: { "content-type": "application/json; charset=utf-8", ...rule.headers },
+        body: typeof rule.body === "string" ? rule.body : JSON.stringify(rule.body === void 0 ? {} : rule.body)
+      });
+      if (match.inspectPending) {
+        const response = await request.response().catch(() => null);
+        if (!response || request.failure() || response.status() !== rule.status) return;
       }
-      if (trace) trace.matched = rule.id;
-      const pending = { id: rule.id, state: "pending" };
-      entry.pending.add(pending);
-      try {
-        if (rule.delayMs) await new Promise((done) => setTimeout(done, rule.delayMs));
-        if (rules !== this.rules) return await route.abort();
-        await route.fulfill({
-          status: rule.status,
-          headers: { "content-type": "application/json; charset=utf-8", ...rule.headers },
-          body: typeof rule.body === "string" ? rule.body : JSON.stringify(rule.body === void 0 ? {} : rule.body)
-        });
-        if (entry.inspectPending) {
-          const response = await request.response().catch(() => null);
-          if (!response || request.failure() || response.status() !== rule.status) return;
-        }
-        entry.count++;
-        pending.state = "fulfilled";
-      } finally {
-        if (pending.state === "pending") pending.state = "failed";
-        entry.pending.delete(pending);
-      }
-      return;
+      served = true;
+    } finally {
+      match.finish(served);
     }
-    await route.continue();
   }
   locator(value) {
     return this.buildLocator(this.activePage, value);
   }
-  scopedLocator(scope, value) {
-    return this.buildLocator(scope, value);
+  scopedLocator(scope2, value) {
+    return this.buildLocator(scope2, value);
   }
   buildLocator(root, value) {
+    if (value.within) root = this.buildLocator(root, value.within);
     const locator = (() => {
       switch (value.kind) {
         case "css":
@@ -104131,8 +104331,9 @@ var BrowserCollector = class {
   async clickControl(spec, timeoutMs) {
     const page = this.activePage;
     const primary = this.locator(spec);
-    if (spec.index !== void 0) {
-      await clickResolvedLocator(primary, timeoutMs);
+    const strict = this.scenario.blockUnmockedWrites;
+    if (spec.index !== void 0 || spec.within) {
+      await clickResolvedLocator(primary, timeoutMs, strict);
       return;
     }
     const matchCount = await primary.count().catch(() => 0);
@@ -104141,15 +104342,29 @@ var BrowserCollector = class {
       if (await dialog.count().catch(() => 0) > 0) {
         const scoped = this.scopedLocator(dialog, spec);
         if (await scoped.count().catch(() => 0) > 0) {
-          await clickResolvedLocator(scoped, timeoutMs);
+          await clickResolvedLocator(scoped, timeoutMs, strict);
           return;
         }
       }
     }
-    await clickResolvedLocator(primary, timeoutMs);
+    await clickResolvedLocator(primary, timeoutMs, strict);
   }
   stepTimeout(timeoutMs) {
     return timeoutMs ?? this.options.defaultTimeoutMs ?? 15e3;
+  }
+  async waitForLocator(step) {
+    const locator = this.locator(step.locator);
+    const timeout2 = this.stepTimeout(step.timeoutMs);
+    const state = step.state ?? "visible";
+    if (state !== "enabled" && state !== "disabled") return locator.waitFor({ state, timeout: timeout2 });
+    const until2 = Date.now() + timeout2;
+    while (Date.now() < until2) {
+      this.assertNoBlockedWrite();
+      await locator.waitFor({ state: "visible", timeout: Math.max(1, until2 - Date.now()) });
+      if (await locator.isEnabled({ timeout: Math.max(1, until2 - Date.now()) }) === (state === "enabled")) return;
+      await this.activePage.waitForTimeout(50);
+    }
+    throw new CollectorError("plan_step_failed", `\u7B49\u5F85\u53EF\u89C1\u63A7\u4EF6\u72B6\u6001 ${state} \u8D85\u65F6`);
   }
   async focusControl(spec, timeoutMs) {
     const locator = this.locator(spec);
@@ -104165,14 +104380,14 @@ var BrowserCollector = class {
   // fill/press only operate on the editable control, so resolve to the inner
   // input/textarea when the locator is not itself editable.
   async resolveEditable(locator, timeoutMs) {
-    const scope = locator.first();
-    await scope.waitFor({ state: "attached", timeout: timeoutMs }).catch(() => void 0);
-    const inner = scope.locator('input, textarea, select, [contenteditable="true"]').first();
+    const scope2 = this.scenario.blockUnmockedWrites ? locator : locator.first();
+    await scope2.waitFor({ state: "attached", timeout: timeoutMs }).catch(() => void 0);
+    const inner = scope2.locator('input, textarea, select, [contenteditable="true"]').first();
     if (await inner.count().catch(() => 0) > 0) {
       await inner.waitFor({ state: "visible", timeout: timeoutMs }).catch(() => void 0);
       return inner;
     }
-    return scope;
+    return scope2;
   }
   async fillInput(locator, value, timeoutMs) {
     const timeout2 = this.stepTimeout(timeoutMs);
@@ -104183,17 +104398,17 @@ var BrowserCollector = class {
   // value (exact first, then substring). Native selects still use selectOption.
   async selectOption(locator, value, timeoutMs) {
     const timeout2 = this.stepTimeout(timeoutMs);
-    const scope = locator.first();
-    const tagName = await scope.evaluate((el) => el.tagName).catch(() => "");
+    const scope2 = this.scenario.blockUnmockedWrites ? locator : locator.first();
+    const tagName = await scope2.evaluate((el) => el.tagName).catch(() => "");
     if (tagName === "SELECT") {
-      await scope.selectOption(value, { timeout: timeout2 });
+      await scope2.selectOption(value, { timeout: timeout2 });
       return;
     }
-    await this.chooseCustomOption(scope, value, timeout2);
+    await this.chooseCustomOption(scope2, value, timeout2);
   }
   async chooseCustomOption(locator, value, timeoutMs) {
     const page = this.activePage;
-    await clickResolvedLocator(locator, timeoutMs);
+    await clickResolvedLocator(locator, timeoutMs, this.scenario.blockUnmockedWrites);
     const options = page.locator(this.dropdownOptionSelectors);
     let match = options.getByText(markerTolerantRegExp(value), { exact: true });
     if (await match.count().catch(() => 0) === 0) {
@@ -104226,6 +104441,39 @@ var BrowserCollector = class {
       );
     }
   }
+  /** Diagnostics are evidence for replanning, never screenshot evidence.
+   * Do not copy DOM text, inputs, URLs or request bodies into the report. */
+  async failureContext(page, target, step) {
+    this.assertSameOrigin(page);
+    const goal = step?.type === "waitForKey" ? step.key : target;
+    const { keys, targetState } = await bounded(page.evaluate((key) => {
+      const api = window.__COLLECT_I18N__;
+      const snapshots = api?.getSnapshot?.();
+      const markers = (snapshots ?? api?.targets?.() ?? []).filter((t) => t.kind === "marker");
+      const mounted = markers.filter((t) => t.key === key);
+      const visible = mounted.filter((t) => t.visible);
+      const inViewport = markers.filter((t) => t.visible && t.rect && t.rect.width > 0 && t.rect.height > 0 && t.rect.x + t.rect.width > 0 && t.rect.y + t.rect.height > 0 && t.rect.x < innerWidth && t.rect.y < innerHeight);
+      const attributes = mounted.flatMap((t) => t.attribute && /^(?:aria-[a-z]+|alt|title|placeholder|label|value)$/.test(t.attribute) ? [t.attribute] : []);
+      return {
+        keys: [...new Set(inViewport.flatMap((t) => t.key && t.key.length <= 500 ? [t.key] : []))].slice(0, 2e3),
+        targetState: snapshots ? {
+          key,
+          mounted: mounted.length,
+          visible: visible.length,
+          inViewport: inViewport.filter((t) => t.key === key).length,
+          attributes: [...new Set(attributes)].slice(0, 8)
+        } : void 0
+      };
+    }, goal), 1500, "\u8BCD\u6761\u8BCA\u65AD\u8D85\u65F6");
+    const visibleKeys = relatedKeys(keys.filter((key) => this.options.sourceTexts?.has(key) ?? true), goal);
+    if (!step || !("locator" in step) || !step.locator) return { visibleKeys, targetState };
+    const locatorState = await bounded(this.buildLocator(page, step.locator).evaluateAll((nodes) => ({
+      matches: nodes.length,
+      visible: nodes.filter((node) => node.checkVisibility({ visibilityProperty: true })).length,
+      disabled: nodes.filter((node) => node.matches(":disabled,[aria-disabled=true]")).length
+    })), 500, "\u63A7\u4EF6\u8BCA\u65AD\u8D85\u65F6").catch(() => void 0);
+    return { visibleKeys, targetState, locatorState };
+  }
   async executePlan(rawPlan, source = "agent", onCheckpoint) {
     const plan = parseTriggerPlan(rawPlan);
     const executingPage = this.activePage;
@@ -104233,10 +104481,30 @@ var BrowserCollector = class {
     let clipboard;
     let releaseTimer;
     let timer;
-    const deadlineMs = this.options.planTimeoutMs ?? 9e4;
+    const headers = plan.steps.filter((step) => step.type === "stage");
+    const { timeoutMs: deadlineMs, blockUnmockedWrites, usesAxios } = planSettings(plan, this.options.planTimeoutMs);
+    const scenario = new PlanScenario(
+      plan.mocks,
+      new Set(plan.steps.flatMap((step) => step.type === "waitForMockPending" ? [step.id] : [])),
+      blockUnmockedWrites,
+      true
+    );
+    let detachAxios;
+    if (headers[0]) scenario.enter(headers[0]);
+    let stageStart = 0;
+    const isFinalStage = () => scenario.stageId === headers.at(-1)?.id;
     const finishBy = Date.now() + deadlineMs - Math.min(this.stepTimeout(), deadlineMs / 4);
+    let closingPage;
+    const assertActive = () => {
+      if (closingPage || this.scenario !== scenario) throw new CollectorError("plan_deadline", "\u8BA1\u5212\u5DF2\u7EC8\u6B62");
+      this.assertNoBlockedWrite();
+    };
     const collectSiblings = async () => {
-      if (onCheckpoint && Date.now() < finishBy) await onCheckpoint(finishBy);
+      assertActive();
+      const now = Date.now();
+      const remaining = Math.max(1, headers.length - scenario.completedStages.length);
+      if (onCheckpoint && now < finishBy) await onCheckpoint(now + (finishBy - now) / remaining);
+      assertActive();
     };
     let failedStep = { index: 0, type: "open" };
     let heldPoint;
@@ -104245,16 +104513,24 @@ var BrowserCollector = class {
     let lastWait;
     let pendingRequest;
     let frameRequest;
-    let closingPage;
     const finalInteraction = plan.steps.findLastIndex((step) => step.type !== "capture" && !(step.type === "waitForKey" && step.key === plan.targetKey));
+    const requireMocks = async () => {
+      const grace = Date.now() + 1e3;
+      while (scenario.active.some((entry) => !entry.rule.optional && !entry.count && (entry.pending.size || Date.now() < grace))) {
+        assertActive();
+        await executingPage.waitForTimeout(50);
+      }
+      if (!scenario.ready) throw this.mockFailure();
+    };
     const checkpoint = async (primary, pending, located) => {
       this.assertSameOrigin(executingPage);
+      assertActive();
       if (pending) {
         if (pending.state !== "pending" || this.rules.some(({ rule, count }) => !rule.optional && !count && rule.id !== pending.id)) {
           throw new CollectorError("mock_not_matched", `Mock ${pending.id} \u5DF2\u7ED3\u675F\u6216\u5176\u4ED6\u5FC5\u9700 Mock \u5C1A\u672A\u547D\u4E2D\uFF0C\u8BF7\u68C0\u67E5\u8BF7\u6C42\u987A\u5E8F\u548C delayMs`);
         }
-      } else if (!this.requiredMocksReady()) return;
-      if (primary && !primaryFrame) {
+      } else if (!this.scenario.ready) return;
+      if (primary && isFinalStage() && !primaryFrame) {
         const target = located?.markerId && located.key === plan.targetKey ? located : (await this.captureVisibleTargets([plan.targetKey], executingPage))[0];
         if (target) {
           primaryFrame = await this.renderFrame(target, source, plan, !!pending);
@@ -104280,9 +104556,12 @@ var BrowserCollector = class {
       await executingPage.waitForTimeout(50);
       await probe2(primary);
     };
-    this.requests = [];
     const execution = (async () => {
-      this.setMockRules(plan.mocks, new Set(plan.steps.flatMap((step) => step.type === "waitForMockPending" ? [step.id] : [])));
+      this.useScenario(scenario);
+      if (usesAxios) {
+        detachAxios = await attachAxiosMocks(executingPage, new URL(this.options.baseUrl).origin, scenario);
+        assertActive();
+      }
       if (clipboardStep >= 0) {
         this.assertSameOrigin(executingPage);
         failedStep = { index: clipboardStep + 1, type: plan.steps[clipboardStep].type };
@@ -104290,20 +104569,38 @@ var BrowserCollector = class {
         await clipboard.begin();
         failedStep = { index: 0, type: "open" };
       }
-      const first = plan.steps[0];
-      const startsOnRoute = first?.type === "goto" && first.path === plan.route;
+      const firstIndex = headers.length ? 1 : 0;
+      const first = plan.steps[firstIndex];
+      const navigation = plan.steps.slice(firstIndex).find((step) => step.type !== "setClipboard");
+      const startsOnRoute = navigation?.type === "goto" && navigation.path === plan.route;
       let opened = false;
-      if (plan.route && !startsOnRoute && (this.refreshOnNextOpen || !sameRouteUrl(executingPage.url(), plan.route, this.options))) {
-        await this.open(plan.route);
+      const route = plan.route ?? (usesAxios && navigation?.type !== "goto" ? this.isBlank() ? "/" : executingPage.url() : void 0);
+      if (route && !startsOnRoute && (this.refreshOnNextOpen || !sameRouteUrl(executingPage.url(), route, this.options))) {
+        await this.open(route);
         opened = true;
       }
       for (const [index2, step] of plan.steps.entries()) {
+        if (index2 < firstIndex) continue;
+        assertActive();
         failedStep = { index: index2 + 1, type: step.type };
         if (opened && step === first && step.type === "reload") continue;
         this.assertSameOrigin();
         switch (step.type) {
+          case "stage": {
+            await requireMocks();
+            const inFlight = scenario.pendingAtBoundary();
+            while (inFlight.some((request) => request.state === "pending")) {
+              assertActive();
+              await executingPage.waitForTimeout(25);
+            }
+            if (plan.steps[index2 - 1]?.type !== "capture") await collectSiblings();
+            assertActive();
+            scenario.enter(step);
+            stageStart = index2;
+            break;
+          }
           case "goto": {
-            if (index2 > 0 && plan.steps.slice(0, index2).every((s) => s.type === "setClipboard")) this.refreshOnNextOpen = true;
+            if (index2 > firstIndex && step === navigation) this.refreshOnNextOpen = true;
             await this.open(step.path);
             break;
           }
@@ -104381,12 +104678,13 @@ var BrowserCollector = class {
             await performGesture(executingPage, step, (spec) => this.locator(spec), this.stepTimeout(step.timeoutMs));
             break;
           case "waitForLocator":
-            await this.locator(step.locator).waitFor({ state: "visible", timeout: this.stepTimeout(step.timeoutMs) });
+            await this.waitForLocator(step);
             break;
           case "waitForMockPending": {
             const entry = this.rules.find((item) => item.rule.id === step.id);
             const until2 = Date.now() + this.stepTimeout(step.timeoutMs);
             while (!entry.pending.size) {
+              assertActive();
               if (Date.now() >= until2) throw new CollectorError(
                 "mock_not_matched",
                 `\u672A\u53D1\u73B0\u7B49\u5F85\u54CD\u5E94\u7684 Mock ${step.id}\uFF0C\u8BF7\u68C0\u67E5\u8BF7\u6C42\u6761\u4EF6\u548C delayMs`
@@ -104400,6 +104698,7 @@ var BrowserCollector = class {
             const entry = this.rules.find((item) => item.rule.id === step.id);
             const until2 = Date.now() + this.stepTimeout(step.timeoutMs);
             while (entry.count < (step.count ?? 1) || frameRequest?.id === step.id && frameRequest.state === "pending") {
+              assertActive();
               if (frameRequest?.id === step.id && frameRequest.state === "failed") {
                 throw new CollectorError("mock_not_matched", `\u622A\u56FE\u65F6\u7684 Mock ${step.id} \u8BF7\u6C42\u672A\u5B8C\u6210`);
               }
@@ -104415,6 +104714,7 @@ var BrowserCollector = class {
           case "explore": {
             const max = Math.min(step.maxSteps ?? 16, this.options.sweep?.maxInteractions ?? 60);
             for (let round = 0; round <= max; round++) {
+              assertActive();
               const until2 = Date.now() + 10500;
               do {
                 while (this.rules.some((entry) => !entry.rule.optional && entry.pending.size && !entry.count) && Date.now() < until2) {
@@ -104422,8 +104722,8 @@ var BrowserCollector = class {
                 }
                 await this.inspectRuntimeSettled(2e3, 1200, 250);
               } while (this.rules.some((entry) => !entry.rule.optional && entry.pending.size && !entry.count) && Date.now() < until2);
-              if (this.requiredMocksReady()) {
-                if ((await this.captureVisibleTargets([plan.targetKey])).length) break;
+              if (this.scenario.ready) {
+                if (isFinalStage() && (await this.captureVisibleTargets([plan.targetKey])).length) break;
                 await collectSiblings();
               }
               if (round === max) break;
@@ -104455,6 +104755,7 @@ var BrowserCollector = class {
                 "\u672A\u547D\u4E2D\u6307\u5B9A\u7684 setTimeout\uFF0C\u8BF7\u6838\u5BF9\u89E6\u53D1\u52A8\u4F5C\u548C\u6E90\u7801\u4E2D\u7684\u5EF6\u65F6"
               );
             }
+            if (scenario.stageId && !pendingRequest && !scenario.ready) await requireMocks();
             await checkpoint(true, pendingRequest, lastWait?.index === index2 - 1 ? lastWait.target : void 0);
             pendingRequest = void 0;
             break;
@@ -104464,20 +104765,22 @@ var BrowserCollector = class {
             break;
         }
         this.assertSameOrigin();
+        assertActive();
       }
       failedStep = { index: plan.steps.length + 1, type: "capture" };
       if (primaryFrame) {
         while (frameRequest?.state === "pending") await executingPage.waitForTimeout(25);
         if (frameRequest?.state === "failed") throw new CollectorError("mock_not_matched", `\u622A\u56FE\u65F6\u7684 Mock ${frameRequest.id} \u8BF7\u6C42\u672A\u5B8C\u6210`);
-        if (!this.requiredMocksReady()) throw this.mockFailure();
+        if (!scenario.ready) throw this.mockFailure();
+        if (scenario.blockUnmockedWrites && (frameRequest || plan.steps.at(-1)?.type !== "capture")) await collectSiblings();
         return this.saveFrame(primaryFrame);
       }
       const target = await this.waitForKey(plan.targetKey, 1e4);
-      if (!this.requiredMocksReady()) {
-        const grace = Date.now() + 1e3;
-        while (this.rules.some((entry) => !entry.rule.optional && !entry.count && (entry.pending.size || Date.now() < grace))) {
-          await executingPage.waitForTimeout(50);
-        }
+      await requireMocks();
+      if (scenario.blockUnmockedWrites) {
+        const frame = await this.renderFrame(await this.liveTarget(target.key), source, plan);
+        await collectSiblings();
+        return this.saveFrame(frame);
       }
       return this.capture(target, source, plan);
     })();
@@ -104498,15 +104801,27 @@ var BrowserCollector = class {
       ]);
     } catch (error51) {
       if (!(error51 instanceof Error) || isBrowserGoneError(error51)) throw error51;
-      const cause = this.rules.length && (collectorErrorCode(error51) === "key_not_found" || error51.name === "TimeoutError" && !this.requiredMocksReady()) ? this.mockFailure(error51) : error51;
+      if (timer) clearTimeout(timer);
+      const failure = this.writeFailure() ?? error51;
+      const cause = this.rules.length && (collectorErrorCode(failure) === "key_not_found" || failure.name === "TimeoutError" && !scenario.ready) ? this.mockFailure(failure) : failure;
+      const context = !closingPage && !executingPage.isClosed() ? await this.failureContext(executingPage, plan.targetKey, plan.steps[failedStep.index - 1]).catch(() => ({})) : {};
       const details = {
         ...cause instanceof CollectorError ? cause.details : {},
         failedStep,
-        mockHits: this.mockHits(),
-        requests: this.requests
+        mockHits: scenario.hits(),
+        missingMockIds: scenario.missing,
+        requests: scenario.requests,
+        ...context,
+        ...scenario.stageId ? {
+          stageId: scenario.stageId,
+          stageStep: Math.max(0, failedStep.index - stageStart - 1),
+          completedStages: scenario.completedStages
+        } : {}
       };
       const prefix = failedStep.index === 0 ? "\u6253\u5F00\u9875\u9762" : `\u7B2C ${failedStep.index} \u6B65 ${failedStep.type}`;
-      throw new CollectorError(collectorErrorCode(cause) ?? "plan_step_failed", `${prefix}\uFF1A${cause.message}`, details);
+      const stage = scenario.stageId ? `\u9636\u6BB5 ${scenario.stageId}\uFF0C` : "";
+      const reason = blockUnmockedWrites ? browserDiagnostic(cause.message) : cause.message;
+      throw new CollectorError(collectorErrorCode(cause) ?? "plan_step_failed", `${stage}${prefix}\uFF1A${reason}`, details);
     } finally {
       if (timer) clearTimeout(timer);
       if (closingPage) await closingPage;
@@ -104524,7 +104839,10 @@ var BrowserCollector = class {
           await executingPage.context().close().catch(() => void 0);
         }
       }
-      this.requests = void 0;
+      if (scenario.blockUnmockedWrites && !executingPage.isClosed()) {
+        await executingPage.goto("about:blank", { timeout: 2e3 }).catch(() => executingPage.close().catch(() => void 0));
+      }
+      if (detachAxios) await detachAxios().catch(() => executingPage.close().catch(() => void 0));
       this.setMockRules([]);
       if (this.context && (!this.page || this.page.isClosed())) {
         try {
@@ -104611,9 +104929,9 @@ var BrowserCollector = class {
     };
     const onConsole = (entry) => {
       if (entry.type() !== "error") return;
-      const text = entry.text();
-      if (setupFailurePattern.test(text) || !diagnostic.error && /i18n|Composer|failed to (?:resolve|import|fetch dynamically imported) module/i.test(text)) {
-        diagnostic.error = browserDiagnostic(text);
+      const text2 = entry.text();
+      if (setupFailurePattern.test(text2) || !diagnostic.error && /i18n|Composer|failed to (?:resolve|import|fetch dynamically imported) module/i.test(text2)) {
+        diagnostic.error = browserDiagnostic(text2);
       }
     };
     page.on("pageerror", onPageError);
@@ -105168,7 +105486,8 @@ var BrowserCollector = class {
   }
   /** Capture by key only: caller-provided rectangles/text are never evidence. */
   async capture(target, source = "deterministic", plan) {
-    if (!this.requiredMocksReady()) throw this.mockFailure();
+    this.assertNoBlockedWrite();
+    if (!this.scenario.ready) throw this.mockFailure();
     return this.saveFrame(await this.renderFrame(await this.liveTarget(target.key), source, plan));
   }
   async captureDeterministic(key) {
@@ -105297,7 +105616,7 @@ var BrowserCollector = class {
     const config2 = this.options.sweep;
     if (config2?.enabled === false || config2?.interactionEnabled === false) return false;
     this.assertSameOrigin();
-    const id = randomUUID6();
+    const id = randomUUID23();
     const page = this.activePage;
     const action = await bounded(nextInteraction(page, id, {
       ...config2,
@@ -105510,7 +105829,8 @@ var BrowserCollector = class {
     );
   }
   async saveFrame({ evidence, screenshot }) {
-    const temporaryPath = resolve11(this.options.artifactDir, `${randomUUID6()}.tmp.png`);
+    this.assertNoBlockedWrite();
+    const temporaryPath = resolve11(this.options.artifactDir, `${randomUUID23()}.tmp.png`);
     try {
       await writeFile5(temporaryPath, screenshot, { flag: "wx" });
       await rename3(temporaryPath, evidence.screenshotPath);
@@ -105519,7 +105839,9 @@ var BrowserCollector = class {
       const existing = await readFile11(evidence.screenshotPath).catch(() => void 0);
       if (!existing?.equals(screenshot)) throw error51;
     }
-    if (this.rules.length) evidence.mockHits = this.mockHits();
+    const hits = this.scenario.hits();
+    if (hits.length) evidence.mockHits = hits;
+    if (this.scenario.stageId) evidence.stageId = this.scenario.stageId;
     return evidence;
   }
   async listenAndCapture(key, timeoutMs = 30 * 6e4) {
@@ -105531,6 +105853,7 @@ var BrowserCollector = class {
 // src/service-client.ts
 import { readFile as readFile12 } from "fs/promises";
 import { join as join10, resolve as resolve12 } from "path";
+var maxJsonBytes = 2e6;
 var serviceDescriptorPath = (projectRoot) => join10(resolveStateRoot(resolve12(projectRoot)), "service.json");
 async function readServiceDescriptor(projectRoot) {
   try {
@@ -105585,6 +105908,59 @@ import { fileURLToPath, pathToFileURL } from "url";
 // ../vite-vue/dist/key-plugin.js
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "fs";
 import path6 from "path";
+
+// ../vite-vue/dist/axios-facade.js
+var axiosFacade = `
+import axios from 'axios'
+export * from 'axios'
+export default axios
+
+const reply = globalThis.__COLLECT_I18N_AXIOS__
+if (typeof window !== 'undefined' && window === window.top && typeof reply === 'function') {
+  const installed = new WeakSet()
+  function install(client) {
+    if (!client?.interceptors?.request || !client.getUri || installed.has(client)) return client
+    installed.add(client)
+    if (typeof client.create === 'function') {
+      const create = client.create
+      client.create = function (...args) { return install(create.apply(this, args)) }
+    }
+    client.interceptors.request.use(config => {
+      const original = config.adapter
+      if (typeof original !== 'function') return config
+      config.adapter = async function (request) {
+        const url = new URL(client.getUri(request), location.href)
+        url.hash = ''
+        url.username = ''
+        url.password = ''
+        const result = await reply('request', {
+          url: url.href, method: String(request.method || 'GET').toUpperCase(),
+          contentType: request.headers?.get?.('Content-Type') || request.headers?.['Content-Type'],
+          data: typeof request.data === 'string' ? request.data : undefined,
+        })
+        request.adapter = original
+        if (result === 'pass') return original(request)
+        if (!result || result === 'blocked') throw new Error('Collector blocked an unmatched adapter request')
+        const cancelled = request.signal?.aborted || !!request.cancelToken?.reason
+        const response = {
+          data: result.data, status: result.status, statusText: '',
+          headers: result.headers || { 'content-type': 'application/json' },
+          config: request, request: {},
+        }
+        if (!await reply('finish', result.ticket, !cancelled)) throw new Error('Collector adapter request expired')
+        if (!request.validateStatus || request.validateStatus(result.status)) return response
+        const message = 'Request failed with status code ' + result.status
+        const code = result.status >= 500 ? 'ERR_BAD_RESPONSE' : 'ERR_BAD_REQUEST'
+        if (axios.AxiosError) throw new axios.AxiosError(message, code, request, response.request, response)
+        throw Object.assign(new Error(message), { isAxiosError: true, config: request, response, code })
+      }
+      return config
+    }, undefined, { synchronous: true })
+    return client
+  }
+  install(axios)
+}
+`;
 
 // ../vite-vue/dist/reuse.js
 import { createHmac, randomBytes, timingSafeEqual } from "crypto";
@@ -105643,6 +106019,7 @@ async function verifyExistingViteServer(root, origin) {
 
 // ../vite-vue/dist/key-plugin.js
 var FACADE = "\0virtual:collect-i18n/vue-i18n";
+var AXIOS_FACADE = "\0virtual:collect-i18n/axios";
 var RUNTIME = "virtual:collect-i18n/runtime";
 var BOOTSTRAP_ID = "virtual:collect-i18n/key-bootstrap";
 var RESOLVED_BOOTSTRAP_ID = `\0${BOOTSTRAP_ID}`;
@@ -105681,14 +106058,17 @@ function collectI18nKeyPlugin(options) {
           return "\0" + RUNTIME;
         if (!automatic && id === BOOTSTRAP_ID)
           return RESOLVED_BOOTSTRAP_ID;
-        if (id !== "vue-i18n" || !importer || importer === FACADE || resolveOptions.ssr)
+        if (!importer || resolveOptions.ssr || "scan" in resolveOptions && resolveOptions.scan)
           return;
-        if ("scan" in resolveOptions && resolveOptions.scan)
-          return;
-        return FACADE;
+        if (id === "axios" && importer !== AXIOS_FACADE)
+          return AXIOS_FACADE;
+        if (id === "vue-i18n" && importer !== FACADE)
+          return FACADE;
       }
     },
     load(id) {
+      if (id === AXIOS_FACADE)
+        return axiosFacade;
       if (runtimeFile && id === "\0" + RUNTIME) {
         return readFileSync2(runtimeFile, "utf8").replace(/^\/\/# sourceMappingURL=.*$/m, "");
       }
@@ -106887,18 +107267,43 @@ async function interactionPlans(options, targetKey, allowMany = false) {
   })];
 }
 function hasInitialNavigation(plan) {
-  return Boolean(plan.route) || plan.steps.find((step) => step.type !== "setClipboard")?.type === "goto";
+  const actions = plan.steps[0]?.type === "stage" ? plan.steps.slice(1) : plan.steps;
+  return Boolean(plan.route) || actions.find((step) => step.type !== "setClipboard")?.type === "goto";
 }
 function withTaskRoute(plan, task) {
   if (hasInitialNavigation(plan)) return plan;
   return { ...plan, route: preferredAgentRoute(task) ?? "/" };
 }
-function prepareRunPlans(store, sessionId, plans) {
-  const batch = plans.map((plan) => {
-    const task = store.taskByKey(sessionId, plan.targetKey);
-    if (!task) throw new Error(`\u4EA4\u4E92\u8BA1\u5212\u7684\u8BCD\u6761\u4E0D\u5728\u4F1A\u8BDD\u8303\u56F4\u5185\uFF1A${plan.targetKey}`);
-    return { id: task.id, initialStatus: task.status, plan: withTaskRoute(plan, task) };
+function validateRunPlans(store, sessionId, plans) {
+  return plans.map((raw) => {
+    const task = store.taskByKey(sessionId, raw.targetKey);
+    if (!task) throw new Error(`\u4EA4\u4E92\u8BA1\u5212\u7684\u8BCD\u6761\u4E0D\u5728\u4F1A\u8BDD\u8303\u56F4\u5185\uFF1A${raw.targetKey}`);
+    const plan = withTaskRoute(raw, task);
+    const bytes = Math.max(
+      Buffer.byteLength(JSON.stringify({ taskId: task.id, plan })),
+      Buffer.byteLength(JSON.stringify({ sessionId, keyPath: task.keyPath, plan }))
+    );
+    if (bytes > maxJsonBytes) throw new Error(`\u8BCD\u6761 ${plan.targetKey} \u7684\u8BA1\u5212\u8D85\u8FC7 ${maxJsonBytes} \u5B57\u8282\uFF0C\u8BF7\u7F29\u51CF Mock \u6570\u636E\u6216\u62C6\u5206\u8BA1\u5212`);
+    return { id: task.id, initialStatus: task.status, plan };
   });
+}
+function previewRunPlans(store, sessionId, plans) {
+  return validateRunPlans(store, sessionId, plans).map(({ plan, initialStatus }) => {
+    const stages = plan.steps.flatMap((step, i) => step.type === "stage" ? [{ id: step.id, index: i + 1, requiredMockIds: step.mocks.filter((m) => !m.optional).map((m) => m.id) }] : []);
+    return {
+      targetKey: plan.targetKey,
+      initialStatus,
+      skip: ["captured", "skipped"].includes(initialStatus),
+      ...planSettings(plan),
+      steps: plan.steps.length,
+      stages,
+      requiredMockIds: plan.mocks.filter((m) => !m.optional).map((m) => m.id),
+      captureSteps: plan.steps.flatMap((step, i) => step.type === "capture" ? [i + 1] : [])
+    };
+  });
+}
+function prepareRunPlans(store, sessionId, plans) {
+  const batch = validateRunPlans(store, sessionId, plans);
   return batch.map((item) => ({ ...item, planFile: archivePlan(store, sessionId, item.plan) }));
 }
 function finishBatch(store, sessionId, batch, results, startedAt) {
@@ -106914,7 +107319,13 @@ function finishBatch(store, sessionId, batch, results, startedAt) {
     executed: Boolean(item.error || item.status === "captured" && item.planFile),
     finalStatus: statuses.get(item.keyPath)
   }));
+  const gained = /* @__PURE__ */ new Set();
+  for (const item of attempts) {
+    if (item.executed && item.status === "captured") gained.add(item.keyPath);
+    for (const key of item.additionalKeys ?? []) if (statuses.get(key) === "captured") gained.add(key);
+  }
   const summary = {
+    newCaptures: gained.size,
     plans: batch.length,
     targets: targets.length,
     executed: attempts.filter((item) => item.executed).length,
@@ -106961,7 +107372,11 @@ async function executeRunPlans(store, projectRoot, sessionId, batch, options = {
         planFile,
         status: store.task(id).status,
         error: error51 instanceof Error ? error51.message : String(error51),
-        ...error51 instanceof ServicePlanError ? { code: error51.code, details: error51.details } : {}
+        ...error51 instanceof ServicePlanError ? {
+          code: error51.code,
+          details: error51.details,
+          additionalKeys: Array.isArray(error51.details.additionalKeys) ? error51.details.additionalKeys : void 0
+        } : {}
       });
     }
   }
@@ -107127,21 +107542,17 @@ async function resolveStateFile(projectRoot, input, mustExist) {
   return candidate;
 }
 async function bodyJson(request) {
-  const chunks = [];
-  for await (const chunk of request) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-    if (chunks.reduce((sum, value) => sum + value.length, 0) > 2e6) throw new Error("Request body is too large");
-  }
-  if (chunks.length === 0) return {};
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  const data = await bodyBuffer(request, maxJsonBytes, "Request body is too large");
+  if (!data.length) return {};
+  return JSON.parse(data.toString("utf8"));
 }
-async function bodyBuffer(request, limit = 100 * 1024 * 1024) {
+async function bodyBuffer(request, limit = 100 * 1024 * 1024, tooLarge = "Uploaded workbook is too large") {
   const chunks = [];
   let length = 0;
   for await (const chunk of request) {
     const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     length += value.length;
-    if (length > limit) throw new Error("Uploaded workbook is too large");
+    if (length > limit) throw new Error(tooLarge);
     chunks.push(value);
   }
   return Buffer.concat(chunks);
@@ -107303,11 +107714,39 @@ var LocalService = class {
     this.http = createHttpServer((request, response) => {
       void this.route(request, response).catch((error51) => {
         if (error51 instanceof CollectorError && error51.details.failedStep) {
-          const { failedStep, mockHits, requests } = error51.details;
+          const {
+            failedStep,
+            mockHits,
+            requests,
+            stageId,
+            stageStep,
+            completedStages,
+            missingMockIds,
+            blockedWrite,
+            visibleKeys,
+            targetState,
+            locatorState,
+            additionalKeys,
+            deadlineMs
+          } = error51.details;
           sendJson(response, 422, { ok: false, error: {
             code: error51.code,
             message: describeFailure(error51),
-            details: { failedStep, mockHits, requests }
+            details: {
+              failedStep,
+              mockHits,
+              requests,
+              stageId,
+              stageStep,
+              completedStages,
+              missingMockIds,
+              blockedWrite,
+              visibleKeys,
+              targetState,
+              locatorState,
+              additionalKeys,
+              deadlineMs
+            }
           } });
         } else {
           sendJson(response, 500, { ok: false, error: { code: "service_error", message: error51 instanceof Error ? error51.message : String(error51) } });
@@ -107825,7 +108264,7 @@ var LocalService = class {
         };
         const evidence2 = await collector.executePlan(plan, "agent", captureCheckpoint);
         const evidenceId2 = store.addEvidence(taskId, evidence2);
-        await captureCheckpoint(void 0, evidence2.mockHits);
+        if (!planSettings(plan).blockUnmockedWrites) await captureCheckpoint(void 0, evidence2.mockHits);
         return { evidence: evidence2, evidenceId: evidenceId2 };
       }, 0));
       this.recordRouteCapture(task.sessionId, task.keyPath, 1 + additionalEvidence.length);
@@ -107835,7 +108274,10 @@ var LocalService = class {
       const failure = describeFailure(error51);
       store.markTask(taskId, next, failure, ["running"]);
       this.recordRouteCapture(task.sessionId, task.keyPath, additionalEvidence.length);
-      if (error51 instanceof CollectorError && error51.details.failedStep) throw error51;
+      if (error51 instanceof CollectorError && error51.details.failedStep) {
+        error51.details.additionalKeys = additionalEvidence.map((item) => item.keyPath);
+        throw error51;
+      }
       throw new Error(failure);
     } finally {
       this.kickDeterministicQueue(task.sessionId);
@@ -107859,7 +108301,7 @@ var LocalService = class {
     );
     if (eligibleKeys.size === 0) return [];
     const pendingByKey = new Map(
-      store.listTaskSummaries(sessionId, ["pending", "needs_agent", "needs_manual"]).map((task) => [task.keyPath, task])
+      store.listTaskSummaries(sessionId, ["pending", "needs_agent", "needs_manual", "failed"]).map((task) => [task.keyPath, task])
     );
     const batchKeys = [...eligibleKeys].filter((key) => pendingByKey.has(key)).slice(0, 250);
     if (batchKeys.length === 0) return [];
@@ -107890,6 +108332,7 @@ var LocalService = class {
     store.startManual(task.id);
     const generation = ++this.manualGeneration;
     this.manualActive = true;
+    const additionalEvidence = [];
     try {
       return await this.exclusive(() => this.withBrowser(sessionId, async (collector) => {
         if (generation !== this.manualGeneration) throw new Error("\u624B\u52A8\u91C7\u96C6\u5DF2\u5207\u6362\u5230\u5176\u4ED6\u4EFB\u52A1");
@@ -107899,23 +108342,32 @@ var LocalService = class {
             const route = preferredAgentRoute(task) ?? "/";
             if (plan) manualPlan = { ...plan, route };
             else await collector.open(route);
-          } else if (plan?.mocks.length && ["waitForKey", "waitForMock", "waitForMockPending", "waitForLocator", "explore"].includes(plan.steps[0].type)) {
-            manualPlan = { ...plan, route: collector.activePage.url() };
+          } else if (plan) {
+            const header = plan.steps[0]?.type === "stage" ? plan.steps[0] : void 0;
+            const first = plan.steps[header ? 1 : 0];
+            const needsData = plan.mocks.length || header?.mocks.length;
+            if (needsData && ["waitForKey", "waitForMock", "waitForMockPending", "waitForLocator", "explore"].includes(first.type)) {
+              manualPlan = { ...plan, route: collector.activePage.url() };
+            }
           }
         }
-        const additionalEvidence = [];
         const evidence = manualPlan ? await collector.executePlan(manualPlan, "manual", async (finishBy) => {
           additionalEvidence.push(...await this.manualBatch(sessionId, keyPath, generation, collector, void 0, finishBy));
         }) : await collector.listenAndCapture(keyPath, 5e3);
         if (generation !== this.manualGeneration) throw new Error("\u624B\u52A8\u91C7\u96C6\u5DF2\u5207\u6362\u5230\u5176\u4ED6\u4EFB\u52A1");
         const evidenceId = store.addEvidence(task.id, evidence);
-        additionalEvidence.push(...await this.manualBatch(sessionId, keyPath, generation, collector, evidence.mockHits));
+        if (!manualPlan || !planSettings(manualPlan).blockUnmockedWrites) {
+          additionalEvidence.push(...await this.manualBatch(sessionId, keyPath, generation, collector, evidence.mockHits));
+        }
         return { taskId: task.id, keyPath, captured: true, evidenceId, evidence, additionalEvidence };
       }, 0));
     } catch (error51) {
       const reason = describeFailure(error51);
       if (generation === this.manualGeneration) store.markTask(task.id, "needs_manual", reason, ["needs_manual"]);
-      if (error51 instanceof CollectorError && error51.details.failedStep) throw error51;
+      if (error51 instanceof CollectorError && error51.details.failedStep) {
+        error51.details.additionalKeys = additionalEvidence.map((item) => item.keyPath);
+        throw error51;
+      }
       throw new Error(reason);
     } finally {
       if (generation === this.manualGeneration) {
@@ -109016,12 +109468,17 @@ program2.command("status").description("\u67E5\u8BE2\u5F53\u524D\u91C7\u96C6\u8F
   store.close();
   output(command, "status", status);
 });
-program2.command("capture").description("\u5728\u5DF2\u6709\u4F1A\u8BDD\u4E2D\u4F9D\u6B21\u8865\u91C7\u6307\u5B9A\u8BA1\u5212\uFF0C\u81EA\u52A8\u8DF3\u8FC7\u5DF2\u91C7\u96C6\u8BCD\u6761\uFF0C\u4E0D\u91CD\u590D\u5BFC\u51FA").requiredOption("--session <id>", "\u9700\u8981\u8865\u91C7\u7684\u4F1A\u8BDD").requiredOption("--plan-file <file>", "\u5355\u4E2A TriggerPlan \u6216\u6709\u5E8F\u6570\u7EC4\uFF0C- \u8868\u793A\u6807\u51C6\u8F93\u5165").option("--summary", "\u4EC5\u8FD4\u56DE\u6279\u6B21\u8BA1\u6570\u3001\u524D 20 \u4E2A\u672A\u5B8C\u6210\u76EE\u6807\u53CA\u5B8C\u6574\u62A5\u544A\u8DEF\u5F84").option("--foreground", "\u65E0\u73B0\u6709\u670D\u52A1\u65F6\u5728\u5F53\u524D\u8FDB\u7A0B\u8865\u91C7\uFF0C\u7ED3\u675F\u5373\u91CA\u653E\u7AEF\u53E3").action(async (options, command) => {
+program2.command("capture").description("\u5728\u5DF2\u6709\u4F1A\u8BDD\u4E2D\u4F9D\u6B21\u8865\u91C7\u6307\u5B9A\u8BA1\u5212\uFF0C\u81EA\u52A8\u8DF3\u8FC7\u5DF2\u91C7\u96C6\u8BCD\u6761\uFF0C\u4E0D\u91CD\u590D\u5BFC\u51FA").requiredOption("--session <id>", "\u9700\u8981\u8865\u91C7\u7684\u4F1A\u8BDD").requiredOption("--plan-file <file>", "\u5355\u4E2A TriggerPlan \u6216\u6709\u5E8F\u6570\u7EC4\uFF0C- \u8868\u793A\u6807\u51C6\u8F93\u5165").option("--dry-run", "\u53EA\u6821\u9A8C\u8BA1\u5212\u548C\u8303\u56F4\uFF0C\u9884\u89C8\u9636\u6BB5\u3001\u6B65\u6570\u53CA\u5FC5\u9700 Mock\uFF0C\u4E0D\u542F\u52A8\u6D4F\u89C8\u5668\u6216\u6D88\u8017\u5C1D\u8BD5\u6B21\u6570").option("--summary", "\u4EC5\u8FD4\u56DE\u6279\u6B21\u8BA1\u6570\u3001\u524D 20 \u4E2A\u672A\u5B8C\u6210\u76EE\u6807\u53CA\u5B8C\u6574\u62A5\u544A\u8DEF\u5F84").option("--foreground", "\u65E0\u73B0\u6709\u670D\u52A1\u65F6\u5728\u5F53\u524D\u8FDB\u7A0B\u8865\u91C7\uFF0C\u7ED3\u675F\u5373\u91CA\u653E\u7AEF\u53E3").action(async (options, command) => {
   const projectRoot = projectOf(command);
   const plans = await interactionPlans(options, void 0, true);
   process.chdir(projectRoot);
   const store = await StateStore.open(projectRoot);
   try {
+    if (options.dryRun) {
+      const preview = previewRunPlans(store, options.session, plans);
+      output(command, "capture", { sessionId: options.session, dryRun: true, plans: preview });
+      return;
+    }
     const batch = prepareRunPlans(store, options.session, plans);
     const foreground = batch.some((item) => !["captured", "skipped"].includes(item.initialStatus)) ? await ensureBatchService(projectRoot, options.session, options.foreground) : void 0;
     let execution;
@@ -109128,10 +109585,11 @@ agent.command("next").requiredOption("--session <id>").action(async (options, co
     guidance: task || remainingKeys?.length ? [
       "\u5168\u529B\u81EA\u52A8\u91C7\u96C6\u8303\u56F4\u5185\u7684\u6BCF\u4E2A\u8BCD\u6761\u3002\u9075\u5B88\u7528\u6237\u6307\u5B9A\u7684\u622A\u6B62\u65F6\u95F4\u548C\u505C\u6B62\u8981\u6C42\uFF0C\u4E0D\u8D8A\u6743\u3001\u4E0D\u89E6\u53D1\u771F\u5B9E\u5199\u5165\u3002",
       task ? "\u7ED3\u5408 locations \u8FFD\u8E2A\u5165\u53E3\u548C\u6E32\u67D3\u6761\u4EF6\uFF0C\u7528 agent execute --plan-file \u6267\u884C\u8BA1\u5212\u3002" : `${deadlineReached ? "\u672C\u8F6E\u5DE5\u5177\u65F6\u9650\u5DF2\u5230" : "Agent \u961F\u5217\u5DF2\u7A7A"}\uFF0C\u4ECD\u6709\u8BCD\u6761\u672A\u91C7\u96C6\u3002\u82E5\u7528\u6237\u672A\u8981\u6C42\u505C\u6B62\u4E14\u672A\u5230\u7528\u6237\u786C\u622A\u6B62\uFF0C\u6838\u5BF9 status\uFF0C\u7B49\u81EA\u52A8\u4EFB\u52A1\u7ED3\u675F\u540E\u5728\u539F\u4F1A\u8BDD\u6309 remainingKeys \u9010\u6761\u7528 manual capture --session <id> --key <key> --plan-file <file> \u8865\u91C7\u3002`,
-      "\u6309\u63A5\u53E3\u7ED3\u6784\u5206\u6279\u6784\u9020 mocks\uFF0C\u62C6\u89E3\u590D\u6742\u8DEF\u5F84\uFF0C\u7528 explore\u3001waitForLocator\u3001drag\u3001wheel\u3001clickAt \u9010\u5C42\u8FDB\u5165\u3002\u62D6\u52A8\u4E2D\u624D\u663E\u793A\u7684\u63D0\u793A\u7528 mouseDown \u2192 mouseMove \u2192 waitForKey \u2192 capture \u2192 mouseUp\uFF0C\u622A\u56FE\u540E\u518D\u677E\u624B\u3002",
+      "\u4ECE artifacts.manifest \u7684\u5168\u90E8 remainingKeys \u6309\u5165\u53E3\u548C\u6570\u636E\u6761\u4EF6\u5206\u7EC4\uFF0C\u9009\u62E9\u4ECD\u7F3A\u56FE\u7684\u6DF1\u5C42\u76EE\u6807\u3002\u6570\u5341\u6B65\u8DEF\u5F84\u7528 stage \u8FDE\u7EED\u6267\u884C\uFF0C\u5148\u7528 capture --session <id> --dry-run --plan-file - \u9884\u68C0\uFF0C\u518D\u53BB\u6389 --dry-run \u6279\u91CF\u6267\u884C\u3002\u6BCF\u9636\u6BB5\u53EA\u653E\u672C\u6BB5\u89E6\u53D1\u7684 mocks\uFF0C\u5207\u6362\u524D\u91C7\u540C\u5C4F\u8BCD\u6761\uFF0C\u4E3B\u76EE\u6807\u5728\u672B\u6BB5\u91C7\u96C6\u3002\u5206\u9636\u6BB5\u8BA1\u5212\u4F1A\u62E6\u622A\u9875\u9762\u4E0A\u672A\u5339\u914D\u7684 HTTP \u5199\u8BF7\u6C42\u3002",
+      "\u5148\u68C0\u67E5\u8BF7\u6C42\u5C01\u88C5\u3002\u6D4F\u89C8\u5668\u7F51\u7EDC\u7528\u9ED8\u8BA4 http\uFF0C\u51FD\u6570\u5F0F Axios \u9002\u914D\u5668\u7528 transport=axios \u5E76\u6307\u5B9A method\uFF0C\u7EAF\u672C\u5730\u72B6\u6001\u8981\u6309\u7EC4\u4EF6\u5B9E\u9645\u4E8B\u4EF6\u64CD\u4F5C\u3002\u6309\u63A5\u53E3\u7ED3\u6784\u5206\u6279\u6784\u9020 mocks\uFF0C\u62C6\u89E3\u590D\u6742\u8DEF\u5F84\uFF0C\u7528 explore\u3001waitForLocator\u3001drag\u3001wheel\u3001clickAt \u9010\u5C42\u8FDB\u5165\u3002\u62D6\u52A8\u4E2D\u624D\u663E\u793A\u7684\u63D0\u793A\u7528 mouseDown \u2192 mouseMove \u2192 waitForKey \u2192 capture \u2192 mouseUp\uFF0C\u622A\u56FE\u540E\u518D\u677E\u624B\u3002",
       "\u60AC\u505C\u3001\u5F39\u7A97\u3001\u7126\u70B9\u548C\u77ED\u6682\u63D0\u793A\u5728\u6D88\u5931\u524D\u7528 waitForKey \u2192 capture \u4FDD\u5B58\u4E3B\u56FE\u3002\u53EF\u914D\u5BF9\u4F7F\u7528 focus/blur\u3001keyDown/keyUp\u3002\u52A0\u8F7D\u6587\u6848\u7528\u5EF6\u8FDF Mock \u914D\u5408 waitForMockPending \u2192 waitForKey \u2192 capture \u2192 waitForMock\u3002",
       "\u526A\u8D34\u677F\u573A\u666F\u7528 setClipboard \u9884\u7F6E\u8131\u654F\u6587\u672C\u6216\u5BCC\u6587\u672C\uFF0Cpaste \u89E6\u53D1\u771F\u5B9E\u7C98\u8D34\u3002\u53EF\u7528 copy \u6216\u70B9\u51FB\u9875\u9762\u590D\u5236\u6309\u94AE\uFF0C\u518D\u7528 waitForClipboard \u7B49\u5F85\u590D\u5236\u5B8C\u6210\u3002\u540C\u4E00\u8BA1\u5212\u5185\u5B8C\u6210\u590D\u5236\u548C\u7C98\u8D34\uFF0C\u63D0\u793A\u51FA\u73B0\u540E\u7ACB\u5373 capture\u3002",
-      "\u5931\u8D25\u65F6\u68C0\u67E5 details.failedStep\u3001requests\u3001mockHits\uFF0C\u4FEE\u6B63\u6570\u636E\u6216\u8DEF\u5F84\u540E\u91CD\u8BD5\u3002\u53EA\u8BA4\u53EF\u771F\u5B9E\u53EF\u89C1\u7684\u4E2D\u6587\u76EE\u6807 Marker\u3002\u4EC5\u5728\u786E\u5B9E\u53D7\u963B\u6216\u7528\u6237\u8981\u6C42\u505C\u6B62\u3001\u622A\u6B62\u65F6\uFF0C\u9010\u6761\u8BF4\u660E\u5DF2\u5C1D\u8BD5\u7684\u65B9\u6CD5\u3001\u5931\u8D25\u4F9D\u636E\u548C\u6240\u7F3A\u6761\u4EF6\u3002"
+      "\u68C0\u67E5 batch.newCaptures \u548C\u6574\u4E2A\u4F1A\u8BDD\u5269\u4F59\u8BCD\u6761\u3002\u5931\u8D25\u65F6\u7528 details.stageId\u3001failedStep\u3001missingMockIds\u3001requests\u3001mockHits\u3001targetState\u3001visibleKeys\u3001locatorState \u5B9A\u4F4D\u7B2C\u4E00\u4E2A\u4E0D\u6EE1\u8DB3\u7684\u6761\u4EF6\uFF0C\u590D\u7528\u5DF2\u9A8C\u8BC1\u7684\u6B65\u9AA4\uFF0C\u4FEE\u6B63\u6570\u636E\u6216\u8DEF\u5F84\u540E\u91CD\u8BD5\u3002\u53EA\u8BA4\u53EF\u771F\u5B9E\u53EF\u89C1\u7684\u4E2D\u6587\u76EE\u6807 Marker\u3002\u4EC5\u5728\u786E\u5B9E\u53D7\u963B\u6216\u7528\u6237\u8981\u6C42\u505C\u6B62\u3001\u622A\u6B62\u65F6\uFF0C\u9010\u6761\u8BF4\u660E\u5DF2\u5C1D\u8BD5\u7684\u65B9\u6CD5\u3001\u5931\u8D25\u4F9D\u636E\u548C\u6240\u7F3A\u6761\u4EF6\u3002"
     ].join("") : void 0,
     task,
     routeBatch,

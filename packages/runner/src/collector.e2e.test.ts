@@ -112,6 +112,31 @@ describe('real browser Key-only collection', () => {
             start = undefined
           }
         }
+        if (location.pathname === '/polling') {
+          const timer = setInterval(async () => {
+            try {
+              const result = await fetch('/api/job').then(response => response.json())
+              if (result.status === 'DONE') {
+                clearInterval(timer)
+                document.querySelector('#dialog').hidden = false
+              }
+            } catch { /* stale poll cancelled at transition */ }
+          }, 75)
+        }
+        if (location.pathname === '/scoped') {
+          const submit = document.querySelector('[data-testid="open-dialog"]')
+          const row = document.createElement('div')
+          row.dataset.testid = "row-42"
+          submit.before(row)
+          row.append(submit)
+          row.insertAdjacentHTML('beforebegin', '<div data-testid="row-10"><button>打开</button></div>')
+          submit.disabled = true
+          const validate = document.createElement('button')
+          validate.dataset.testid = 'validate'
+          validate.textContent = '校验'
+          validate.onclick = () => setTimeout(() => submit.disabled = false, 180)
+          row.append(validate)
+        }
         if (location.hash === '#/query') {
           const opener = document.querySelector('[data-testid="open-dialog"]')
           opener.disabled = true
@@ -225,6 +250,167 @@ describe('real browser Key-only collection', () => {
     expect(await collector.activePage.getByRole('button', { name: '打开', exact: true }).count()).toBe(1)
     for (const legacy of ['occurrenceId', 'evidenceGrade', 'evidenceProof']) expect(evidence).not.toHaveProperty(legacy)
     expect(await collector.activePage.locator('[data-collect-i18n-capture-marker]').count()).toBe(0)
+  })
+
+  it('resolves a repeated control inside one row and waits for real enabled and disabled state', async () => {
+    const button = { kind: 'role', value: 'button', name: '打开' } as const
+    const scoped = { ...button, within: { kind: 'testId', value: 'row-42' } } as const
+    const base = { version: 1, targetKey: 'smoke.dialog.title', route: '/scoped' } as const
+    const first = { type: 'stage', id: '核对' } as const
+    await expect(collector.executePlan({
+      ...base, steps: [first, { type: 'click', locator: button, timeoutMs: 500 }],
+    })).rejects.toMatchObject({
+      code: 'plan_step_failed', details: {
+        stageId: '核对', stageStep: 1, completedStages: [], locatorState: { matches: 2, disabled: 1, visible: 2 },
+      },
+    })
+    expect(collector.isBlank()).toBe(true)
+    const evidence = await collector.executePlan({
+      ...base, steps: [
+        first, { type: 'waitForLocator', locator: scoped, state: 'disabled', timeoutMs: 750 },
+        { type: 'click', locator: { kind: 'testId', value: 'validate' } },
+        { type: 'waitForLocator', locator: scoped, state: 'enabled', timeoutMs: 1_000 },
+        { type: 'stage', id: 'open' }, { type: 'click', locator: scoped },
+        { type: 'waitForKey', key: 'smoke.dialog.title', timeoutMs: 1_000 },
+      ],
+    })
+    expect(evidence).toMatchObject({ stageId: 'open', key: 'smoke.dialog.title', text: '采集烟测' })
+    expect(collector.isBlank()).toBe(true)
+  })
+
+  it('starts a routed staged plan from a clean view even without initial request rules', async () => {
+    await collector.open('/')
+    await collector.activePage.getByTestId('open-dialog').click()
+    expect(await collector.activePage.locator('#dialog').isVisible()).toBe(true)
+    const result = await collector.executePlan({
+      version: 1, route: '/', targetKey: 'smoke.open',
+      steps: [
+        { type: 'stage', id: 'fresh' },
+        { type: 'waitForLocator', state: 'hidden', locator: { kind: 'css', value: '#dialog' }, timeoutMs: 800 },
+        { type: 'waitForKey', key: 'smoke.open' }, { type: 'capture' },
+      ],
+    })
+    expect(result.stageId).toBe('fresh')
+  })
+
+  it('advances a continuously polled job to its next response without waiting for network silence', async () => {
+    const url = '/api/job'
+    const result = await collector.executePlan({
+      version: 1, route: '/polling', targetKey: 'smoke.dialog.title', timeoutMs: 6_000,
+      steps: [
+        { type: 'stage', id: 'processing', mocks: [
+          { id: 'running', method: 'GET', url, delayMs: 300, body: { status: 'RUNNING' } },
+        ] },
+        { type: 'waitForMock', id: 'running', count: 2 },
+        { type: 'stage', id: 'completed', mocks: [
+          { id: 'done', method: 'GET', url, body: { status: 'DONE' } },
+        ] },
+        { type: 'waitForMock', id: 'done' }, { type: 'waitForKey', key: 'smoke.dialog.title' }, { type: 'capture' },
+      ],
+    })
+    expect(result.stageId).toBe('completed')
+    expect(result.mockHits?.[0]?.count).toBeGreaterThanOrEqual(2)
+    expect(result.mockHits?.[1]?.count).toBeGreaterThanOrEqual(1)
+  })
+
+  it.each([
+    ['missing.key', 0, 0, []],
+    ['smoke.dialog.confirm', 1, 0, ['aria-label']],
+    ['offscreen.key', 1, 1, []],
+  ] as const)('reports absent, hidden and offscreen markers for %s', async (key, mounted, visible, attributes) => {
+    await expect(collector.executePlan({
+      version: 1, route: '/', targetKey: 'smoke.dialog.title',
+      // Held inputs suppress automatic scrolling so the offscreen case stays out of view.
+      steps: [{ type: 'stage', id: 'closed' }, { type: 'keyDown', key: 'Shift' },
+        { type: 'waitForKey', key, timeoutMs: 200 }, { type: 'keyUp', key: 'Shift' }],
+    })).rejects.toMatchObject({
+      code: 'key_not_found', details: {
+        targetState: { key, mounted, visible, inViewport: 0, attributes },
+        visibleKeys: expect.arrayContaining(['smoke.open']),
+      },
+    })
+  })
+
+  it('keeps the original failure and marker diagnostics when the browser is slow to return a snapshot', async () => {
+    const page = collector.activePage
+    const evaluate = page.evaluate
+    let delayed = false
+    const slow = vi.spyOn(page, 'evaluate').mockImplementation(async (...args: unknown[]) => {
+      const result = await Reflect.apply(evaluate, page, args)
+      if (result?.targetState?.key === 'missing.slow') {
+        delayed = true
+        await new Promise(resolve => setTimeout(resolve, 650))
+      }
+      return result
+    })
+    try {
+      await expect(collector.executePlan({
+        version: 1, route: '/', targetKey: 'missing.slow',
+        steps: [{ type: 'stage', id: 'slow' }, { type: 'waitForKey', key: 'missing.slow', timeoutMs: 200 }],
+      })).rejects.toMatchObject({
+        code: 'key_not_found', details: {
+          targetState: { key: 'missing.slow', mounted: 0 }, visibleKeys: expect.arrayContaining(['smoke.open']),
+        },
+      })
+      expect(delayed).toBe(true)
+    } finally { slow.mockRestore() }
+  })
+
+  it('rejects an incomplete stage before switching data and ignores all future rules', async () => {
+    const checkpoint = vi.fn(async () => undefined)
+    const before = await readdir(artifactDir)
+    await expect(collector.executePlan({
+      version: 1, route: '/', targetKey: 'smoke.open',
+      steps: [
+        { type: 'stage', id: 'entry', mocks: [{ id: 'missing', url: '/api/no-such-query' }] },
+        { type: 'waitForKey', key: 'smoke.open' },
+        { type: 'stage', id: 'future', mocks: [{ id: 'later', url: '/api/next' }] },
+        { type: 'capture' },
+      ],
+    }, 'agent', checkpoint)).rejects.toMatchObject({
+      code: 'mock_not_matched', details: {
+        stageId: 'entry', failedStep: { index: 3, type: 'stage' }, completedStages: [],
+        visibleKeys: expect.arrayContaining(['smoke.open']), missingMockIds: ['missing'], mockHits: [{ id: 'missing', count: 0 }],
+      },
+    })
+    expect(checkpoint).not.toHaveBeenCalled()
+    expect(await readdir(artifactDir)).toEqual(before)
+  })
+
+  it('keeps a shared once rule consumed across stages and gives local overrides priority on the same URL', async () => {
+    const url = '/api/flags'
+    const route = '/#/data'
+    const evidence = await collector.executePlan({
+      version: 1, route, targetKey: 'smoke.dialog.title',
+      mocks: [
+        { id: 'shared', url, body: { enabled: false }, once: true },
+        { id: 'fallback', url, body: { enabled: false }, optional: true },
+      ],
+      steps: [
+        { type: 'stage', id: 'entry' }, { type: 'goto', path: route },
+        { type: 'waitForMock', id: 'shared' },
+        { type: 'stage', id: 'change', mocks: [{ id: 'changed', url, body: { enabled: true } }] },
+        { type: 'reload' }, { type: 'waitForMock', id: 'changed', timeoutMs: 1_000 },
+        { type: 'waitForKey', key: 'smoke.dialog.title', timeoutMs: 1_000 },
+        { type: 'stage', id: 'done' }, { type: 'capture' },
+      ],
+    })
+    expect(evidence.mockHits).toEqual([{ id: 'shared', count: 1 }, { id: 'fallback', count: 0 }, { id: 'changed', count: 1 }])
+  })
+
+  it('bounds the whole staged run, discards the primary frame on timeout and restores ordinary collection', async () => {
+    const before = await readdir(artifactDir)
+    await expect(collector.executePlan({
+      version: 1, route: '/', targetKey: 'smoke.open', timeoutMs: 1_500,
+      steps: [
+        { type: 'stage', id: 'first' }, { type: 'waitForKey', key: 'smoke.open' },
+        { type: 'stage', id: 'second' }, { type: 'capture' }, { type: 'wait', milliseconds: 3_000 },
+      ],
+    })).rejects.toMatchObject({ code: 'plan_deadline', details: { stageId: 'second', completedStages: ['first'], deadlineMs: 1_500 } })
+    expect(await readdir(artifactDir)).toEqual(before)
+    expect(collector.isBlank()).toBe(true)
+    await collector.open('/')
+    expect((await collector.captureDeterministic('smoke.open')).stageId).toBeUndefined()
   })
 
   it('loads a different hash document and drops the scenario before ordinary route reuse', async () => {

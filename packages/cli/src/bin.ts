@@ -17,7 +17,7 @@ import { hasLiveServiceLock } from "./service-lock.js";
 import { BackgroundStartError, launchBackground, removeDescriptorIfMatches } from "./background-service.js";
 import { buildServeCommand } from "./service-command.js";
 import { preferredAgentRoute, StateStore } from "./store.js";
-import { executeRunPlans, interactionPlans, prepareRunPlans, withInteractions, withTaskRoute, type InteractionOptions } from "./interactions.js";
+import { executeRunPlans, interactionPlans, prepareRunPlans, previewRunPlans, withInteractions, withTaskRoute, type InteractionOptions } from "./interactions.js";
 
 // The standalone Skill and DSH engine carry the built Studio beside bin.js.
 // Only a workspace CLI should look up the workspace's apps directory.
@@ -683,14 +683,20 @@ program.command("capture")
   .description("在已有会话中依次补采指定计划，自动跳过已采集词条，不重复导出")
   .requiredOption("--session <id>", "需要补采的会话")
   .requiredOption("--plan-file <file>", "单个 TriggerPlan 或有序数组，- 表示标准输入")
+  .option("--dry-run", "只校验计划和范围，预览阶段、步数及必需 Mock，不启动浏览器或消耗尝试次数")
   .option("--summary", "仅返回批次计数、前 20 个未完成目标及完整报告路径")
   .option("--foreground", "无现有服务时在当前进程补采，结束即释放端口")
-  .action(async (options: { session: string; planFile: string; foreground?: boolean; summary?: boolean }, command) => {
+  .action(async (options: { session: string; planFile: string; foreground?: boolean; summary?: boolean; dryRun?: boolean }, command) => {
     const projectRoot = projectOf(command);
     const plans = await interactionPlans(options, undefined, true);
     process.chdir(projectRoot);
     const store = await StateStore.open(projectRoot);
     try {
+      if (options.dryRun) {
+        const preview = previewRunPlans(store, options.session, plans);
+        output(command, "capture", { sessionId: options.session, dryRun: true, plans: preview });
+        return;
+      }
       const batch = prepareRunPlans(store, options.session, plans);
       const foreground = batch.some(item => !["captured", "skipped"].includes(item.initialStatus))
         ? await ensureBatchService(projectRoot, options.session, options.foreground) : undefined;
@@ -808,10 +814,11 @@ agent.command("next")
         task
           ? "结合 locations 追踪入口和渲染条件，用 agent execute --plan-file 执行计划。"
           : `${deadlineReached ? "本轮工具时限已到" : "Agent 队列已空"}，仍有词条未采集。若用户未要求停止且未到用户硬截止，核对 status，等自动任务结束后在原会话按 remainingKeys 逐条用 manual capture --session <id> --key <key> --plan-file <file> 补采。`,
-        "按接口结构分批构造 mocks，拆解复杂路径，用 explore、waitForLocator、drag、wheel、clickAt 逐层进入。拖动中才显示的提示用 mouseDown → mouseMove → waitForKey → capture → mouseUp，截图后再松手。",
+        "从 artifacts.manifest 的全部 remainingKeys 按入口和数据条件分组，选择仍缺图的深层目标。数十步路径用 stage 连续执行，先用 capture --session <id> --dry-run --plan-file - 预检，再去掉 --dry-run 批量执行。每阶段只放本段触发的 mocks，切换前采同屏词条，主目标在末段采集。分阶段计划会拦截页面上未匹配的 HTTP 写请求。",
+        "先检查请求封装。浏览器网络用默认 http，函数式 Axios 适配器用 transport=axios 并指定 method，纯本地状态要按组件实际事件操作。按接口结构分批构造 mocks，拆解复杂路径，用 explore、waitForLocator、drag、wheel、clickAt 逐层进入。拖动中才显示的提示用 mouseDown → mouseMove → waitForKey → capture → mouseUp，截图后再松手。",
         "悬停、弹窗、焦点和短暂提示在消失前用 waitForKey → capture 保存主图。可配对使用 focus/blur、keyDown/keyUp。加载文案用延迟 Mock 配合 waitForMockPending → waitForKey → capture → waitForMock。",
         "剪贴板场景用 setClipboard 预置脱敏文本或富文本，paste 触发真实粘贴。可用 copy 或点击页面复制按钮，再用 waitForClipboard 等待复制完成。同一计划内完成复制和粘贴，提示出现后立即 capture。",
-        "失败时检查 details.failedStep、requests、mockHits，修正数据或路径后重试。只认可真实可见的中文目标 Marker。仅在确实受阻或用户要求停止、截止时，逐条说明已尝试的方法、失败依据和所缺条件。",
+        "检查 batch.newCaptures 和整个会话剩余词条。失败时用 details.stageId、failedStep、missingMockIds、requests、mockHits、targetState、visibleKeys、locatorState 定位第一个不满足的条件，复用已验证的步骤，修正数据或路径后重试。只认可真实可见的中文目标 Marker。仅在确实受阻或用户要求停止、截止时，逐条说明已尝试的方法、失败依据和所缺条件。",
       ].join("") : undefined,
       task,
       routeBatch,

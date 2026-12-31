@@ -1,5 +1,9 @@
+import { execFileSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { parseTriggerPlan } from "./plan.js";
+import { relatedKeys } from "./plan-scenario.js";
+import { parseTriggerPlan, planSettings } from "./plan.js";
 
 describe("TriggerPlan", () => {
   it("accepts a bounded declarative plan", () => {
@@ -167,4 +171,120 @@ it("only defaults to exploration for non-empty data scenarios without explicit s
   expect(parseTriggerPlan({ ...base, mocks, steps }).steps).toEqual(steps);
   expect(() => parseTriggerPlan(base)).toThrow();
   expect(() => parseTriggerPlan({ ...base, mocks, steps: [] })).toThrow();
+});
+
+it.each(["docs/cli-reference.md", "skill/collect-i18n/references/deep-recovery.md"])(
+  "keeps the published staged example in %s executable", async file => {
+    const source = await readFile(new URL(`../../../${file}`, import.meta.url), "utf8");
+    const examples = Array.from(source.matchAll(/\x60{3}json\r?\n([\s\S]*?)\x60{3}/g), match => match[1]!)
+      .filter(block => /"type"\s*:\s*"stage"/.test(block));
+    expect(examples.length).toBeGreaterThan(0);
+    for (const example of examples) {
+      const plan = parseTriggerPlan(JSON.parse(example));
+      expect(planSettings(plan)).toMatchObject({ timeoutMs: 180_000, blockUnmockedWrites: true });
+      expect(plan.steps.at(-2)).toMatchObject({ type: "waitForKey", key: plan.targetKey });
+    }
+  },
+);
+
+it("preflights the lab recovery batch against real locale keys without launching a browser", async () => {
+  const script = fileURLToPath(new URL("../../../benchmarks/vue-i18n-1000/recovery-plans.mjs", import.meta.url));
+  const input: unknown[] = JSON.parse(execFileSync(process.execPath, [script], { encoding: "utf8" }));
+  const plans = input.map(parseTriggerPlan);
+  const targets = new Set(plans.map(plan => plan.targetKey));
+  expect(targets.size).toBe(plans.length);
+  const fallback: unknown[] = JSON.parse(execFileSync(process.execPath, [script, "--isolated-messages"], { encoding: "utf8" }));
+  const isolated = fallback.map(parseTriggerPlan);
+  expect(isolated.length).toBeGreaterThan(0);
+  expect(plans.some(plan => plan.steps.length > 40)).toBe(true);
+  expect(plans.some(plan => planSettings(plan).usesAxios)).toBe(true);
+  const keys = new Set<string>();
+  for (const plan of plans) {
+    expect(planSettings(plan).blockUnmockedWrites).toBe(true);
+    expect(plan.steps.slice(-2)).toMatchObject([{ type: "waitForKey", key: plan.targetKey }, { type: "capture" }]);
+    for (const step of plan.steps) if (step.type === "waitForKey") keys.add(step.key);
+  }
+  for (const repair of isolated) {
+    expect(keys.has(repair.targetKey)).toBe(true);
+    expect(repair.steps.map(step => step.type)).toEqual(["stage", "click", "waitForKey", "capture"]);
+  }
+  for (const name of new Set([...keys].map(key => key.split(".")[0]))) {
+    const file = new URL(`../../../examples/vue-i18n-translation-lab/src/locales/zh-cn/${name}.json`, import.meta.url);
+    const messages = JSON.parse(await readFile(file, "utf8"));
+    for (const key of keys) {
+      if (key.startsWith(name + ".")) expect(messages).toHaveProperty(key.split(".").slice(1), expect.any(String));
+    }
+  }
+});
+
+describe("stage boundaries", () => {
+  const base = { version: 1, targetKey: "orders.review" };
+  const read = { id: "order", method: "get", url: "/api/orders/42" };
+  const before = { type: "stage", id: "pick", mocks: [read] };
+  const after = { type: "stage", id: "review", mocks: [{ ...read, id: "refresh" }] };
+  const capture = { type: "capture" };
+  const wait = { type: "waitForMock", id: "order" };
+  const locator = { kind: "testId", value: "panel" };
+  const parse = (steps: unknown[]) => parseTriggerPlan({ ...base, steps });
+
+  it("round trips a long plan and bounds action, stage and timeout budgets", () => {
+    const steps = [before, wait, ...Array(155).fill(capture), after, { ...wait, id: "refresh" }, capture];
+    const plan = parseTriggerPlan({ ...base, steps, timeoutMs: 240_000 });
+    expect(parseTriggerPlan(plan)).toEqual(plan);
+    expect(planSettings(plan, 20_000).timeoutMs).toBe(20_000);
+    expect(planSettings(parse(Array(40).fill(capture)))).toMatchObject({ timeoutMs: 90_000, blockUnmockedWrites: false });
+    expect(planSettings(parse(Array(41).fill(capture)))).toMatchObject({ timeoutMs: 180_000, blockUnmockedWrites: false });
+    expect(plan.steps[0]).toMatchObject({ mocks: [{ method: "GET", status: 200 }] });
+    expect(() => parse([...steps, capture])).toThrow();
+    expect(() => parseTriggerPlan({ ...base, steps, timeoutMs: 240_001 })).toThrow();
+    expect(() => parseTriggerPlan({ ...base, steps, blockUnmockedWrites: false })).toThrow();
+    const stages = Array.from({ length: 17 }, (_, i) => [{ type: "stage", id: "s" + i }, capture]).flat();
+    expect(() => parse(stages)).toThrow(/16 stages/);
+    for (const state of ["attached", "detached", "visible", "hidden", "enabled", "disabled"]) {
+      expect(parse([{ type: "waitForLocator", state, locator }]).steps).toHaveLength(1);
+    }
+    expect(() => parse([{ type: "waitForLocator", state: "other", locator }])).toThrow();
+    expect(() => parse([{ type: "click", locator: { ...locator, within: { ...locator, within: locator } } }])).toThrow();
+  });
+
+  it("requires an explicit adapter method and guards the whole plan including earlier stages", () => {
+    const adapter = { ...read, transport: "axios" };
+    expect(planSettings(parseTriggerPlan({ ...base, mocks: [adapter] }))).toMatchObject({
+      usesAxios: true, blockUnmockedWrites: true,
+    });
+    const stages = [{ type: "stage", id: "first" }, capture, { ...after, mocks: [adapter] }, capture];
+    expect(planSettings(parse(stages)).usesAxios).toBe(true);
+    expect(planSettings(parse([before, wait])).usesAxios).toBe(false);
+    expect(() => parseTriggerPlan({ ...base, mocks: [{ ...adapter, method: undefined }] })).toThrow(/explicit method/);
+    expect(() => parseTriggerPlan({ ...base, mocks: [{ ...read, transport: "unknown" }] })).toThrow();
+  });
+
+  it("rejects invalid boundaries, inactive mocks, ambiguous IDs and unfinished gestures before execution", () => {
+    for (const steps of [
+      [capture, before, wait], [before, after, capture], [before, wait, after],
+      [before, wait, { ...after, id: before.id }, capture], [before, wait, { ...after, mocks: [read] }, capture],
+      [before, { ...wait, id: "refresh" }, after, capture], [before, wait, after, wait],
+      [before, { type: "mouseDown", locator }, after, { type: "mouseUp" }],
+      [before, { type: "keyDown", key: "Shift" }, after, { type: "keyUp", key: "Shift" }],
+      [before, { type: "extendTimer", fromMs: 100, toMs: 200 }, { type: "click", locator }, after, capture],
+      [{ ...before, mocks: [{ ...read, delayMs: 1_000 }] }, { type: "waitForMockPending", id: "order" }, capture, after, capture],
+    ]) expect(() => parse(steps)).toThrow();
+    expect(() => parseTriggerPlan({ ...base, steps: [before, wait], mocks: [read] })).toThrow(/unique/);
+    const many = Array.from({ length: 30 }, (_, index) => ({ ...read, id: "shared" + index }));
+    expect(() => parseTriggerPlan({ ...base, steps: [before, wait], mocks: many })).toThrow(/30 mocks/);
+    const repeated = Array.from({ length: 5 }, (_, i) => [
+      { type: "stage", id: "s" + i, mocks: many.map(rule => ({ ...rule, id: rule.id + "." + i })) }, capture,
+    ]).flat();
+    expect(() => parse(repeated)).toThrow(/120 mocks/);
+    expect(() => parse(repeated.slice(0, 8))).not.toThrow();
+    expect(() => parse([before, wait, capture, after, { type: "extendTimer", fromMs: 100, toMs: 200 },
+      { type: "click", locator }, capture])).not.toThrow();
+  });
+});
+
+it("keeps relevant sibling states in failure diagnostics even under a large navigation shell", () => {
+  const nav = Array.from({ length: 40 }, (_, i) => `nav.item.${i}`);
+  const result = relatedKeys([...nav, "orders.title", "orders.states.loadFailed"], "orders.states.quotaExceeded");
+  expect(result).toHaveLength(24);
+  expect(result.slice(0, 3)).toEqual(["orders.states.loadFailed", "orders.title", "nav.item.0"]);
 });

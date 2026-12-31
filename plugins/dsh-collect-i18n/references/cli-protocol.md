@@ -30,7 +30,7 @@ Failed output is written to stderr and has `ok: false`, `error.code`, `error.mes
 <CLI> run --key modal.title modal.save --route /users --hover "#menu" --click "#open"
 <CLI> run --plan-file -
 <CLI> run --session <id> --foreground
-<CLI> capture --session <id> [--summary] --plan-file -
+<CLI> capture --session <id> [--dry-run] [--foreground] [--summary] --plan-file -
 <CLI> artifacts --list
 <CLI> artifacts --session <id> [--verify] [--summary]
 <CLI> artifacts --session <id> --restore-from <previous-html> [--summary]
@@ -132,7 +132,9 @@ The queue prioritizes the largest reliable route batch, then retryable/source-ev
 
 ### Data-dependent captures
 
-The default sweep follows nested controls and pans eligible grab surfaces. For unresolved Keys, build [TriggerPlan v1 mocks](trigger-plan.md#request-mocks) from the project's request and rendering code. Plain `run` does not generate business data. Submit one plan with `agent submit` and execute it as above, or use `run --plan-file` for known scenarios. Combine mocks with [explore or precise gestures](trigger-plan.md#nested-ui-and-canvases) when the target depends on both data and navigation. Use `manual capture --plan-file` for a single manual target.
+For deeply nested UI and data that changes after an action, use [staged plans](trigger-plan.md#staged-plans) and [multi-round recovery](deep-recovery.md). `capture --dry-run` validates the batch without browser actions, plan archives or attempts. `data.plans[]` includes `steps`, `timeoutMs`, `usesAxios`, `blockUnmockedWrites`, `skip`, `captureSteps`, shared `requiredMockIds` and `stages[]` with header indices and local required IDs. It cannot check live UI or request hits. Submit the same JSON again for execution.
+
+The default sweep follows nested controls and pans eligible grab surfaces. For unresolved Keys, build [TriggerPlan v1 mocks](trigger-plan.md#request-mocks) from the project's request and rendering code. Use [Axios adapter rules](trigger-plan.md#axios-adapters) only for function-valued adapters. Plain `run` does not generate business data. Submit one plan with `agent submit` and execute it as above, or use `run --plan-file` for known scenarios. Combine mocks with [explore or precise gestures](trigger-plan.md#nested-ui-and-canvases) when the target depends on both data and navigation. Use `manual capture --plan-file` for a single manual target.
 
 Check `data.evidence.mockHits` on capture or `data.interactions[].mockHits` on `run`. Each entry reports a rule ID and hit count such as `{"id":"detail","count":1}`. Only optional rules may have zero hits. Even when export succeeds, [diagnose failed interactions](trigger-plan.md#verify-the-scenario) using `data.interactions[].details` or `error.details` on `agent execute`. Skipped plans and reused evidence cannot verify a new scenario.
 
@@ -168,7 +170,7 @@ For delivery use `artifacts --session <id> --verify --summary`. The summary retu
 
 Pass `-` as a plan or language settings file for one JSON document over stdin. Both cannot consume stdin together. When a file is necessary use `artifacts.plansDir` for plans. `capture --session <id> --plan-file -` accepts a single plan or ordered array, processes eligible unresolved targets, skips captured siblings, and returns `interactions` with `additionalKeys` or errors. Review deferred entries after deterministic work. `--foreground` releases the batch's own service after use. An existing service remains running. Export once after the batch.
 
-Check `batch.reportPath` after each `capture` or `run` with plans. The report records the order, original plan files, errors and final status. Later checkpoints can resolve an earlier failed target. Use `batch.unresolvedKeys` to follow up. For long batches, `capture --summary` returns counts and the first 20 outstanding targets. Check the full report for the rest.
+Check `batch.reportPath` after each `capture` or `run` with plans. The report records the order, original plan files, errors and final status. Later checkpoints can resolve an earlier failed target. `batch.newCaptures` counts distinct new screenshots including successful checkpoints of failed plans. `batch.captured` counts batch targets with final captured status, including reused ones. Follow up `batch.unresolvedKeys` and check `remaining` and the complete manifest for the whole session. For long batches, `capture --summary` returns counts and the first 20 outstanding targets. Check the full report for the rest.
 
 ## Export and import
 

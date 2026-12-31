@@ -179,6 +179,7 @@ collect-i18n stop --session <session-id>
 ```bash
 collect-i18n artifacts --list
 collect-i18n artifacts --session "$SESSION_ID"
+collect-i18n capture --session "$SESSION_ID" --dry-run --plan-file "$PLANS"
 collect-i18n capture --session "$SESSION_ID" --plan-file "$PLANS"
 collect-i18n artifacts --session "$SESSION_ID" --verify --summary
 collect-i18n export --session "$SESSION_ID"
@@ -203,9 +204,11 @@ collect-i18n export --session "$SESSION_ID"
 
 若曾经导出过包含原图的 HTML，可运行 `artifacts --session "$SESSION_ID" --restore-from "$HTML" --summary`。它逐行读取用户指定的本地 HTML，按采集时记录的 SHA-256 仅补齐本会话 `evidence/` 下缺失的原图，然后重新校验。检查 `verification.restored` 和 `problems`。工具不会执行 HTML 脚本、使用其中的文件路径、替换已有文件或改变任务状态。若仍有损坏文件或缺图，可用 `run --key` 在新会话重采相关词条。已登记的原图丢失时，重新导出会保护已有的 HTML。需要先交付部分结果时，请改用新的 `--output` 路径。
 
+`capture --dry-run` 校验整个批次的结构、会话范围和请求大小，无须启动浏览器，也不会归档计划或消耗尝试次数。`plans[]` 列出目标、当前状态、是否会跳过、步骤数、超时、写请求保护、截图位置、共享必需规则及每个阶段的起始位置和必需规则。预检无法确认控件存在或请求命中。去掉 `--dry-run` 再次提供同一份 JSON 才会执行。
+
 `capture` 接受单个 TriggerPlan 或有序数组。它先核对整批目标，再逐条执行，在每次操作前跳过已采到的目标。失败不影响后续计划。`needs_manual` 的目标也可以自动补采。查看 `interactions` 的 `additionalKeys`、`mockHits` 和失败详情。`deferred` 表示本轮尚未执行，可在自动队列结束后用返回的 `planFile` 补采。只执行本次明确提供的计划。批次结束后统一导出，避免对每次补采重复生成大文件。
 
-`run` 附带计划时和 `capture` 都会返回 `batch.reportPath`。报告区分已执行次数 `executed` 和去重后的目标数 `targets`。前面失败、后来随同屏词条采到的目标列入 `recoveredKeys`。根据 `batch.unresolvedKeys` 修改下一批的计划。`remaining` 统计整个会话待补采数。大批量处理可给 `capture` 加 `--summary`，只返回计数和前 20 个待补采的目标，完整记录保存在报告中。
+`run` 附带计划时和 `capture` 都会返回 `batch.reportPath`。报告区分已执行次数 `executed` 和去重后的目标数 `targets`。前面失败、后来随同屏词条采到的目标列入 `recoveredKeys`。`batch.newCaptures` 统计本批实际新增截图数，含主目标失败前采到的同屏词条。`batch.captured` 仅统计本批目标最后已完成的数量，含复用。根据 `batch.unresolvedKeys` 修复本批目标，再按 `manifest.json` 的完整 `remainingKeys` 安排下一轮。`remaining` 统计整个会话待补采数。大批量处理可给 `capture` 加 `--summary`，只返回计数和前 20 个待补采的目标，完整记录保存在报告中。
 
 没有活动服务时，`capture --foreground` 会临时启动无头采集并在结束后释放端口。`run --session <id>` 可以恢复原会话并重新导出，保留已采集证据和词条范围。`--plan-file -` 或 `--locale-file -` 可通过标准输入传入 JSON，两者不能同时读取同一个输入流。下文的 `$PLANS_DIR` 指已有会话返回的 `artifacts.plansDir`。新会话尚无目录时，可直接用标准输入。避免在业务项目中创建临时脚本、计划和数据文件。
 
@@ -225,7 +228,7 @@ collect-i18n agent next --session <session-id>
 
 ### 复杂界面交互计划
 
-先沿词条的渲染条件往回找，确定入口、父级弹窗、页签和数据来源。能确认的操作按顺序写入计划。进入目标区域后，若后续层级仍不清楚，可用 `{"type":"explore","maxSteps":12}` 从当前位置继续探查。探查会尝试打开详情、展开控件、悬停、切换页签和平移画布。目标可见且必需 Mock 均命中时结束探查。`maxSteps` 可设为 1 到 60，整个计划最多 40 个步骤。
+先沿词条的渲染条件往回找，确定入口、父级弹窗、页签和数据来源。能确认的操作按顺序写入计划。进入目标区域后，若后续层级仍不清楚，可用 `{"type":"explore","maxSteps":12}` 从当前位置继续探查。探查会尝试打开详情、展开控件、悬停、切换页签和平移画布。目标可见且必需 Mock 均命中时结束探查。`maxSteps` 可设为 1 到 60，整个计划最多 160 个步骤，含阶段声明。
 
 下面的示例先打开流程详情，等待读取画布数据的请求和画布元素就绪，再向左平移，露出右侧的标签。请按项目实际的只读接口、响应结构和画布尺寸调整。
 
@@ -259,10 +262,11 @@ collect-i18n agent next --session <session-id>
 
 | 步骤 | 参数与用途 |
 | --- | --- |
+| `stage` | [开始一段操作](#分阶段补采)，指定 `id` 和可选的本段 `mocks` |
 | `waitForMock` | 等待指定 `id` 返回模拟响应。`count` 默认 1，可设为 1 到 100。规则设为 `once` 时只能等 1 次 |
 | `waitForMockPending` | 等待指定 `id` 的必需请求已匹配且响应仍在延迟中。规则须设正数 `delayMs`，等待步骤可设 `timeoutMs` |
 | `extendTimer` | 仅在隔离测试环境里，对下一次与 `fromMs` 完全匹配的页面 `setTimeout` 使用更长的 `toMs`。适用于源码已确认由本地计时器控制的短暂状态 |
-| `waitForLocator` | 等待 `locator` 对应的元素可见。接口已返回时，组件可能尚未挂载 |
+| `waitForLocator` | 等待 `locator` 匹配指定 `state`。默认 `visible`，也可等待启用、禁用、挂载、隐藏或卸载 |
 | `focus`、`blur` | 让 `locator` 定位的控件获得或失去焦点，可设 `timeoutMs` |
 | `keyDown`、`keyUp` | 按住并释放同一个 `key`，可选 `Shift`、`Control`、`Alt`、`Meta`、`Space`。`keyDown` 可用 `locator` 先聚焦，可设 `timeoutMs` |
 | `drag` | 从 `from` 拖至 `to` 并松手，默认从元素中心开始。若指定另一个定位器 `target`，`to` 相对该目标计算，省略时落在其中心。`steps` 默认 16，可设为 1 到 100 |
@@ -342,9 +346,56 @@ collect-i18n run --key diagram.layerDropHint --plan-file "$PLANS_DIR"/drop-hint.
 
 `mouseDown` 与 `mouseUp` 必须在同一计划内成对出现，不能重复按下或跨命令保持按下。两者之间只允许 `mouseMove`、等待步骤和 `capture`。`mouseDown` 和 `mouseMove` 可设置 `timeoutMs`（100 到 30000 毫秒）。需要按住 Shift 拖动时，在上述 `mouseDown` 之前插入 `{"type":"keyDown","key":"Shift"}`，在 `mouseUp` 之后加上 `{"type":"keyUp","key":"Shift"}`。先松鼠标再松键盘，主图已保存时无需再次等待提示。
 
+### 分阶段补采
+
+先从目标词条倒推显示条件。例如审核状态需要订单逾期、材料齐全、版本号一致、提交后重新查询。把每个状态需要的接口放在触发操作之前，显式等待响应和界面变化。模型可按[完整示例及多轮补采流程](../skill/collect-i18n/references/deep-recovery.md)构造计划。
+
+```json
+{
+  "version": 1,
+  "route": "/orders",
+  "targetKey": "orders.review",
+  "steps": [
+    { "type": "stage", "id": "list", "mocks": [
+      { "id": "orders", "method": "GET", "url": "/api/orders", "body": { "items": [{ "id": 42, "days": 45 }] } }
+    ] },
+    { "type": "waitForMock", "id": "orders" },
+    { "type": "waitForKey", "key": "orders.overdue" },
+    { "type": "capture" },
+    { "type": "stage", "id": "detail", "mocks": [
+      { "id": "order42", "method": "GET", "url": "/api/orders/42", "body": { "id": 42, "status": "REVIEW" } }
+    ] },
+    { "type": "click", "locator": { "kind": "role", "value": "button", "name": "查看详情",
+      "within": { "kind": "testId", "value": "row-42" } } },
+    { "type": "waitForMock", "id": "order42" },
+    { "type": "waitForKey", "key": "orders.review" },
+    { "type": "capture" }
+  ]
+}
+```
+
+- 首步为 `stage`，每段至少有一个动作，最多 16 段。阶段名全计划唯一，限 1 到 64 个字母、数字、点、下划线或短横线。整条计划最多 160 步。普通计划默认 90 秒，分阶段或超过 40 步时默认 180 秒，顶层 `timeoutMs` 可设 1000 到 240000 毫秒。标准化后的单次服务请求最多 2,000,000 字节。
+- 第一段规则在首屏导航前安装。指定入口路由的分阶段计划会重新加载该页面，避免沿用前次探查的界面状态。换段保留当前表单和页面，先校验上一段的必需规则，采集仍可见的其他词条，再切换规则。上一动作已经 `capture` 时跳过重复采集。需要抓取更早的短暂状态时主动 `waitForKey → capture`。同一个目标在不同页面出现时，只在末段保存主图。
+- 顶层规则跨段共享命中次数，必需的共享规则须在首个检查点前命中。本段规则优先，换段失效。后面才会发出的请求放到对应阶段。`waitForMock` 只能引用当前有效的规则。处理重叠轮询时，先用 `waitForMock.count` 确认次数。换段只等待此刻已发出的本段请求，后续轮询不会持续推迟切换。按键、鼠标按住和计时器必须在同一段中完成，`waitForMockPending` 仅用于末段主图。
+- 重复的按钮用 `locator.within` 指定一层父容器。`waitForLocator.state` 默认 `visible`，也支持 `attached`、`hidden`、`detached` 和可见控件的 `enabled`、`disabled`。等待消失前先确认对应操作已触发。避免只靠固定延时。
+- 分阶段计划和包含 Axios 适配器规则的计划自动开启写请求保护。普通计划可设置 `"blockUnmockedWrites": true`。受保护的页面在结束后卸载，防止延迟提交。下次执行须带上已验证的前置步骤。详见[保护边界](security-and-limitations.md#请求-mock)。
+- 失败报告的 `failedStep.index` 从 1 开始，含阶段声明，0 表示打开页面。`stageId` 和 `stageStep` 定位当前段和段内动作。换段校验失败时指向下一条声明并报告尚未完成的段。结合 `completedStages`、`missingMockIds`、`requests` 和 `mockHits` 查找第一个不成立的条件。页面可用时还返回 `visibleKeys` 和 `locatorState`。`targetState` 统计失败的 `waitForKey` 或主目标的标记数量。`mounted` 为 0 时查分支条件或虚拟列表，已挂载但 `visible` 为 0 时查隐藏容器，已显示但 `inViewport` 为 0 时在操作前滚动。诊断快照只供排查。根据 `additionalKeys` 保留先前成果，修正计划，在原会话用 `capture` 继续。
+
 ### 按业务数据模拟接口
 
 先定位目标词条及其父级显示条件，沿组件、计算属性、状态管理和请求封装找到原始响应。用项目类型、枚举、测试或已有样例确认字段、值类型、分页总数和关联 ID。表单输入和弹窗用交互步骤触发。互斥的空列表、非空列表、错误状态分别建计划。
+
+先确认数据来自哪一层，按真实调用方式设置规则。
+
+| 来源 | 构造与验证 |
+| --- | --- |
+| 浏览器 XHR 或 fetch，包括使用默认适配器的 Axios | 用默认 `"transport":"http"`，核对真实请求的方法、URL 和参数 |
+| 通过 `axios.create({adapter: ...})` 等方式提供的函数适配器 | 对相应规则指定 `"transport":"axios"` 和 `method`，按合并 `baseURL` 后的地址、转换后的参数和请求体匹配 |
+| 表单、本地状态、缓存或定时器 | 追踪组件真正监听的事件。必填校验可尝试输入有效值后清空，再按回车或失焦。切换筛选、刷新或重新进入页面后确认数据确实有变化 |
+
+例如，项目使用函数适配器模拟导出时，规则可写成 `{"id":"unavailable","transport":"axios","method":"POST","url":"/api/orders/export","status":503,"body":{"code":"SERVICE_UNAVAILABLE"}}`。配合触发按钮、`waitForMock`、`waitForKey` 和 `capture`，确认页面显示的是预期错误。根据项目的 `validateStatus`、响应拦截器和错误处理选择状态码与业务字段。
+
+Axios 适配器规则需要完整 TriggerPlan，建议指定 `route`。采集器在应用初始化前挂接，重新加载页面。预检可通过 `usesAxios` 确认。适用于采集器 Vite 页面主文档中通过 `import ... from "axios"` 引入的函数适配器。单独的 Studio 请求规则、内联打包的副本和其他客户端不适用。
 
 例如，当订单状态为 `OVERDUE` 且逾期天数超过 30 天时，页面才显示 `form.overdue`。如果页面挂载时读取 `GET /api/orders.json` 的 `items`，可以将下面的计划保存为 `<计划目录>/overdue.json`。实际接口、响应和路由请按项目调整。
 
@@ -371,12 +422,12 @@ collect-i18n run --key form.overdue --plan-file "$PLANS_DIR"/overdue.json
 
 - 只知道数据条件时，保留非空 `mocks`，省略整个 `steps` 字段，工具会自动执行 `explore`。例如列表返回记录后，自动点击「查看详情」并等待后续接口。若只想等待当前页面，请显式填写 `waitForKey`。Studio 在启用 Mock 且未指定操作时，默认勾选自动探查。
 - 首屏请求请指定 `route` 或首步 `goto`。浏览器先安装规则再加载页面，同一 Hash 路由也会重新请求。按需加载的详情还要点击对应行，参见[列表和详情联动示例](../skill/collect-i18n/references/trigger-plan.md#example-scenario)。
-- 每个计划上限 30 条规则，ID 必须唯一。按声明顺序使用第一条匹配规则，具体条件放在宽泛规则之前。`once: true` 只返回一次模拟响应。
+- 同时生效的规则最多 30 条，含共享规则。分阶段计划总计最多 120 条，ID 在整个计划中必须唯一。按声明顺序使用第一条匹配规则，具体条件放在宽泛规则之前。`once: true` 只返回一次模拟响应。
 - 以 `/` 开头的路径中，`*` 匹配单个路径段内的字符，`**` 可跨段。未指定查询条件时忽略查询参数。`/api/orders?page=2` 或 `"query":{"page":"2"}` 都要求包含该参数，允许额外参数，顺序不限。其他 URL 模式匹配含查询串的完整 URL，`*` 不跨过 `?`，`**` 可跨过。
 - `requestBody` 匹配发出的请求，`body` 指定返回的响应。JSON 对象只核对指定字段，包括嵌套字段。数字和字符串须区分，数组长度和顺序必须一致。对于 `application/x-www-form-urlencoded` 表单，指定字符串字段和值。
 - 规则默认必需。只对可能因缓存而跳过且与目标条件无关的辅助请求使用 `optional: true`。除下述加载提示外，请在必需响应全部返回后再执行 `capture`。成功后检查 `run` 的 `interactions[].mockHits`，或 `agent execute` 和 `manual capture` 的 `evidence.mockHits`。已采集或跳过的任务不会验证新场景。
 - 失败时查看 `run` 的 `interactions[].details` 或 `agent execute` 的 `error.details`。先看 `failedStep` 确定中断位置，再看 `mockHits` 和 `requests` 的请求方法、脱敏路径和匹配提示。若目标请求没发出，查前置数据、缓存和入口操作。请求发出但规则没命中时，查路径、方法、参数、请求体和规则顺序。全部命中仍找不到 Key 时，核对响应结构、字段类型和父级显示条件，再修正计划。
-- 单独执行 CLI 时需提供计划。Skill 和 DSH 可指导模型根据项目源码编写计划。Studio 的「请求 Mock」也支持添加多条规则并配合点击、悬停使用。未匹配的请求会正常发出，请遵守[测试环境要求](security-and-limitations.md#请求-mock)。
+- 单独执行 CLI 时需提供计划。Skill 和 DSH 可指导模型根据项目源码编写计划。Studio 的「请求 Mock」也支持添加多条规则并配合点击、悬停使用。未受保护的请求可能正常发出，请遵守[测试环境要求](security-and-limitations.md#请求-mock)。
 
 #### 在请求返回前截图
 
@@ -421,7 +472,7 @@ collect-i18n run --key form.overdue --plan-file "$PLANS_DIR"/overdue.json
 }
 ```
 
-`fromMs` 为 50 到 5000 的整数，`toMs` 更大且不超过 10000。每个计划仅可指定一次，须在第一次 `capture` 前执行。中间需要同页交互，不允许 `goto`、`reload` 或 `explore`。命中后立即恢复原函数，执行到 `capture` 仍未命中会报 `timer_not_matched`。相同时长的其他定时器可能抢先命中，因此只用于已核实的本地展示逻辑。实际接口延迟请使用请求 Mock。
+`fromMs` 为 50 到 5000 的整数，`toMs` 更大且不超过 10000。普通计划最多一次，分阶段计划每段最多一次，均须在对应的第一次 `capture` 前执行。中间需要同页交互，不允许 `goto`、`reload` 或 `explore`。命中后立即恢复原函数，执行到 `capture` 仍未命中会报 `timer_not_matched`。相同时长的其他定时器可能抢先命中，因此只用于已核实的本地展示逻辑。实际接口延迟请使用请求 Mock。
 
 ### `agent submit`
 

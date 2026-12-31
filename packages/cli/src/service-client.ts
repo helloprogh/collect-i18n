@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { resolveStateRoot } from "./state-root.js";
 
+export const maxJsonBytes = 2_000_000;
+
 export interface ServiceDescriptor {
   pid: number;
   projectRoot: string;

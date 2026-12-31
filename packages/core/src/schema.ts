@@ -248,6 +248,7 @@ export type ActionHint = z.infer<typeof ActionHintSchema>
 export const MockRuleSchema = z
   .object({
     id: z.string().min(1).max(100),
+    transport: z.enum(['http', 'axios']).optional(),
     url: z.string().min(1).max(1_000),
     method: z.string().max(20).transform((value) => value.toUpperCase()).optional(),
     query: z.record(z.string(), z.string()).optional(),
@@ -260,8 +261,12 @@ export const MockRuleSchema = z
     once: z.boolean().optional(),
   })
   .strict()
+  .refine(rule => rule.transport !== 'axios' || Boolean(rule.method), 'Axios adapter mocks require an explicit method')
 
-export const MockRulesSchema = z.array(MockRuleSchema).max(30).refine(
+const maxActiveMocks = 30
+const maxPlanMocks = 120
+const maxPlanStages = 16
+export const MockRulesSchema = z.array(MockRuleSchema).max(maxActiveMocks).refine(
   rules => new Set(rules.map(rule => rule.id)).size === rules.length,
   'Mock rule IDs must be unique',
 )
@@ -320,12 +325,19 @@ export type TriggerAction = z.infer<typeof TriggerActionSchema>
 
 const PlanLocatorIndexSchema = z.number().int().nonnegative().max(1_000).optional()
 
-export const PlanLocatorSchema = z.discriminatedUnion('kind', [
+const [css, role, text, label, testId] = [
   z.object({ kind: z.literal('css'), value: z.string().min(1).max(500), index: PlanLocatorIndexSchema }).strict(),
   z.object({ kind: z.literal('role'), value: z.string().min(1).max(100), name: z.string().max(200).optional(), index: PlanLocatorIndexSchema }).strict(),
   z.object({ kind: z.literal('text'), value: z.string().min(1).max(300), exact: z.boolean().optional(), index: PlanLocatorIndexSchema }).strict(),
   z.object({ kind: z.literal('label'), value: z.string().min(1).max(300), exact: z.boolean().optional(), index: PlanLocatorIndexSchema }).strict(),
   z.object({ kind: z.literal('testId'), value: z.string().min(1).max(200), index: PlanLocatorIndexSchema }).strict(),
+] as const
+
+// A single enclosing row, card or dialog keeps repeated labels deterministic.
+// No recursion or selector interpolation is needed.
+const scope = { within: z.discriminatedUnion('kind', [css, role, text, label, testId]).optional() }
+export const PlanLocatorSchema = z.discriminatedUnion('kind', [
+  css.extend(scope), role.extend(scope), text.extend(scope), label.extend(scope), testId.extend(scope),
 ])
 
 export type PlanLocator = z.infer<typeof PlanLocatorSchema>
@@ -344,9 +356,14 @@ const ClipboardText = z.string().max(10_000)
 const ClipboardHtml = z.string().min(1).max(10_000).optional()
 const ClipboardTimeout = PlanTargetStepSchema.shape.timeoutMs
 
+const StageIdSchema = z.string().regex(/^[\p{L}\p{N}_.-]{1,64}$/u)
 const HeldKeySchema = z.enum(['Shift', 'Control', 'Alt', 'Meta', 'Space'])
 
 export const PlanStepSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('stage'), id: StageIdSchema,
+    mocks: MockRulesSchema.default([]),
+  }).strict(),
   z.object({ type: z.literal('goto'), path: z.string().min(1).max(1_000) }).strict(),
   z.object({ type: z.literal('click'), ...PlanTargetStepSchema.shape }).strict(),
   z.object({ type: z.literal('fill'), ...PlanTargetStepSchema.shape, value: z.string().max(10_000) }).strict(),
@@ -397,7 +414,10 @@ export const PlanStepSchema = z.discriminatedUnion('type', [
     type: z.literal('wheel'), ...PlanTargetStepSchema.shape, position: PointSchema.optional(),
     deltaX: z.number().min(-5_000).max(5_000).optional(), deltaY: z.number().min(-5_000).max(5_000),
   }).strict().refine(step => step.deltaX || step.deltaY, 'wheel requires a nonzero delta'),
-  z.object({ type: z.literal('waitForLocator'), ...PlanTargetStepSchema.shape }).strict(),
+  z.object({
+    type: z.literal('waitForLocator'), ...PlanTargetStepSchema.shape,
+    state: z.enum(['visible', 'hidden', 'attached', 'detached', 'enabled', 'disabled']).optional(),
+  }).strict(),
   z.object({
     type: z.literal('waitForMock'), id: MockRuleSchema.shape.id,
     count: z.number().int().min(1).max(100).optional(), timeoutMs: PlanTargetStepSchema.shape.timeoutMs,
@@ -422,7 +442,9 @@ export const TriggerPlanSchema = z.object({
   targetKey: z.string().min(1).max(500),
   route: z.string().min(1).max(1_000).optional(),
   mocks: MockRulesSchema.default([]),
-  steps: z.array(PlanStepSchema).min(1).max(40).optional(),
+  steps: z.array(PlanStepSchema).min(1).max(160).optional(),
+  timeoutMs: z.number().int().min(1_000).max(240_000).optional(),
+  blockUnmockedWrites: z.literal(true).optional(),
   rationale: z.string().max(1_000).optional(),
 }).strict().transform((plan, ctx) => {
   if (!plan.steps && !plan.mocks.length) {
@@ -431,19 +453,39 @@ export const TriggerPlanSchema = z.object({
   }
   return { ...plan, steps: plan.steps ?? [{ type: 'explore' as const }] }
 }).superRefine((plan, ctx) => {
+  const stageIds = new Set<string>()
+  const mockIds = new Set(plan.mocks.map(rule => rule.id))
+  const finalStage = plan.steps.findLastIndex(step => step.type === 'stage')
+  let stageStart = 0
+  let activeMocks = plan.mocks
   let pressedAt: number | undefined
   let heldKey: { key: string; index: number } | undefined
   plan.steps.forEach((step, index) => {
     const checkpoint = step.type === 'capture' || step.type.startsWith('wait')
     const issue = (message: string) => ctx.addIssue({ code: 'custom', path: ['steps', index], message })
-    if (step.type === 'extendTimer') {
-      if (plan.steps.slice(0, index).some(s => s.type === 'extendTimer' || s.type === 'capture')) {
-        issue('Use extendTimer only once, before the first capture')
+    if (step.type === 'stage') {
+      if (plan.steps[0]?.type !== 'stage') issue('A staged plan must start with a stage')
+      if (stageIds.has(step.id)) issue('Stage IDs must be unique')
+      stageIds.add(step.id)
+      if (stageIds.size > maxPlanStages) issue(`A plan supports at most ${maxPlanStages} stages`)
+      if (!plan.steps[index + 1] || plan.steps[index + 1]?.type === 'stage') issue('A stage requires an action')
+      for (const rule of step.mocks) {
+        if (mockIds.has(rule.id)) issue(`Mock rule IDs must be unique across stages: ${rule.id}`)
+        mockIds.add(rule.id)
       }
-      const capture = plan.steps.findIndex(s => s.type === 'capture')
+      if (mockIds.size > maxPlanMocks) issue(`A plan supports at most ${maxPlanMocks} mocks`)
+      activeMocks = [...step.mocks, ...plan.mocks]
+      if (activeMocks.length > maxActiveMocks) issue(`A stage including shared mocks supports at most ${maxActiveMocks} mocks`)
+      stageStart = index + 1
+    }
+    if (step.type === 'extendTimer') {
+      if (plan.steps.slice(stageStart, index).some(s => s.type === 'extendTimer' || s.type === 'capture')) {
+        issue('Use extendTimer only once per stage, before its first capture')
+      }
+      const capture = plan.steps.findIndex((s, i) => i > index && s.type === 'capture')
       const actions = plan.steps.slice(index + 1, capture)
       if (capture < 0 || !actions.some(s => !s.type.startsWith('wait')) ||
-          actions.some(s => ['goto', 'reload', 'explore'].includes(s.type))) {
+          actions.some(s => ['stage', 'goto', 'reload', 'explore'].includes(s.type))) {
         issue('extendTimer requires a same-page interaction followed by capture')
       }
     }
@@ -463,8 +505,9 @@ export const TriggerPlanSchema = z.object({
       heldKey = { key: step.key, index }
     }
     if (step.type !== 'waitForMock' && step.type !== 'waitForMockPending') return
-    const rule = plan.mocks.find(mock => mock.id === step.id)
+    const rule = activeMocks.find(mock => mock.id === step.id)
     if (step.type === 'waitForMockPending') {
+      if (index < finalStage) issue('waitForMockPending must capture the primary key in the final stage')
       if (!rule?.delayMs || rule.optional) issue('waitForMockPending requires a non-optional mock with delayMs')
     } else if (!rule || (rule.once && (step.count ?? 1) > 1)) {
       issue('waitForMock requires a known rule and reachable count')
@@ -540,7 +583,8 @@ export const EvidenceSchema = z
     capturedAt: z.string().datetime({ offset: true }),
     source: z.enum(['deterministic', 'agent', 'manual']),
     plan: z.unknown().optional(),
-    mockHits: z.array(MockHitSchema).max(30).optional(),
+    stageId: StageIdSchema.optional(),
+    mockHits: z.array(MockHitSchema).max(maxPlanMocks).optional(),
   })
   .strict()
 

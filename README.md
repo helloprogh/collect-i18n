@@ -24,6 +24,7 @@ collect-i18n import --project "$PROJECT" --file "$RETURN_XLSX" --apply --preview
 ```bash
 collect-i18n artifacts --list
 collect-i18n artifacts --session "$SESSION_ID"
+collect-i18n capture --session "$SESSION_ID" --dry-run --plan-file "$BATCH_FILE"
 collect-i18n capture --session "$SESSION_ID" --plan-file "$BATCH_FILE"
 collect-i18n artifacts --session "$SESSION_ID" --verify --summary
 collect-i18n export --session "$SESSION_ID"
@@ -112,10 +113,15 @@ collect-i18n export --session "$SESSION_ID" --output /tmp/form.xlsx
 
 空列表、订单逾期或审批驳回等词条，往往只有接口返回特定数据时才会显示。Skill 和 DSH 会引导模型从词条引用追到显示条件和接口结构，构造最小模拟响应，再用无头浏览器执行真实操作。也可以在 Studio 的「请求 Mock」中添加多条规则，或通过 [交互计划](docs/cli-reference.md#按业务数据模拟接口)重现同一场景。
 
-同一接口可按查询参数或请求体返回不同数据。对[仅在请求期间出现的提示](docs/cli-reference.md#在请求返回前截图)，可用 `waitForMockPending` 等待请求发出，在响应返回前截图。只有必需响应都已实际返回，且截图时页面确实显示目标 Key，才算采集成功。模拟仅作用于采集浏览器，未匹配请求仍会发送。请使用隔离的测试环境和虚构数据。
+需要数十步才能到达的界面，可以用[分阶段交互计划](docs/cli-reference.md#分阶段补采)按顺序完成选行、填写、校验、模拟提交和刷新。每段可指定独立的接口响应，同一接口能在提交前后返回不同状态。切换阶段时保留表单并采集同屏词条，主目标在最后一段取图。后续阶段失败时，已验证的截图仍然有效。
+
+模型按[多轮补采流程](skill/collect-i18n/references/deep-recovery.md)从完整缺图清单倒推数据和入口。`capture --dry-run` 可预检阶段、规则和步数。执行后对照 `batch.newCaptures`、失败阶段和整个会话的 `remaining` 继续修正，直到补齐或逐条查明阻塞原因。
+
+同一接口可按查询参数或请求体返回不同数据。对于自行返回数据、无浏览器网络请求的 Axios 函数适配器，可以[显式使用 `transport: "axios"`](docs/cli-reference.md#按业务数据模拟接口)。对[仅在请求期间出现的提示](docs/cli-reference.md#在请求返回前截图)，可用 `waitForMockPending` 等待请求发出，在响应返回前截图。只有必需响应都已实际返回，且截图时页面确实显示目标 Key，才算采集成功。分阶段计划会拦截采集页面上未匹配的 HTTP 写请求。[拦截范围有限](docs/security-and-limitations.md#请求-mock)，请使用隔离的测试环境和虚构数据。
 
 ## 文档
 
+- [1,000 词条补采实测与复现步骤](benchmarks/vue-i18n-1000/README.md)
 - [v0.9 架构设计](docs/architecture-v0.9.md)
 - [v0.21.0 发布说明](docs/release-notes-v0.21.0.md)
 - [v0.20.0 发布说明](docs/release-notes-v0.20.0.md)

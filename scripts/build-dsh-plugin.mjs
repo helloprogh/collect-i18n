@@ -8,7 +8,7 @@
 // ├─ lib/index.d.ts      minimal type surface for tool output               [generated]
 // ├─ README.md                                                                 [generated]
 // ├─ SKILL.md            skill source (copied)
-// ├─ references/         cli-protocol.md, trigger-plan.md (copied)
+// ├─ references/         workflow references (copied)
 // └─ cli/
 //    ├─ bootstrap.mjs    skill CLI entry (copied)
 //    ├─ bin.js           bundled engine (packages/cli/bundle/bin.js)
@@ -59,13 +59,14 @@ const RUNTIME_NAMES = ["index.js", "index.js.map"];
 
 const version = JSON.parse(await readFile(join(repositoryRoot, "package.json"), "utf8")).version;
 
+const references = ["cli-protocol.md", "trigger-plan.md", "deep-recovery.md"];
 const prerequisites = [
   ["bundled engine", bundlePath],
   ["runtime entry", join(runtimeDirectory, "index.js")],
   ["Studio entry", join(studioDirectory, "index.html")],
   ["Studio assets", join(studioDirectory, "assets")],
   ["skill SKILL.md", join(skillDirectory, "SKILL.md")],
-  ["skill references", join(skillDirectory, "references", "cli-protocol.md")],
+  ...references.map(name => ["skill reference", join(skillDirectory, "references", name)]),
   ["skill bootstrap", join(skillDirectory, "cli", "bootstrap.mjs")],
   ["plugin entry", join(pluginDirectory, "lib", "index.js")],
 ];
@@ -84,7 +85,7 @@ if (!studioAssets.length) throw new Error("Studio assets are missing. Run pnpm b
 const studioNames = ["index.html", ...studioAssets.map((file) => relative(studioDirectory, file))];
 
 if (checkOnly) {
-  const required = ["package.json", "cordis.patch.yml", "SKILL.md", "references/cli-protocol.md", "references/trigger-plan.md", "cli/bootstrap.mjs", "cli/bin.js", "cli/package.json", "cli/runtime/index.js", "cli/studio/index.html"];
+  const required = ["package.json", "cordis.patch.yml", "SKILL.md", ...references.map(name => "references/" + name), "cli/bootstrap.mjs", "cli/bin.js", "cli/package.json", "cli/runtime/index.js", "cli/studio/index.html"];
   const missing = [];
   for (const rel of required) {
     if (!(await fileExists(join(pluginDirectory, rel)))) missing.push(rel);
@@ -100,8 +101,7 @@ if (checkOnly) {
   // engine), so every copied artifact is compared byte-for-byte.
   const copied = [
     ["SKILL.md", join(skillDirectory, "SKILL.md")],
-    ["references/cli-protocol.md", join(skillDirectory, "references", "cli-protocol.md")],
-    ["references/trigger-plan.md", join(skillDirectory, "references", "trigger-plan.md")],
+    ...references.map(name => ["references/" + name, join(skillDirectory, "references", name)]),
     ["cli/bootstrap.mjs", join(skillDirectory, "cli", "bootstrap.mjs")],
     ["cli/bin.js", bundlePath],
     ...driverFiles.map(({ name, source }) => [join("cli", "driver", name), source]),
@@ -215,8 +215,7 @@ await rm(pluginStudio, { recursive: true, force: true });
 for (const name of studioNames) await cp(join(studioDirectory, name), join(pluginStudio, name));
 
 await cp(join(skillDirectory, "SKILL.md"), join(pluginDirectory, "SKILL.md"));
-await cp(join(skillDirectory, "references", "cli-protocol.md"), join(pluginDirectory, "references", "cli-protocol.md"));
-await cp(join(skillDirectory, "references", "trigger-plan.md"), join(pluginDirectory, "references", "trigger-plan.md"));
+for (const name of references) await cp(join(skillDirectory, "references", name), join(pluginDirectory, "references", name));
 await cp(join(skillDirectory, "cli", "bootstrap.mjs"), join(pluginDirectory, "cli", "bootstrap.mjs"));
 await cp(bundlePath, join(pluginDirectory, "cli", "bin.js"));
 for (const name of RUNTIME_NAMES) {

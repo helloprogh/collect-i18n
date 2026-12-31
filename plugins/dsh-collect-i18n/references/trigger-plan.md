@@ -33,15 +33,17 @@ Use exactly one supported locator:
 { "kind": "label", "value": "用户名", "exact": true }
 { "kind": "text", "value": "高级设置", "exact": true }
 { "kind": "testId", "value": "save-user" }
+{ "kind": "role", "value": "button", "name": "查看详情", "within": { "kind": "testId", "value": "row-42" } }
 { "kind": "testId", "value": "delete-row", "index": 0 }
 { "kind": "css", "value": "form.user-create button[type=submit]" }
 ```
 
 Prefer role, label, and testId. Use CSS only when source evidence makes it stable. Never select by generated Element Plus class suffix or DOM index if a semantic locator exists.
-Use zero-based `index` only when the source proves that the same stable locator is intentionally repeated (for example a `v-for` row action). Prefer a row-specific accessible name when one exists; otherwise select the smallest deterministic repeated instance needed by the source-defined scenario.
+Use `within` to limit the search to one enclosing row, panel or dialog. It takes one ordinary locator without another `within`. Apply `index` inside that scope. Use zero-based `index` only when the source proves that the same stable locator is intentionally repeated (for example a `v-for` row action). Prefer a row-specific accessible name when one exists; otherwise select the smallest deterministic repeated instance needed by the source-defined scenario.
 
 ## Steps
 
+- [`stage`](#staged-plans) starts a named group of actions, optionally with local `mocks`.
 - `goto`: `{ "type": "goto", "path": "/users/create" }`; same project origin only.
 - `reload` reloads the current document and reruns startup requests. It also resets transient UI state.
 - `click`: locator plus optional `timeoutMs`. A semantic role locator that resolves to a covered native radio/checkbox is activated through its visible wrapping label, so prefer `role: radio` / `role: checkbox` over component-library CSS.
@@ -53,7 +55,7 @@ Use zero-based `index` only when the source proves that the same stable locator 
 - `focus` and `blur` give a control focus or remove it. Both take a `locator` and optional `timeoutMs` (100–30000). For hints shown only on focus, use `focus → waitForKey → capture → blur`. For validation triggered on blur, move `blur` before the wait.
 - Use [`keyDown` and `keyUp`](#capture-while-holding-a-key) to keep one key pressed during hover or drag.
 - Use [`mouseDown`, `mouseMove` and `mouseUp`](#capture-before-releasing-the-mouse) for hints that disappear on release.
-- `waitForLocator` waits for a visible `locator`. Use it when the next control mounts asynchronously.
+- `waitForLocator` accepts `state`. Use `visible` (default) or `attached` for entry, `enabled` or `disabled` for a visible control, and `hidden` or `detached` for exit. Confirm an actual transition with a positive prerequisite before a negative wait. A never-mounted element is already hidden.
 - `waitForMock` waits until mock `id` has fulfilled `count` responses (default 1, maximum 100). Use a known ID and a count of 1 for a `once` rule. Waiting for an optional rule explicitly also requires it to respond.
 - [`waitForMockPending`](#loading-indicators) waits for an active delayed request by `id` with optional `timeoutMs` (100–30000).
 - `explore` follows nested controls from the current state. See [nested UI and canvases](#nested-ui-and-canvases) for gestures and limits.
@@ -61,11 +63,21 @@ Use zero-based `index` only when the source proves that the same stable locator 
 - `wait`: `milliseconds`, maximum 5000.
 - `waitForKey`: target key and optional timeout, maximum 60000.
 - `waitForText`: exact visible-source text hint and optional timeout.
-- `capture` records visible unresolved Key Markers and can save the primary target at any step. Wait for all required mock responses first, except for [loading indicators](#loading-indicators).
+- `capture` records visible unresolved Key Markers. It can freeze the primary target during the final stage or anywhere in a plan without stages. Wait for all required mock responses first, except for [loading indicators](#loading-indicators).
 
 The engine does not replay plans for evidence verification. A Key is recognized only by decoding its exact Marker from a real DOM node, and a screenshot is accepted only after the marked element is visible.
 
-A plan has at most 40 steps. For persistent targets end with `waitForKey`. For a hover hint, toast, temporary dialog or paginated result, use `waitForKey → capture` before dismissing it or turning the page. The first successful target capture is retained. If the same Key appears earlier in another state, defer the first `capture` until the intended state.
+A plan has at most 160 steps, including stage headers. The full-plan timeout is 90 seconds for up to 40 ordinary steps, or 180 seconds with stages or more steps. Supply top-level `timeoutMs` (1000–240000) only if needed. Check the user’s remaining time before dispatch and shorten `timeoutMs` if needed. The runner can impose a shorter limit. For persistent targets end with `waitForKey`. For a hover hint, toast, temporary dialog or paginated result, use `waitForKey → capture` before dismissing it or turning the page. The first successful target capture is retained. If the same Key appears earlier in another state, defer the first `capture` until the intended state.
+
+## Staged plans
+
+Follow [the recovery procedure and working JSON example](deep-recovery.md#example-staged-plan) when a workflow spans several views or the same endpoint must return different data. A header is a step such as `{"type":"stage","id":"review","mocks":[{"id":"revision2","url":"/api/orders/42","method":"GET","body":{"revision":2}}]}`.
+
+- Start `steps` with the first header. Use up to 16 stages with unique IDs of 1–64 letters, digits, underscores, dots or hyphens. Each must have an action. Stage one activates before initial navigation. A staged plan with an entry route remounts that document, even if the browser is already on that route. Changing stages keeps the same page, form and clipboard. Explicit navigation and reload still reset the document.
+- Top-level rules are shared. They keep their counts and `once` usage. Required shared rules must match before the first checkpoint. Local rules take priority and expire when leaving their stage. Use up to 30 rules active at once, including shared rules, and up to 120 across the plan. Rule IDs must be unique throughout. Wait only for active IDs. Keep future requests out of shared rules.
+- Before every stage transition the runner checks required responses and checkpoints visible sibling Keys unless the previous step already captured them. A missing required response stops the transition. For overlapping polls, wait for the required count before switching stages. The runner drains requests already in flight at the boundary. Later unfinished reads from a retired stage cannot supply stale responses. Add explicit `waitForKey → capture` before any earlier state disappears. Only the final stage can capture `targetKey`. Use `waitForMockPending` only in that stage. Pair held inputs and display timers inside one stage.
+- Staged plans and plans with Axios adapter rules automatically block unmatched methods other than GET, HEAD and OPTIONS intercepted by the collector page or its active adapter bridge. Ordinary plans can opt in with `"blockUnmockedWrites":true`. Use exact method, URL and payload predicates for each synthetic write. A miss yields `unmocked_write`. Guarded plans discard the document before removing interception, so repeat the verified setup on retry. This guard cannot cover other windows, service workers, WebSockets or unsafe GETs. Always use an authorized isolated test environment.
+- Preflight with `capture --session <id> --dry-run --plan-file -`. Each normalized service request must fit in 2,000,000 bytes. Preflight verifies structure and scope only. Execute a corrected full plan in the same session. Never assume the browser was paused at the last successful stage.
 
 ## Clipboard
 
@@ -165,9 +177,15 @@ Build data that makes the application itself choose the translation. Do this for
 1. Find the Key or dynamic prefix in the component. Write down the full condition, including parent visibility, selected tab, row filters, computed values, props, store selectors and permission checks. For dynamic Keys, trace the exact enum-to-suffix mapping.
 2. Separate local conditions from remote data. Use real controls (`fill`, `select`, `click`, `hover`) for input, validation and open panels. Trace remote fields through the store, adapters and request interceptors to the browser's method, URL and raw response. Check types, enums, existing fixtures and tests for the contract.
 3. Build minimal synthetic responses. Keep real user data and secrets out of plans and screenshots. Preserve the HTTP status, business code, envelope, value types, nullability, nested fields, pagination totals and shared IDs. Use an empty page with total zero for an empty state. For a table, combine compatible enum variants in visible rows. Use separate plans for incompatible states such as populated, empty and failed loads. Distinguish an HTTP failure from a business error returned with HTTP 200.
-4. Use up to 30 `mocks` with unique IDs. For initial requests set `route` or start with `goto`. The runner installs rules before a full navigation even on the same hash route. For lazy requests replay the tab, search or detail action that issues the request. After every required response has been served, capture related Keys. Use a separate list-only plan if you need evidence before a detail request.
+4. Use up to 30 active `mocks` with unique IDs. For initial requests set `route` or start with `goto`. The runner installs rules before a full navigation even on the same hash route. For lazy requests replay the tab, search or detail action that issues the request. After every required response has been served, capture related Keys. Use [staged plans](#staged-plans) to capture a list before the detail request.
 
-Use authorized test access for permission-dependent UI. Never forge identities, credentials, roles or grants. Never inject translations, Markers or DOM nodes, edit the project or perform real writes. Unmatched requests reach the network. If a contract is unknown or an action could mutate real data, report the missing fixture or safe test setup for manual handling.
+Use authorized test access for permission-dependent UI. Never forge identities, credentials, roles or grants. Never inject translations, Markers or DOM nodes, edit the project or perform real writes. Unmatched requests reach the network unless blocked by the [write guard](#staged-plans). If a contract is unknown or an action could mutate real data, report the missing fixture or safe test setup for manual handling.
+
+### Axios adapters
+
+Check how the project creates its client. Axios using ordinary XHR or fetch uses the default `"transport":"http"`. An app can instead supply `axios.create({adapter: async config => ...})` and return synthetic responses entirely in memory. In that case, set `"transport":"axios"` **on each affected rule** and specify `method`. For example, `{"id":"unavailable","transport":"axios","method":"POST","url":"/api/orders/export","status":503,"body":{"code":"SERVICE_UNAVAILABLE"}}`. Use the actual contract. Include `baseURL` in the matched path. Match transformed query and JSON or form fields. Check the response interceptors and `validateStatus` to choose status and body. Wait for the correct ID and then the actual Key. A failed request alone cannot prove which message appeared.
+
+Use a full TriggerPlan with an explicit route. The collector remounts the document and installs the adapter hook before the app initializes. It handles clients created through the bare `axios` import in the collector's Vite page. Rules do not match other clients, prebundled copies, iframes or service workers. Unmatched reads may reach the original adapter. All adapter plans enable the [write guard](#staged-plans). A cancelled adapter response cannot authorize a pending screenshot. Use fixture data only.
 
 ### Example scenario
 
@@ -236,9 +254,11 @@ For a Key shown only while a request is in flight, use one required delayed rule
 
 For an animated dialog or toast, the collector retries a displaced frame up to twice on the same live node, without replaying the user action. If a short-lived view still disappears, inspect what ends it. Use the application's delay control when possible, or a delayed mock for an actual request.
 
-For a purely local display timer confirmed in source, put `{"type":"extendTimer","fromMs":260,"toMs":2500}` immediately before the trigger, followed by `waitForKey` and `capture`. Use the project's actual delay. Only the first matching `window.setTimeout` function callback is delayed. `fromMs` is 50–5000 and `toMs` must be greater and at most 10000. Use once per plan before its first capture. Keep the trigger on the same document, without navigation, reload or explore. If unmatched at capture the command reports `timer_not_matched`. An unrelated timer with the same delay may match. Use only in isolated test data for display logic. Keep it away from authentication, timeouts and writes. Verify the visible Key and state.
+For a purely local display timer confirmed in source, put `{"type":"extendTimer","fromMs":260,"toMs":2500}` immediately before the trigger, followed by `waitForKey` and `capture`. Use the project's actual delay. Only the first matching `window.setTimeout` function callback is delayed. `fromMs` is 50–5000 and `toMs` must be greater and at most 10000. Use once per stage before its first capture, or once per ordinary plan. Keep the trigger on the same document, without navigation, reload or explore. If unmatched at capture the command reports `timer_not_matched`. An unrelated timer with the same delay may match. Use only in isolated test data for display logic. Keep it away from authentication, timeouts and writes. Verify the visible Key and state.
 
 ### Verify the scenario
+
+When available, `targetState` counts mounted, visible and in-viewport Markers for a failed `waitForKey` or the primary Key. It is a diagnostic snapshot and may change after the failure. For a failed plan check the [recovery table](deep-recovery.md#execute-diagnose-repair-and-verify). `failedStep.index` counts from 1 across the whole plan, including headers. Zero indicates initial navigation. `stageStep` counts actions from 1 after the current header. A failed transition points at the next header and reports the stage still awaiting validation. `visibleKeys` and `locatorState` are best-effort hints, never evidence.
 
 - Check every ID and count in `evidence.mockHits` or `run`'s `interactions[].mockHits`. For this example expect both `orders` and `detail` to have positive counts. Then verify the real, visible target Marker, highlighted screenshot, intended business state and Simplified Chinese text.
 - For a failed step inspect `error.details` on `agent execute` or `data.interactions[].details` on `run`. Check `failedStep.type` and its one-based `index` (0 for initial opening). Compare `mockHits` with `requests`, a bounded list of recent fetch/XHR methods, redacted paths and rule hints. A `matched` ID indicates rule selection. Check the count for actual response fulfillment.
@@ -281,7 +301,7 @@ When the route's source or the route batch shows a paginated table (`.el-paginat
 }
 ```
 
-Put a `capture` checkpoint on every relevant page once you have ruled out earlier occurrences of the same target in a different state. Prefer the largest safe page sweep within the 40-step budget. A single plan can cover dozens of row Keys.
+Put a `capture` checkpoint on every relevant page once you have ruled out earlier occurrences of the same target in a different state. Prefer the largest safe page sweep within the 160-step budget. A single plan can cover dozens of row Keys.
 
 ## Dynamic keys and renamed render targets
 

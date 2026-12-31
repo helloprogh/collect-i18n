@@ -145,7 +145,7 @@ describe("collector scheduling", () => {
     ]);
   });
 
-  it("captures other mounted A/B tasks after one Agent state transition", async () => {
+  it("includes previously failed siblings when a new Agent state finally renders them", async () => {
     const added: string[] = [];
     const tasks = [
       { id: "task_a", keyPath: "dialog.title" },
@@ -157,8 +157,9 @@ describe("collector scheduling", () => {
       // captureVisibleBatch consumes lightweight summaries; runDeterministicQueue
       // re-enters via executeAgent's finally and needs the paginated variants.
       listAllTasks: () => [],
-      listTaskSummaries: () =>
-        tasks.map((task) => ({ id: task.id, keyPath: task.keyPath, status: "needs_agent" as const, chinese: "" })),
+      listTaskSummaries: (_sessionId: string, statuses: string[]) =>
+        tasks.map(task => ({ ...task, status: task.id === "task_b" ? "failed" : "needs_agent", chinese: "" }))
+          .filter(task => statuses.includes(task.status)),
       addEvidence: (taskId: string) => {
         added.push(taskId);
         return `evidence_${taskId}`;

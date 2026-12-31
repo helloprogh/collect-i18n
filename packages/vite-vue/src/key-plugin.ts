@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Plugin } from 'vite'
+import { axiosFacade } from './axios-facade.js'
 import { registerServerProbe } from './reuse.js'
 
 export interface CollectI18nKeyPluginOptions {
@@ -11,6 +12,7 @@ export interface CollectI18nKeyPluginOptions {
 }
 
 const FACADE = '\0virtual:collect-i18n/vue-i18n'
+const AXIOS_FACADE = '\0virtual:collect-i18n/axios'
 const RUNTIME = 'virtual:collect-i18n/runtime'
 const BOOTSTRAP_ID = 'virtual:collect-i18n/key-bootstrap'
 const RESOLVED_BOOTSTRAP_ID = `\0${BOOTSTRAP_ID}`
@@ -63,12 +65,13 @@ export function collectI18nKeyPlugin(options: CollectI18nKeyPluginOptions): Plug
         if (!automatic && id === BOOTSTRAP_ID) return RESOLVED_BOOTSTRAP_ID
         // Let Vite resolve/optimize the original dependency from the facade.
         // Don't alter SSR, dependency scans or config loading.
-        if (id !== 'vue-i18n' || !importer || importer === FACADE || resolveOptions.ssr) return
-        if ('scan' in resolveOptions && resolveOptions.scan) return
-        return FACADE
+        if (!importer || resolveOptions.ssr || ('scan' in resolveOptions && resolveOptions.scan)) return
+        if (id === 'axios' && importer !== AXIOS_FACADE) return AXIOS_FACADE
+        if (id === 'vue-i18n' && importer !== FACADE) return FACADE
       },
     },
     load(id) {
+      if (id === AXIOS_FACADE) return axiosFacade
       // The runtime is a standalone browser bundle. Serve only its contents,
       // without exposing its installation directory through server.fs.allow.
       if (runtimeFile && id === '\0' + RUNTIME) {
